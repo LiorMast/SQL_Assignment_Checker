@@ -163,6 +163,26 @@ test('timeout becomes timedOut and the next statement still runs', async () => {
   expect(tableNames(catalog)).toEqual(['Later', 'Spin']);
 });
 
+test('a transaction the script leaves open is committed before the catalog is read, also after a timeout', async () => {
+  const open = await runInSandbox(sandbox('open_tx'), ['BEGIN TRANSACTION', 'CREATE TABLE T (id int)', 'CREATE TABLE U (id int)']);
+  expect(open.runs.map((r) => r.ok)).toEqual([true, true, true]);
+  expect(tableNames(open.catalog)).toEqual(['T', 'U']);
+
+  const timedOut = await runInSandbox(sandbox('open_tx_timeout'), [
+    'CREATE TABLE Keep (id int)',
+    'BEGIN TRAN',
+    'CREATE TABLE Spin (id int)',
+    'WHILE 1=1 INSERT INTO Spin VALUES (1)',
+    'CREATE TABLE Later (id int)',
+  ]);
+  expect(timedOut.runs.map((r) => (r.timedOut ? 'timedOut' : r.ok))).toEqual([true, true, true, 'timedOut', true]);
+  expect(tableNames(timedOut.catalog)).toEqual(['Keep', 'Later', 'Spin']);
+
+  // A session left in NOEXEC still gets its transaction committed.
+  const noexec = await runInSandbox(sandbox('open_tx_noexec'), ['BEGIN TRAN', 'CREATE TABLE N (id int)', 'SET NOEXEC ON']);
+  expect(tableNames(noexec.catalog)).toEqual(['N']);
+});
+
 test('catalog reads pk, fk, check definitions and identity', async () => {
   const { runs, catalog } = await runInSandbox(sandbox('catalog'), [
     `CREATE TABLE Regions (

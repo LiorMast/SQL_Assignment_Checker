@@ -30,6 +30,9 @@ const STATEMENT_TIMEOUT_MS = 10_000;
 const LOCK_WAIT_MS = 10 * 60_000;
 /** Errors of a statement that needs an object created later in the script: rerun once that object exists. */
 const DEPENDENCY_ERRORS = new Set([1767, 1769, 208, 4902]);
+/** What SSMS does when you close the window and choose to commit: a transaction the script left open keeps its
+ *  tables instead of losing them with the session. SET NOEXEC OFF first, or a session left in NOEXEC would skip it. */
+const COMMIT_OPEN_TRANSACTION = 'SET NOEXEC OFF; IF XACT_STATE() = 1 WHILE @@TRANCOUNT > 0 COMMIT; IF XACT_STATE() = -1 ROLLBACK;';
 
 /**
  * Runs the statements, one by one, as runner in a new database `name`, reads its catalog, then drops it.
@@ -144,6 +147,10 @@ async function runStatements(pool: sql.ConnectionPool, statements: string[], fal
       progress ||= again.ok;
     }
   }
+
+  // Same session, before it closes (closing would roll the transaction back).
+  const end = await execute(pool, COMMIT_OPEN_TRANSACTION, statements.length);
+  if (!end.ok) throw new Error(`Could not commit the transaction the script left open: ${end.timedOut ? 'timed out' : end.error?.message}`);
   return runs;
 }
 
@@ -166,7 +173,7 @@ async function execute(pool: sql.ConnectionPool, stmt: string, index: number): P
     if (timedOut || (error instanceof sql.RequestError && error.code === 'ETIMEOUT')) return { index, sql: stmt, ok: false, timedOut: true };
     const serverError = statementError(error);
     if (serverError) return { index, sql: stmt, ok: false, error: serverError };
-    throw new Error(`Lost the connection to SQL Server while running statement ${index + 1}: ${(error as Error).message}`, { cause: error });
+    throw new Error(`Lost the connection to SQL Server while running the sandbox: ${(error as Error).message}`, { cause: error });
   } finally {
     clearTimeout(timer);
   }
