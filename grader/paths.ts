@@ -18,6 +18,10 @@ export const moodleDir = (exercise: string) => path.join(DATA_ROOT, 'exercises',
 /** Caches that survive `prepare` (AI answers). */
 export const cacheDir = path.join(DATA_ROOT, '.cache');
 
+/** The SQL Server login `runner`'s password. It belongs to the server, not to a data root, so it stays at ROOT:
+ *  processes with different GRADER_DATA_ROOTs would otherwise keep resetting each other's password. */
+export const runnerPasswordFile = path.join(ROOT, '.cache', 'runner-password');
+
 /** Extracted copies of the submissions, rebuilt on every run. */
 export const workDir = (exercise: string) => path.join(DATA_ROOT, '.work', exercise);
 
