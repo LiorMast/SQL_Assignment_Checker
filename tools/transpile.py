@@ -3,7 +3,6 @@ import json
 import re
 import sys
 
-import sqlglot
 
 DIALECTS = {"mysql", "postgres", "oracle", "sqlite"}
 ENUM = re.compile(r"(`[^`]+`|\"[^\"]+\"|\w+)\s+ENUM\s*\(((?:\s*'(?:[^']|'')*'\s*,?)+)\)", re.IGNORECASE)
@@ -27,12 +26,14 @@ def serial_to_identity(sql: str) -> str:
 
 
 def main() -> dict:
+    import sqlglot  # inside the try below: a missing sqlglot is also an {ok: false}
+
     req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     read = req["read"]
     if read not in DIALECTS:
         return {"ok": False, "error": f"unknown dialect {read}"}
     sql = enum_to_check(req["sql"]) if read == "mysql" else req["sql"]
-    out = sqlglot.transpile(sql, read=read, write="tsql")
+    out = sqlglot.transpile(sql, read=read, write="tsql", unsupported_level=sqlglot.ErrorLevel.RAISE)
     if not out:
         return {"ok": False, "error": "nothing to transpile"}
     # SERIAL is Postgres's type: left alone for other dialects, it stays unknown to SQL Server and the Postgres pass takes it.

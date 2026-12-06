@@ -14,7 +14,8 @@ export interface StatementRun {
   retried?: boolean;
 }
 
-/** A run that succeeded only in another dialect carries that dialect and the T-SQL that ran. */
+/** A run that succeeded only in another dialect carries that dialect and the T-SQL that ran.
+ *  On a failed run `dialect` is informational only (the retry pass needs it): count a dialect only when ok === true. */
 export type SandboxRun = StatementRun & { dialect?: string; transpiled?: string };
 
 /** Called right after a statement fails with an error (not a timeout), inside the same sandbox; `exec` runs SQL as runner there. */
@@ -29,7 +30,7 @@ const STATEMENT_TIMEOUT_MS = 10_000;
 /** Sandboxes run one at a time: runner is one login, so two live sandboxes would each be open to the other's runner. */
 const LOCK_WAIT_MS = 10 * 60_000;
 /** Errors of a statement that needs an object created later in the script: rerun once that object exists. */
-const DEPENDENCY_ERRORS = new Set([1767, 1769, 208, 4902]);
+export const DEPENDENCY_ERRORS = new Set([1767, 1769, 208, 4902]);
 /** What SSMS does when you close the window and choose to commit: a transaction the script left open keeps its
  *  tables instead of losing them with the session. SET NOEXEC OFF first, or a session left in NOEXEC would skip it. */
 const COMMIT_OPEN_TRANSACTION = 'SET NOEXEC OFF; IF XACT_STATE() = 1 WHILE @@TRANCOUNT > 0 COMMIT; IF XACT_STATE() = -1 ROLLBACK;';

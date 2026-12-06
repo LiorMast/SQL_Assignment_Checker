@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { dialectFallback } from './dialects';
-import { runInSandbox } from './sandbox';
+import { dialectFallback, tryDialects } from './dialects';
+import { runInSandbox, type StatementRun } from './sandbox';
 
 // Needs the SQL Server container (`npm run db:up`) and .venv with sqlglot.
 const sandbox = (label: string) => `s_selftest_dialect_${label}_${process.pid}`;
@@ -46,4 +48,69 @@ test('a MySQL child table before its MySQL parent: both ok, child retried', asyn
   ]);
   expect(runs[0]).toMatchObject({ ok: true, retried: true, dialect: 'mysql' });
   expect(runs[1]).toMatchObject({ ok: true, dialect: 'mysql' });
+});
+
+test('Oracle syntax (TO_CHAR, SYSDATE) succeeds via oracle', async () => {
+  const { runs } = await run('oracle', ["SELECT TO_CHAR(SYSDATE, 'YYYY')"]);
+  expect(runs[0]).toMatchObject({ ok: true, dialect: 'oracle' });
+});
+
+test('transpile.py reads sqlite too', async () => {
+  const out = await new Promise<string>((resolve) => {
+    const child = execFile(path.resolve('.venv/bin/python'), ['-I', path.resolve('tools/transpile.py')], (_e, stdout) => resolve(stdout));
+    child.stdin!.end(JSON.stringify({ sql: 'CREATE TABLE s (id INTEGER PRIMARY KEY AUTOINCREMENT)', read: 'sqlite' }));
+  });
+  expect(JSON.parse(out)).toMatchObject({ ok: true, sql: expect.stringContaining('IDENTITY') });
+});
+
+test('a construct sqlglot cannot express in T-SQL stays failed', async () => {
+  const { runs } = await run('lossy', ['CREATE TABLE t (a INT)', 'SELECT a FROM t FOR UPDATE SKIP LOCKED']);
+  expect(runs[1].ok).toBe(false);
+  expect(runs[1].dialect).toBeUndefined();
+});
+
+test('a Python error gives ok:false on stdout, never a traceback', async () => {
+  const exec = (input: string) =>
+    new Promise<string>((resolve) => {
+      const child = execFile(path.resolve('.venv/bin/python'), ['-I', path.resolve('tools/transpile.py')], (_e, stdout) => resolve(stdout));
+      child.stdin!.end(input);
+    });
+  expect(JSON.parse(await exec(JSON.stringify({ sql: 'SELECT 1', read: 'klingon' })))).toMatchObject({ ok: false });
+  expect(JSON.parse(await exec('not json'))).toMatchObject({ ok: false });
+});
+
+test('a transpile timeout returns the original failure', async () => {
+  process.env.GRADER_TRANSPILE_TIMEOUT_MS = '1';
+  try {
+    const { runs } = await run('timeout', ['CREATE TABLE `x` (`a` INT)']);
+    expect(runs[0]).toMatchObject({ ok: false, error: { number: 102 } });
+    expect(runs[0].dialect).toBeUndefined();
+  } finally {
+    delete process.env.GRADER_TRANSPILE_TIMEOUT_MS;
+  }
+});
+
+test('a transpiled statement whose dependency never appears ends ok:false', async () => {
+  const { runs } = await run('never', ['CREATE TABLE `c` (`id` INT, `pid` INT, FOREIGN KEY (`pid`) REFERENCES `nowhere`(`id`))']);
+  expect(runs[0].ok).toBe(false);
+  expect(runs[0].error?.number).toBe(1767);
+});
+
+test('a multi-statement transpile that fails midway is not retried in other dialects', async () => {
+  const calls: string[] = [];
+  const fake = async (sql: string): Promise<StatementRun> => {
+    calls.push(sql);
+    return calls.length === 1 ? { index: 0, sql, ok: true } : { index: 0, sql, ok: false, error: { number: 208, message: 'x' } };
+  };
+  const result = await tryDialects('CREATE TABLE `a` (x INT); CREATE TABLE `b` (y INT)', fake);
+  expect(calls).toHaveLength(2);
+  expect(result.run.ok).toBe(false);
+  expect(result.dialect).toBeUndefined();
+});
+
+test('in a sandbox, a half-run multi-statement stays failed without a dependency retry', async () => {
+  const { runs, catalog } = await run('half', ['CREATE TABLE `a` (x INT); INSERT INTO `nope` VALUES (1)']);
+  expect(runs[0].ok).toBe(false);
+  expect(runs[0].retried).toBeUndefined();
+  expect(catalog.tables.map((t) => t.name)).toEqual(['a']);
 });
