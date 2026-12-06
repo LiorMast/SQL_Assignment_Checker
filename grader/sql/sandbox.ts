@@ -129,7 +129,8 @@ async function runStatements(pool: sql.ConnectionPool, statements: string[], fal
     const run = await execute(pool, stmt, index);
     if (run.ok || !run.error || !fallback) return run;
     const alt = await fallback(stmt, run, (other) => execute(pool, other, index));
-    if (!alt.run.ok) return run;
+    // A transpiled statement that fails only for a missing object keeps its dialect, so the retry pass reruns it.
+    if (!alt.run.ok && !(alt.dialect && alt.run.error && DEPENDENCY_ERRORS.has(alt.run.error.number))) return run;
     return { ...alt.run, index, sql: stmt, ...(alt.dialect && { dialect: alt.dialect }), ...(alt.sql && { transpiled: alt.sql }) };
   };
 
