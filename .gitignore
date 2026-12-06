@@ -1,0 +1,25 @@
+# tooling and generated
+node_modules/
+.venv/
+.cache/
+.work/
+results/
+test-results/
+playwright-report/
+
+# secrets and local state
+.env
+.mcp.json
+settings.json
+.moodle-session.json
+
+# course material and students' private data
+reference material/
+exercises/*/הגשות/
+exercises/*/moodle/
+exercises/*/*.pdf
+exercises/*/*.doc
+exercises/*/*.docx
+exercises/*/~$*
+manual-submissions/*
+!manual-submissions/README.md
