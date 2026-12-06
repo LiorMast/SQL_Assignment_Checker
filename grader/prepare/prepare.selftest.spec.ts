@@ -62,7 +62,7 @@ test('extensionless docx becomes main.pdf with NOT_PDF note', () => {
     const s = submissions[0];
     expect(s.mainPdf).toBe('main.pdf');
     expect(s.notes).toContain('NOT_PDF');
-    expect(s.files).toContain('submission.docx');
+    expect(s.files).toContain('files/submission.docx');
     expect(s.error).toBeUndefined();
     const pages: PageText[] = JSON.parse(fs.readFileSync(d.work('900001', 'pages.json'), 'utf8'));
     expect(pages[0].text).toContain('CREATE TABLE Widget');
@@ -78,14 +78,14 @@ test('zip is unpacked and .sql is classified', () => {
     d.moodle('מדעי המחשב', 'דנה לדוגמה', '900001', { 'work.zip': 'with-sql.zip' });
     const { submissions } = d.prepare();
     const s = submissions[0];
-    expect(s.files).toEqual(expect.arrayContaining(['work/report.pdf', 'work/schema.sql']));
+    expect(s.files).toEqual(expect.arrayContaining(['files/work/report.pdf', 'files/work/schema.sql']));
     expect(s.files).not.toContain('work.zip');
     expect(s.mainPdf).toBe('main.pdf');
     expect(s.notes ?? []).not.toContain('NOT_PDF');
     // classify() is exercised directly on the unpacked folder
     const c = (require('./unpack') as typeof import('./unpack')).classify(s.files!, d.work('900001'));
-    expect(c.main).toBe('work/report.pdf');
-    expect(c.sql).toEqual(['work/schema.sql']);
+    expect(c.main).toBe('files/work/report.pdf');
+    expect(c.sql).toEqual(['files/work/schema.sql']);
   } finally {
     d.cleanup();
   }
@@ -129,7 +129,7 @@ test('folder without a document is not graded', () => {
     expect(submissions[0].error).toBe('לא נמצא מסמך הגשה (PDF/Word)');
     expect(submissions[0].notes).toContain('NOT_PDF');
     expect(submissions[0].mainPdf).toBeUndefined();
-    expect(submissions[0].files).toEqual(['erd.drawio']);
+    expect(submissions[0].files).toEqual(['files/erd.drawio']);
   } finally {
     d.cleanup();
   }
@@ -144,8 +144,8 @@ test('manual folder replaces the moodle entry and adds MANUAL', () => {
     const { submissions } = d.prepare();
     expect(submissions.map((s) => s.id)).toEqual(['900001', 'm213618283']);
     const [replaced, added] = submissions;
-    expect(replaced.files).toEqual(expect.arrayContaining(['new.pdf']));
-    expect(replaced.files).not.toContain('old.pdf');
+    expect(replaced.files).toEqual(expect.arrayContaining(['files/new.pdf']));
+    expect(replaced.files).not.toContain('files/old.pdf');
     expect(replaced.dept).toBe('מדעי המחשב');
     expect(replaced.manual).toBe(true);
     expect(replaced.source).toBe('manual');
@@ -169,6 +169,50 @@ test("LATE note from the worksheet's late status", () => {
     expect(by['900002'].notes).toContain('LATE');
     expect(by['900099'].error).toBeUndefined();
     expect(by['900099'].reviews?.length).toBeGreaterThan(0);
+  } finally {
+    d.cleanup();
+  }
+});
+
+test('student files named like generated ones survive under files/', () => {
+  const d = dataRoot();
+  try {
+    const dir = path.join(d.tmp, 'exercises', 'ex1', 'הגשות', 'דוגמה', 'דנה לדוגמה_900001_assignsubmission_file');
+    fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
+    fs.copyFileSync(fixture('image-ddl.pdf'), path.join(dir, 'report.pdf'));
+    fs.copyFileSync(fixture('ddl.pdf'), path.join(dir, 'main.pdf')); // smaller than report.pdf, so report.pdf is the main
+    fs.writeFileSync(path.join(dir, 'pages.json'), 'student');
+    fs.writeFileSync(path.join(dir, 'images', 'p1-1.png'), 'student');
+    const { submissions } = d.prepare();
+    const s = submissions[0];
+    expect(s.mainPdf).toBe('main.pdf');
+    expect(s.files).toEqual(expect.arrayContaining(['files/main.pdf', 'files/pages.json', 'files/images/p1-1.png']));
+    expect(fs.readFileSync(d.work('900001', 'files', 'pages.json'), 'utf8')).toBe('student');
+    expect(fs.readFileSync(d.work('900001', 'files', 'images', 'p1-1.png'), 'utf8')).toBe('student');
+    // the generated main.pdf is the chosen document, not the student's other main.pdf
+    const generated = fs.readFileSync(d.work('900001', 'main.pdf'));
+    const chosen = fs.readFileSync(path.join(d.work('900001'), s.files!.find((f) => f.endsWith('report.pdf'))!));
+    expect(generated.equals(chosen)).toBe(true);
+    const pages: PageText[] = JSON.parse(fs.readFileSync(d.work('900001', 'pages.json'), 'utf8'));
+    expect(pages[0].page).toBe(1);
+  } finally {
+    d.cleanup();
+  }
+});
+
+test('a dangling symlink fails only its own submission', () => {
+  const d = dataRoot();
+  try {
+    d.moodle('דוגמה', 'דנה לדוגמה', '900001', { 'a.pdf': 'ddl.pdf' });
+    d.moodle('דוגמה', 'Sam Example', '900002', { 'b.pdf': 'image-ddl.pdf' });
+    const bad = path.join(d.tmp, 'exercises', 'ex1', 'הגשות', 'דוגמה', 'דנה לדוגמה_900001_assignsubmission_file', 'gone.pdf');
+    fs.symlinkSync('/nonexistent/target.pdf', bad);
+    const { submissions } = d.prepare();
+    const by = Object.fromEntries(submissions.map((s) => [s.id, s]));
+    expect(by['900001'].error).toBeTruthy();
+    expect(by['900001'].mainPdf).toBeUndefined();
+    expect(by['900002'].error).toBeUndefined();
+    expect(by['900002'].mainPdf).toBe('main.pdf');
   } finally {
     d.cleanup();
   }

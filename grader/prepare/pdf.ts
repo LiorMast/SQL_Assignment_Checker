@@ -110,3 +110,11 @@ async function writeImages(pdf: string, rows: ImageRow[], imagesDir: string) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
+
+/** Checks every external tool before anything is wiped; throws `Missing tool: <name> (install …)`. */
+export async function checkTools(): Promise<void> {
+  for (const tool of ['pdftotext', 'pdfinfo', 'pdfimages', 'pdftoppm']) await run(tool, ['-v']);
+  const langs = await run('tesseract', ['--list-langs']);
+  if (!/^heb$/m.test(langs)) throw new Error('Missing tool: tesseract heb language data (install poppler-utils / tesseract-ocr-heb / libreoffice)');
+  await run('libreoffice', ['--version']);
+}

@@ -71,7 +71,7 @@ function sniffExtension(file: string): string {
  */
 export function unpack(dir: string, to: string): string[] {
   fs.mkdirSync(to, { recursive: true });
-  fs.cpSync(dir, to, { recursive: true, filter: (p) => p === dir || !JUNK.has(path.basename(p).toLowerCase()) });
+  fs.cpSync(dir, to, { recursive: true, dereference: true, filter: (p) => p === dir || !JUNK.has(path.basename(p).toLowerCase()) });
   extractNestedZips(to);
   for (const rel of listFiles(to)) {
     const file = path.join(to, rel);
@@ -93,7 +93,7 @@ export interface Classified {
 const APPROVAL = /אישור|approval/i;
 const IMAGE = /\.(png|jpe?g|gif|bmp|webp|tiff?)$/i;
 
-/** Sorts the unpacked files; `to` is needed to compare sizes. Main = largest non-approval PDF, else the largest Word file. */
+/** Sorts the unpacked files (paths relative to `to`, which is needed to compare sizes). Main = largest non-approval PDF, else the largest Word file. */
 export function classify(files: string[], to: string): Classified {
   const size = (f: string) => fs.statSync(path.join(to, f)).size;
   const biggest = (list: string[]) => [...list].sort((a, b) => size(b) - size(a) || a.localeCompare(b))[0];

@@ -6,7 +6,7 @@ import { submissionsDir, manualDir, workDir } from '../paths';
 import { loadRoster, isLate, type Roster } from '../moodle/roster';
 import type { Submission } from '../types';
 import { collect, type RawEntry } from './collect';
-import { convertToPdf, extractPdf } from './pdf';
+import { checkTools, convertToPdf, extractPdf } from './pdf';
 import { classify, listFiles, unpack } from './unpack';
 
 export interface PrepareReport {
@@ -18,6 +18,8 @@ export interface PrepareReport {
 export const NO_DOCUMENT = 'לא נמצא מסמך הגשה (PDF/Word)';
 const WORD = /\.docx?$/i;
 const CONCURRENCY = 3;
+/** Student files live here, so they never collide with main.pdf, pages.json and images/. */
+const FILES = 'files';
 
 /** A submission whose folder is unpacked, before the PDF work. */
 interface Unpacked {
@@ -44,31 +46,36 @@ async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>
 
 const add = (list: string[] | undefined, value: string) => [...new Set([...(list ?? []), value])];
 
-/** Unpacks the entry's folder(s) into .work/<ex>/<id>/ and picks the main document. */
+/** Unpacks the entry's folder(s) into .work/<ex>/<id>/files/ and picks the main document. Any failure becomes the submission's error. */
 function unpackEntry(work: string, id: string, entries: RawEntry[]): Unpacked {
   const rootDir = path.join(work, id);
   const manual = entries.some((e) => e.manual);
   const submission: Submission = { id, source: manual ? 'manual' : 'moodle', dept: entries[0].dept, rootDir };
   if (manual) submission.manual = true;
   if (!id.startsWith('m')) submission.uploaders = [id];
-  let files: string[] = [];
   try {
-    for (const e of entries) files = unpack(e.dir, rootDir);
+    const filesDir = path.join(rootDir, FILES);
+    for (const e of entries) unpack(e.dir, filesDir);
+    submission.files = listFiles(filesDir).map((f) => `${FILES}/${f}`);
+    const c = classify(submission.files, rootDir);
+    if (!c.main) {
+      submission.error = NO_DOCUMENT;
+      submission.notes = add(submission.notes, 'NOT_PDF');
+      return { submission };
+    }
+    const pdfs = submission.files.filter((f) => /\.pdf$/i.test(f) && !c.approvals.includes(f));
+    if (pdfs.length > 1) submission.reviews = [...(submission.reviews ?? []), `נמצאו ${pdfs.length} קבצי PDF – נבחר הגדול ביותר (${c.main})`];
+    return { submission, main: c.main, hash: sha256(fs.readFileSync(path.join(rootDir, c.main))) };
   } catch (error) {
-    submission.error = `לא ניתן לפתוח את ההגשה: ${(error as Error).message}`;
-    submission.files = listFiles(rootDir);
+    submission.error = 'לא ניתן לפתוח את ההגשה';
+    submission.reviews = [...(submission.reviews ?? []), `${submission.error}: ${(error as Error).message}`];
+    try {
+      submission.files = listFiles(path.join(rootDir, FILES)).map((f) => `${FILES}/${f}`);
+    } catch {
+      /* nothing readable */
+    }
     return { submission };
   }
-  submission.files = files;
-  const c = classify(files, rootDir);
-  if (!c.main) {
-    submission.error = NO_DOCUMENT;
-    submission.notes = add(submission.notes, 'NOT_PDF');
-    return { submission };
-  }
-  const pdfs = files.filter((f) => /\.pdf$/i.test(f) && !c.approvals.includes(f));
-  if (pdfs.length > 1) submission.reviews = [...(submission.reviews ?? []), `נמצאו ${pdfs.length} קבצי PDF – נבחר הגדול ביותר (${c.main})`];
-  return { submission, main: c.main, hash: sha256(fs.readFileSync(path.join(rootDir, c.main))) };
 }
 
 /** Converts Word to PDF if needed, then writes main.pdf, pages.json and images/. Failures become `error` + a review reason. */
@@ -83,14 +90,14 @@ async function finish(u: Unpacked, roster: Roster): Promise<void> {
         pdf = await convertToPdf(pdf, path.join(rootDir, '.convert'));
       }
       fs.copyFileSync(pdf, path.join(rootDir, 'main.pdf'));
-      fs.rmSync(path.join(rootDir, '.convert'), { recursive: true, force: true });
-      s.mainPdf = 'main.pdf';
       const pages = await extractPdf(path.join(rootDir, 'main.pdf'), rootDir);
       fs.writeFileSync(path.join(rootDir, 'pages.json'), JSON.stringify(pages, null, 2));
+      s.mainPdf = 'main.pdf';
     } catch (error) {
-      if (/^Missing tool/.test((error as Error).message)) throw error;
       s.error = 'לא ניתן להמיר/לקרוא את מסמך ההגשה';
       s.reviews = [...(s.reviews ?? []), `${s.error}: ${(error as Error).message}`];
+    } finally {
+      fs.rmSync(path.join(rootDir, '.convert'), { recursive: true, force: true });
     }
   }
   if (s.manual) s.notes = add(s.notes, 'MANUAL');
@@ -112,6 +119,7 @@ function lateness(s: Submission, roster: Roster): void {
  * submissions with byte-identical main documents are merged. Writes manifest.json.
  */
 export async function prepare(ex: string): Promise<PrepareReport> {
+  await checkTools();
   const warnings: string[] = [];
   const entries = collect(ex, warnings);
   if (!entries.length && !fs.existsSync(submissionsDir(ex)) && !fs.existsSync(manualDir(ex))) throw new Error(`Submissions folder not found: ${submissionsDir(ex)}`);
