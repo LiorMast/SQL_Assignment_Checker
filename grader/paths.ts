@@ -23,7 +23,7 @@ export const workDir = (exercise: string) => path.join(DATA_ROOT, '.work', exerc
 
 export const manifestPath = (exercise: string) => path.join(workDir(exercise), 'manifest.json');
 
-/** Output: grades.xlsx, results.json, feedback/, screenshots/, summary.html. */
+/** Output: grades.xlsx, results.json, feedback/, summary.html. */
 export const resultsDir = (exercise: string) => path.join(DATA_ROOT, 'results', exercise);
 
 /** Added by hand: manual-submissions/<exercise>/<participantId|ID>/…, plus pairs.json and grade-edits.json. */
