@@ -20,7 +20,8 @@ const firstLine = (s: string) => s.trim().split('\n')[0].slice(0, 300);
 
 /**
  * `claude -p` (or GRADER_CLAUDE_BIN), isolated: safe mode (no CLAUDE.md, plugins, hooks or MCP servers), Read as
- * the only tool, the given dirs only, no saved session, and no API key in the environment so the subscription is used.
+ * the only tool, restricted mode (Read confined to the cwd and the --add-dir folders: a read elsewhere is denied),
+ * no saved session, and no API key in the environment so the subscription is used.
  */
 export function claudeArgs(call: ClaudeCall): string[] {
   return [
@@ -30,6 +31,7 @@ export function claudeArgs(call: ClaudeCall): string[] {
     '--output-format', 'json',
     '--json-schema', JSON.stringify(call.jsonSchema),
     '--safe-mode',
+    '--restricted',
     '--tools', 'Read',
     '--allowedTools', 'Read',
     '--strict-mcp-config',

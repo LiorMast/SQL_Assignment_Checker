@@ -36,6 +36,7 @@ export type Extract = ExtractResult & {
 export const AI_UNAVAILABLE = 'בדיקת AI לא זמינה';
 const CREATE_TABLE = /\bcreate\s+table\b/gi;
 const countTables = (sql: string) => sql.match(CREATE_TABLE)?.length ?? 0;
+const countStatements = (sql: string) => sql.match(/\b(?:create|alter)\s+table\b/gi)?.length ?? 0;
 
 export const extractFile = (ex: string, id: string) => path.join(workDir(ex), id, 'extract.json');
 
@@ -92,9 +93,9 @@ function withoutAi(pages: PageText[]): ExtractResult {
 }
 
 /**
- * Checks each AI answer against the PDF text and picks the SQL to run: the AI's copy when it is found verbatim,
- * else the text of its pages (+ a review reason); 'ocr' when those pages were OCR'd; an attached .sql when its
- * CREATE TABLE count equals the DDL's.
+ * Checks each AI answer against the PDF text and picks the SQL to run: the AI's copy when it is found verbatim and
+ * holds every CREATE/ALTER TABLE of its pages, else the text of its pages (+ a review reason); 'ocr' when those
+ * pages were OCR'd; an attached .sql when its CREATE TABLE count equals the DDL's.
  */
 function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submission, dir: string, reviews: string[]): Extract {
   let answers = r.answers;
@@ -108,11 +109,20 @@ function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submissio
   const out: Extract = { ...r, answers: [], ai, verified: {}, sqlSource: {} };
   for (const a of answers) {
     const on = answerPages(r, a.key, a.page, pages);
-    const verified = ai && normalizeSql(a.sql) !== '' && all.includes(normalizeSql(a.sql));
+    const fromAi = ai && r.answers.includes(a);
+    const verbatim = fromAi && normalizeSql(a.sql) !== '' && all.includes(normalizeSql(a.sql));
+    // A verbatim copy may still be cut short (a missed last page): it must hold every CREATE/ALTER TABLE of its pages.
+    const [have, want] = [countStatements(a.sql), countStatements(joinPages(pages, on))];
+    const verified = verbatim && have >= want;
     let sql = a.sql;
-    if (ai && !verified) {
+    if (fromAi && !verified) {
       sql = joinPages(pages, on);
-      reviews.push(`ה-SQL שחולץ (${a.key}) לא נמצא מילה במילה בטקסט ה-PDF – נלקח טקסט העמודים ${on.join(', ') || '(אין)'}`);
+      const where = on.join(', ') || '(אין)';
+      reviews.push(
+        verbatim
+          ? `ה-SQL שחולץ (${a.key}) חלקי: ${have} מתוך ${want} פקודות CREATE/ALTER TABLE שבעמודים ${where} – נלקח טקסט העמודים`
+          : `ה-SQL שחולץ (${a.key}) לא נמצא מילה במילה בטקסט ה-PDF – נלקח טקסט העמודים ${where}`,
+      );
     }
     out.verified[a.key] = verified;
     out.sqlSource[a.key] = pages.some((p) => on.includes(p.page) && p.source === 'ocr') ? 'ocr' : verified ? 'ai' : 'pages';

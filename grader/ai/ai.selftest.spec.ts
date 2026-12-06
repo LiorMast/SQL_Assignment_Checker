@@ -203,6 +203,25 @@ test('SQL not found verbatim → fallback to ddl pages + review', () => {
   }
 });
 
+test('truncated AI copy (first statement only) is not verified → fallback to ddl pages + review', () => {
+  const s = scenario();
+  try {
+    s.roster([['900001', DANA]]);
+    s.submission('900001');
+    // Verbatim, but the AI stopped after the first statement: the second table would silently go missing.
+    s.responses.extract = answer([{ name: DANA }], { approval: true, sql: DDL_AI.split('\n')[0] });
+    s.run();
+    const e = s.extract('900001');
+    expect(e.verified).toEqual({ ddl: false });
+    expect(e.answers).toEqual([{ key: 'ddl', sql: DDL_TEXT, page: 3 }]);
+    expect(e.sqlSource).toEqual({ ddl: 'pages' });
+    expect(e.reviews).toHaveLength(1);
+    expect(e.reviews[0]).toContain('1 מתוך 2');
+  } finally {
+    s.cleanup();
+  }
+});
+
 test('page numbers between DDL pages do not break verification and stay out of the fallback', () => {
   const s = scenario();
   try {
@@ -419,7 +438,8 @@ test('child env has no ANTHROPIC_API_KEY', () => {
     expect(call.env).not.toContain('ANTHROPIC_API_KEY');
     expect(call.env).not.toContain('ANTHROPIC_AUTH_TOKEN');
     // R14: isolated child, Read only, and the submission's work dir is the only extra dir.
-    expect(call.args).toEqual(expect.arrayContaining(['--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read']));
+    // --restricted confines Read to the cwd and the --add-dir folders (probed: a read outside is denied).
+    expect(call.args).toEqual(expect.arrayContaining(['--safe-mode', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read']));
     expect(JSON.parse(call.args[call.args.indexOf('--json-schema') + 1]).$schema).toBe('http://json-schema.org/draft-07/schema#');
     const addDir = call.args.indexOf('--add-dir');
     expect(call.args[addDir + 1]).toBe(s.work('900001'));
