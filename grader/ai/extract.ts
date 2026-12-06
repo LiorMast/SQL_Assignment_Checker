@@ -95,7 +95,8 @@ function withoutAi(pages: PageText[]): ExtractResult {
 /**
  * Checks each AI answer against the PDF text and picks the SQL to run: the AI's copy when it is found verbatim and
  * holds every CREATE/ALTER TABLE of its pages, else the text of its pages (+ a review reason); 'ocr' when those
- * pages were OCR'd; an attached .sql when its CREATE TABLE count equals the DDL's.
+ * pages were OCR'd; an attached .sql when its CREATE TABLE count equals the DDL's, or, when the document has no
+ * DDL, the attached .sql with the most CREATE TABLE (+ a review reason).
  */
 function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submission, dir: string, reviews: string[]): Extract {
   let answers = r.answers;
@@ -132,12 +133,19 @@ function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submissio
   if (sqlFiles.length) {
     const ddl = out.answers.find((a) => a.key === 'ddl');
     const want = ddl ? countTables(ddl.sql) : 0;
-    const match = want > 0 ? sqlFiles.find((f) => countTables(readSql(path.join(dir, f))) === want) : undefined;
+    const counts = sqlFiles.map((file) => ({ file, tables: countTables(readSql(path.join(dir, file))) }));
+    // The document has DDL: the file must hold as many CREATE TABLE. It has none: the file with the most.
+    const match = want > 0 ? counts.find((c) => c.tables === want) : counts.filter((c) => c.tables > 0).sort((a, b) => b.tables - a.tables)[0];
     if (match) {
       out.sqlSource.ddl = 'file';
-      out.sqlFile = match;
+      out.sqlFile = match.file;
+      if (want === 0) reviews.push(`במסמך לא נמצא DDL – הורץ הקובץ המצורף ${match.file}`);
     } else {
-      reviews.push(`קובץ SQL מצורף (${sqlFiles.join(', ')}) לא נבחר: מספר ה-CREATE TABLE בו שונה מזה שבמסמך (${want})`);
+      reviews.push(
+        want > 0
+          ? `קובץ SQL מצורף (${sqlFiles.join(', ')}) לא נבחר: מספר ה-CREATE TABLE בו שונה מזה שבמסמך (${want})`
+          : `קובץ SQL מצורף (${sqlFiles.join(', ')}) לא נבחר: אין בו CREATE TABLE`,
+      );
     }
   }
   if (reviews.length) out.reviews = reviews;

@@ -1,6 +1,6 @@
 import type { SqlSource } from '../../grader/ai/extract';
 import type { Grader } from '../../grader/grader';
-import type { Catalog, Table } from '../../grader/sql/catalog';
+import type { Catalog, Column, Table } from '../../grader/sql/catalog';
 import type { SandboxRun } from '../../grader/sql/sandbox';
 import { normalizeName } from '../../grader/text';
 import { C } from './comments';
@@ -17,6 +17,8 @@ export interface DdlRun {
   sqlSource?: SqlSource;
   /** By statement index. */
   classification?: Record<number, FailureCause>;
+  /** The AI review's table for each entity (entity → table name), for names no alias matches. */
+  tableMap?: Record<string, string>;
 }
 
 const DIALECT_NAMES: Record<string, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', oracle: 'Oracle', sqlite: 'SQLite' };
@@ -78,13 +80,15 @@ function label(s: SandboxRun): string {
  * that a failed statement was about is not checked further (a review reason says so).
  */
 export function checkDdl(run: DdlRun, model: Model, g: Grader): void {
-  if (!run.statements.length) {
-    g.flag(C.MISSING_DDL);
-    return;
-  }
-  if (run.sqlSource === 'ocr') {
+  const ocr = run.sqlSource === 'ocr';
+  if (ocr) {
     g.flag(C.OCR_SOURCE);
     g.review('ה-DDL חולץ מתמונה (OCR) – יש לבדוק ידנית את הרצתו ואת תוצאות הבדיקות');
+  }
+  if (!run.statements.length) {
+    // OCR text that holds no statement is the OCR's failure, not a missing DDL.
+    if (!ocr) g.flag(C.MISSING_DDL);
+    return;
   }
   checkStatements(run, g);
   checkTables(run, model, g);
@@ -110,8 +114,11 @@ function checkStatements(run: DdlRun, g: Grader): void {
 }
 
 function checkTables(run: DdlRun, model: Model, g: Grader): void {
-  const { catalog } = run;
-  const tables = mapTables(catalog, model);
+  const { catalog, tableMap } = run;
+  const tables = mapTables(catalog, model, tableMap);
+  /** The entity a table name means: by alias, else by the AI review's map. */
+  const entityNamed = (name: string) =>
+    byAlias(model, name) ?? model.entities.find((e) => tableMap?.[e.name] !== undefined && same(tableMap[e.name], name));
   /** A subtype kept as columns of its supertype's table lives in that table. */
   const mergedInto = (e: Entity) => {
     const host = e.optionalIfMergedInto ? tables.get(e.optionalIfMergedInto) : undefined;
@@ -128,12 +135,22 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
     return t && !incomplete(t) ? t : undefined;
   };
 
-  const missing = model.entities.filter((e) => !tableOf.get(e.name) && !failedTables.some((name) => byAlias(model, name) === e));
+  // A supertype mapped as its subtypes' tables only (one of the ISA mappings the lecturer accepts).
+  const subtypes = (e: Entity) => model.entities.filter((sub) => sub.optionalIfMergedInto === e.name);
+  const splitIntoSubtypes = (e: Entity) => subtypes(e).length > 0 && subtypes(e).every((sub) => tables.has(sub.name));
+  const missing = model.entities.filter(
+    (e) => !tableOf.get(e.name) && !splitIntoSubtypes(e) && !failedTables.some((name) => entityNamed(name) === e),
+  );
   // A failed CREATE TABLE whose name matches no entity may be one of the missing tables.
-  const unknownFailed = failedTables.filter((name) => !byAlias(model, name) && !catalog.tables.some((t) => same(t.name, name)));
+  const unknownFailed = failedTables.filter((name) => !entityNamed(name) && !catalog.tables.some((t) => same(t.name, name)));
+  // Without the AI's map, a table whose name matches no alias may be one of them too.
+  const mapped = new Set(tables.values());
+  const unmatched = tableMap ? [] : catalog.tables.filter((t) => !mapped.has(t)).map((t) => t.name);
   const missingTitles = list(missing.map((e) => e.title));
   if (missing.length && unknownFailed.length) {
     g.review(`לא נמצאו טבלאות עבור: ${missingTitles}; ייתכן שהן בין הטבלאות שיצירתן נכשלה (${list(unknownFailed)}) – יש לבדוק ידנית`);
+  } else if (missing.length && unmatched.length) {
+    g.review(`לא נמצאו טבלאות עבור: ${missingTitles}; ייתכן שהן בין הטבלאות ששמן לא זוהה (${list(unmatched)}) – יש לבדוק ידנית`);
   } else if (missing.length) {
     g.flag(C.MISSING_TABLE, missingTitles, { times: missing.length });
   }
@@ -142,13 +159,9 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
   if (noPk.length) g.flag(C.NO_PK, list(noPk.map((t) => t.name)), { times: noPk.length });
 
   const byName = (name: string) => catalog.tables.find((t) => same(t.name, name));
-  // A foreign key to the parent, or to a key that holds one (the reference's trip → assignment(licensePlate, ID) → vehicle, driver).
+  // A foreign key to the parent, or to a table that has one (the trip → the assignment → the vehicle and the driver).
   const references = (child: Table, parent: Table) =>
-    child.fks.some(
-      (fk) =>
-        same(fk.refTable, parent.name) ||
-        byName(fk.refTable)?.fks.some((via) => same(via.refTable, parent.name) && via.columns.every((c) => fk.refColumns.some((r) => same(r, c)))),
-    );
+    child.fks.some((fk) => same(fk.refTable, parent.name) || byName(fk.refTable)?.fks.some((via) => same(via.refTable, parent.name)));
   const missingFks = model.relationships.flatMap(({ child, parent }) => {
     const [c, p] = [checked(child), tableOf.get(parent)];
     return c && p && c !== p && !references(c, p) ? [`${c.name} → ${p.name}`] : [];
@@ -166,14 +179,15 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
     const status = enforcement(rule, t);
     if (status === 'missing') unenforced.push(`${t.name} – ${rule.title}`);
     if (status === 'other-values') g.review(`רשימת הערכים המותרים (${t.name} – ${rule.title}) שונה מהצפוי – יש לבדוק ידנית`);
+    if (status === 'no-column') g.review(`לא נמצאה עמודה של "${rule.title}" בטבלה ${t.name}, ואף CHECK בה אינו מכיל את הערכים – יש לבדוק ידנית`);
   }
   if (unenforced.length) g.flag(C.MISSING_CHECK, unenforced.join(', '), { times: unenforced.length });
 
-  const inefficient = catalog.tables.flatMap((t) =>
-    t.columns
-      .filter((c) => TYPE_RULES.some((r) => r.type.test(c.type) && (!r.column || r.column.test(c.name)) && !r.unless?.test(c.name)))
-      .map((c) => `${t.name}.${c.name} ${c.type}`),
-  );
+  const isKey = (t: Table, c: Column) =>
+    c.identity || !!t.pk?.some((k) => same(k, c.name)) || t.fks.some((fk) => fk.columns.some((k) => same(k, c.name)));
+  const hits = (t: Table, c: Column) =>
+    TYPE_RULES.some((r) => r.type.test(c.type) && (!r.column || r.column.test(c.name)) && !r.unless?.test(c.name) && !(r.skipKeys && isKey(t, c)));
+  const inefficient = catalog.tables.flatMap((t) => t.columns.filter((c) => hits(t, c)).map((c) => `${t.name}.${c.name} ${c.type}`));
   if (inefficient.length) g.flag(C.INEFFICIENT_TYPES, inefficient.join(', '), { times: inefficient.length });
 }
 
@@ -184,15 +198,31 @@ const numbers = (definition: string) =>
   (definition.replace(STRING, ' ').replace(/\[[^\]]*\]/g, ' ').match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
 /** Values compared without case, spaces or punctuation: 'Tel-Aviv' = 'tel aviv', 'ת"א' = 'תא'. */
 const valueKey = (value: string) => normalizeName(value).replace(/[^\p{L}\p{N}]/gu, '');
+const valuesIn = (definitions: string[]) => new Set(definitions.flatMap((d) => [...strings(d), ...numbers(d).map(String)]).map(valueKey));
+
+type ValueRule = Extract<Rule, { kind: 'enum' | 'range' }>;
+
+/** The definitions hold the range's bounds (a bound may be written one past it: > 0 for ≥ 1), or two of the enum's values. */
+function holds(rule: ValueRule, definitions: string[]): boolean {
+  if (rule.kind === 'range') {
+    const found = new Set(definitions.flatMap(numbers));
+    const has = (...bounds: number[]) => bounds.some((n) => found.has(n));
+    return has(rule.min, rule.min - 1) && has(rule.max, rule.max + 1);
+  }
+  const allowed = new Set(rule.values.map(valueKey));
+  return [...valuesIn(definitions)].filter((v) => allowed.has(v)).length >= 2;
+}
 
 /**
  * Whether the table enforces the rule, by its CHECK definitions as SQL Server stores them ("([severity]>=(1) AND …)").
- * - enum: a CHECK on the column with at least two of the listed values, or a foreign key on the column (a lookup
- *   table). A CHECK on the column with other values is 'other-values' (for the grader to judge).
- * - range: CHECKs on the column with both bounds (a bound may also be written one past it: > 0 for ≥ 1).
+ * - enum: CHECKs on the column with at least two of the listed values, or a foreign key on the column (a lookup
+ *   table). CHECKs on the column with other values are 'other-values' (for the grader to judge).
+ * - range: CHECKs on the column with both bounds.
  * - compare: one CHECK that mentions both columns.
+ * When no column matches an enum's or range's pattern, one CHECK of the table that holds the values or the bounds
+ * counts; otherwise it is 'no-column' (for the grader to judge).
  */
-function enforcement(rule: Exclude<Rule, { kind: 'identity' }>, t: Table): 'enforced' | 'missing' | 'other-values' {
+function enforcement(rule: Exclude<Rule, { kind: 'identity' }>, t: Table): 'enforced' | 'missing' | 'other-values' | 'no-column' {
   const columns = (re: RegExp) => t.columns.filter((c) => re.test(c.name)).map((c) => c.name);
   const mentions = (definition: string, cols: string[]) => cols.some((c) => definition.toLowerCase().includes(`[${c.toLowerCase()}]`));
   if (rule.kind === 'compare') {
@@ -200,15 +230,10 @@ function enforcement(rule: Exclude<Rule, { kind: 'identity' }>, t: Table): 'enfo
     return t.checks.some((d) => mentions(d, a) && mentions(d, b)) ? 'enforced' : 'missing';
   }
   const cols = columns(rule.column);
+  if (!cols.length) return t.checks.some((d) => holds(rule, [d])) ? 'enforced' : 'no-column';
   const definitions = t.checks.filter((d) => mentions(d, cols));
-  if (rule.kind === 'range') {
-    const found = new Set(definitions.flatMap(numbers));
-    const has = (...bounds: number[]) => bounds.some((n) => found.has(n));
-    return has(rule.min, rule.min - 1) && has(rule.max, rule.max + 1) ? 'enforced' : 'missing';
-  }
+  if (holds(rule, definitions)) return 'enforced';
+  if (rule.kind === 'range') return 'missing';
   if (t.fks.some((fk) => fk.columns.some((c) => cols.some((col) => same(col, c))))) return 'enforced';
-  const found = new Set(definitions.flatMap((d) => [...strings(d), ...numbers(d).map(String)]).map(valueKey));
-  const allowed = new Set(rule.values.map(valueKey));
-  if ([...found].filter((v) => allowed.has(v)).length >= 2) return 'enforced';
-  return found.size >= 2 ? 'other-values' : 'missing';
+  return valuesIn(definitions).size >= 2 ? 'other-values' : 'missing';
 }

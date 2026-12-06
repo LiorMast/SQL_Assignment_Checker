@@ -10,7 +10,10 @@ export interface Entity {
   title: string;
   /** Table names that mean this entity; both sides are compared after tableKey() (ddl-checks.ts). */
   aliases: string[];
-  /** A subtype whose columns may live in its supertype's table (one table for the whole ISA hierarchy). */
+  /**
+   * The supertype of this subtype. The subtype's columns may live in the supertype's table (one table for the whole
+   * ISA hierarchy), and when every subtype has its own table the supertype needs none (subtype tables only).
+   */
   optionalIfMergedInto?: string;
   /** Columns of the supertype's table that show the merge. */
   mergedColumns?: RegExp;

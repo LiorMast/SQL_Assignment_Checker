@@ -8,8 +8,8 @@ import { gradeOf } from '../../grader/grade';
 import { Grader } from '../../grader/grader';
 import { ROOT } from '../../grader/paths';
 import type { StudentResult, Submission } from '../../grader/types';
-import type { DdlRunFile } from '../pipelines';
 import { checkDdl, mapTables, type DdlRun } from './ddl-checks';
+import type { DdlRunFile } from './pipeline';
 import { model } from './reference/model';
 
 // The DDL cases need the SQL Server container (`npm run db:up`) and .venv with sqlglot.
@@ -166,7 +166,8 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
   });
 
   // A missing comma inside tblSensor: the statement fails and the table is not created.
-  const broken = () => mutate(['licensePlate char(8) foreign key references tblVehicle (licensePlate),\ninstallationDate', 'licensePlate char(8) foreign key references tblVehicle (licensePlate)\ninstallationDate']);
+  const BROKEN_COMMA: [string, string] = ['licensePlate char(8) foreign key references tblVehicle (licensePlate),\ninstallationDate', 'licensePlate char(8) foreign key references tblVehicle (licensePlate)\ninstallationDate'];
+  const broken = () => mutate(BROKEN_COMMA);
   const classifyFailed = (run: DdlRun, cause: 'student-error') => Object.fromEntries(run.statements.filter((s) => !s.ok).map((s) => [s.index, cause]));
 
   test('a broken statement classified student-error → DDL_ERRORS (the table it failed to create costs nothing more)', async ({}, info) => {
@@ -215,6 +216,101 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     expect(keys(r)).toEqual([]);
     expect(r.review.join('\n')).toContain('tblRoad – סוג כביש');
   });
+
+  test('ISA as subtype tables only (no Vehicle table) → []', async ({}, info) => {
+    const vehicleColumns = [
+      'manufactureYear smallint check (manufactureYear>1950),',
+      "licenseType char(1) check (licenseType in('A', 'B', 'C', 'D')),",
+      'fleeNo smallint not null foreign key references tblVehicleFleet(fleetNo),',
+      'manufacturerNo int foreign key references tblManufacturer(manufacturerNo),',
+    ].join('\n');
+    const run = runSql(
+      'isa',
+      mutate(
+        [statement('tblVehicle'), ''],
+        [statement('tblElectricVehicle'), `create table tblElectricVehicle (\nlicensePlate char(8) primary key,\n${vehicleColumns}\nbatterySize smallint check (batterySize>0))`],
+        [
+          statement('tblFuelVehicle'),
+          `create table tblFuelVehicle (\nlicensePlate char(8) primary key,\n${vehicleColumns}\nfuelType char(2) check (fuelType in('G','O8', 'O6', 'O5')),\noilName varchar(20) foreign key references tblOilType(oilName))`,
+        ],
+        ['licensePlate char(8) foreign key references tblVehicle (licensePlate),\ninstallationDate', 'licensePlate char(8),\ninstallationDate'],
+        ['licensePlate char(8) foreign key references tblVehicle (licensePlate) on delete cascade on update cascade,\nID char(9)', 'licensePlate char(8),\nID char(9)'],
+      ),
+    );
+    allRan(run);
+    expect(keys(check(info, run))).toEqual([]);
+  });
+
+  test('a table name no alias knows: review without an AI map, mapped with one, MISSING_TABLE when the map leaves it out', async ({}, info) => {
+    const run = runSql('renamed', mutate(['create table tblSensor(', 'create table tblDevice(']));
+    allRan(run);
+    const without = check(info, run);
+    expect(keys(without)).toEqual([]);
+    expect(without.review.join('\n')).toContain('tblDevice');
+    expect(keys(check(info, { ...run, tableMap: { Sensor: 'tblDevice' } }))).toEqual([]);
+    expect(keys(check(info, { ...run, tableMap: {} }))).toEqual(['MISSING_TABLE']);
+  });
+
+  test('a failed CREATE TABLE under a name only the AI map knows → DDL_ERRORS, no missing-table review', async ({}, info) => {
+    const run = runSql('renamedbroken', mutate(['create table tblSensor(', 'create table tblDevice('], BROKEN_COMMA));
+    const r = check(info, { ...run, classification: classifyFailed(run, 'student-error'), tableMap: { Sensor: 'tblDevice' } });
+    expect(keys(r)).toEqual(['DDL_ERRORS']);
+    expect(r.review.join('\n')).not.toContain('לא נמצאו טבלאות');
+  });
+
+  test('surrogate key on the assignment, referenced by the trip → []', async ({}, info) => {
+    const run = runSql(
+      'surrogate',
+      mutate(
+        ['primary key (licensePlate, ID))', 'assignmentNo int identity (1,1) primary key,\nunique (licensePlate, ID))'],
+        ['foreign key (licensePlate, ID) references tblAssociateTo(licensePlate, ID))', 'assignmentNo int foreign key references tblAssociateTo(assignmentNo))'],
+      ),
+    );
+    allRan(run);
+    expect(keys(check(info, run))).toEqual([]);
+  });
+
+  test('enum and range on columns the patterns miss: a CHECK on the table with the values / bounds counts → []', async ({}, info) => {
+    const run = runSql(
+      'renamedcols',
+      mutate(
+        ['severityGrade tinyint check(severityGrade between 1 and 5),', 'grade tinyint check(grade between 1 and 5),'],
+        ["district char(1) not null check (district in ('N', 'H', 'T', 'C', 'J', 'S', 'Y'))", "zone char(1) not null check (zone in ('N', 'H', 'T', 'C', 'J', 'S', 'Y'))"],
+      ),
+    );
+    allRan(run);
+    expect(keys(check(info, run))).toEqual([]);
+  });
+
+  test('a column the pattern misses and no CHECK with the bounds → review naming the rule, not MISSING_CHECK', async ({}, info) => {
+    const run = runSql('renamednocheck', mutate(['severityGrade tinyint check(severityGrade between 1 and 5),', 'grade tinyint,']));
+    allRan(run);
+    const r = check(info, run);
+    expect(keys(r)).toEqual([]);
+    expect(r.review.join('\n')).toContain('ציון חומרה');
+  });
+
+  test('bigint keys (PK, identity, FK) are not inefficient; a bigint seat count is', async ({}, info) => {
+    const run = runSql(
+      'bigintkeys',
+      mutate(
+        ['manufacturerNo int primary key,', 'manufacturerNum bigint primary key,'],
+        ['manufacturerNo int foreign key references tblManufacturer(manufacturerNo) on update cascade)', 'manufacturerNum bigint foreign key references tblManufacturer(manufacturerNum) on update cascade)'],
+        ['eventNo bigint primary key,', 'eventNum bigint identity (1,1) primary key,'],
+        ['noOfSeats tinyint check (noOfSeats>0),', 'noOfSeats bigint check (noOfSeats>0),'],
+      ),
+    );
+    allRan(run);
+    const r = check(info, run);
+    expect(keys(r)).toEqual(['INEFFICIENT_TYPES']);
+    expect(r.flags[0].detail).toBe('tblVehicle.noOfSeats bigint');
+  });
+});
+
+test('OCR text with no statements → OCR_SOURCE + review, not MISSING_DDL', ({}, info) => {
+  const r = check(info, { statements: [], catalog: { tables: [] }, sqlSource: 'ocr' });
+  expect(keys(r)).toEqual(['OCR_SOURCE']);
+  expect(r.review).toHaveLength(1);
 });
 
 test('mapTables: names after normalising (tbl, t_, _, plural, Hebrew), then the AI map for the rest', () => {
@@ -233,7 +329,7 @@ test('mapTables: names after normalising (tbl, t_, _, plural, Hebrew), then the 
 test.describe('gradeEx1', () => {
   test.describe.configure({ mode: 'serial' });
 
-  const SUBMISSIONS: Record<string, { extract?: Partial<Extract>; ddlRun?: Partial<DdlRunFile>; review?: object }> = {
+  const SUBMISSIONS: Record<string, { files?: string[]; extract?: Partial<Extract>; ddlRun?: Partial<DdlRunFile>; review?: object }> = {
     // Nothing ran: no extract.json, no ddl-run.json.
     nothing: {},
     // No DDL found by the AI, two constraints listed; the extract's own review reason is passed on.
@@ -248,6 +344,8 @@ test.describe('gradeEx1', () => {
       ddlRun: { statements: [{ index: 0, sql: 'create table x (a int,, b int)', ok: false, error: { number: 102, message: "Incorrect syntax near ','." } }] },
       review: { classification: { 0: 'student-error' } },
     },
+    // No DDL found, but the submission holds a .sql file the extract did not use.
+    sqlfile: { files: ['files/schema.sql'], extract: { answers: [], sqlSource: {} }, ddlRun: {} },
   };
 
   let results: Map<string, StudentResult>;
@@ -263,7 +361,12 @@ test.describe('gradeEx1', () => {
       if (s.ddlRun) write(id, 'ddl-run.json', { statements: [], catalog: { tables: [] }, removed: [], ...s.ddlRun });
       if (s.review) write(id, 'review.json', s.review);
     }
-    const manifest: Submission[] = Object.keys(SUBMISSIONS).map((id) => ({ id, source: id, members: [{ participantId: `p_${id}`, name: 'Test Student', matched: true }] }));
+    const manifest: Submission[] = Object.entries(SUBMISSIONS).map(([id, s]) => ({
+      id,
+      source: id,
+      ...(s.files && { files: s.files }),
+      members: [{ participantId: `p_${id}`, name: 'Test Student', matched: true }],
+    }));
     fs.writeFileSync(path.join(work, 'manifest.json'), JSON.stringify(manifest));
     const run = spawnSync('npx', ['playwright', 'test', '--project=ex1'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, GRADER_DATA_ROOT: root, GRADER_EXERCISE: 'ex1' } });
     expect(run.stdout, run.stderr).toContain(`Grading ex1: ${manifest.length} submission(s)`);
@@ -300,5 +403,11 @@ test.describe('gradeEx1', () => {
 
   test('review.json classification reaches the DDL checks', () => {
     expect(keys(results.get('failed')!)).toEqual(['DDL_ERRORS']);
+  });
+
+  test('no DDL but an unused .sql file → review naming it, not MISSING_DDL', () => {
+    const r = results.get('sqlfile')!;
+    expect(r.flags).toEqual([]);
+    expect(r.review.join('\n')).toContain('files/schema.sql');
   });
 });

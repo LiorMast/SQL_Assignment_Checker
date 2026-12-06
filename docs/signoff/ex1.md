@@ -36,7 +36,7 @@ A student's table matches an entity when its normalised name equals one of the e
 - remove `_` and spaces
 - strip one trailing `s`
 
-For example, `tblVehicles`, `T_Vehicle` and `vehicle` all become `vehicle`. Task 11 will add the AI review's own table map. It will cover only the entities that no alias matched.
+For example, `tblVehicles`, `T_Vehicle` and `vehicle` all become `vehicle`. For the entities that no alias matched, the AI review's table map (entity → table, added in Task 11) names their tables. It also names the tables of failed CREATE TABLE statements.
 
 | Entity | Hebrew (shown in details) | Aliases |
 |---|---|---|
@@ -58,6 +58,11 @@ For example, `tblVehicles`, `T_Vehicle` and `vehicle` all become `vehicle`. Task
 
 A table that matches no alias is simply extra (for example, a lookup table such as `tblDistrict`). Extra tables cost nothing, except that every table still needs a primary key.
 
+The vehicle hierarchy (ISA) may be mapped in any of the three ways the lecturer accepts:
+- **A table for the vehicle and one for each subtype.** This is the reference's way.
+- **One vehicle table.** The subtypes' columns are in the vehicle table: a column matching `/fuel|oil/i` stands for the fuel vehicle, and one matching `/battery|range/i` for the electric vehicle. The subtypes' rules and foreign keys (fuel type, the oil type) are then checked on the vehicle table.
+- **Subtype tables only.** When both subtypes have their own tables, the vehicle needs no table of its own. Its foreign keys (to the fleet and the manufacturer) and its license-type rule are not checked. Relationships that point at the vehicle (sensor, assignment, trip, the subtypes) are not counted as missing foreign keys.
+
 ### Relationships (each one needs a foreign key from the child table to the parent table)
 
 | Child | Parent | Child | Parent |
@@ -73,7 +78,7 @@ A table that matches no alias is simply extra (for example, a lookup table such 
 
 A relationship counts as having its foreign key in either of these cases:
 - The child has a foreign key straight to the parent.
-- The child has a foreign key to a table whose referenced columns include a foreign key to the parent. This is how the reference does it: the trip references the assignment's `(licensePlate, ID)`, which references the vehicle and the driver.
+- The child has a foreign key to a table that has a foreign key to the parent, whatever columns either key uses. The reference does it this way: the trip references the assignment's `(licensePlate, ID)`, and the assignment references the vehicle and the driver. A trip that references a surrogate `assignmentNo` counts the same way.
 
 ### Constraints
 
@@ -94,22 +99,22 @@ How the values are compared:
 - English and Hebrew values both count.
 - The one-letter codes are the reference's own codes.
 - An enum also counts as enforced by a foreign key on the column (a lookup table instead of a CHECK).
-- If no column of the table matches the pattern, the rule counts as missing.
+- If no column of the table matches an enum's or a range's pattern (the student named it differently), one CHECK anywhere in the table that holds ≥ 2 of the values, or both bounds, counts as enforced. Otherwise you get a review reason naming the rule, not MISSING_CHECK.
 - If a CHECK on the column lists ≥ 2 values that are not in the list (other codes), no points are taken. You get a review reason instead, to judge it by hand.
 
 ### Failed statements, missing input and OCR (how the DDL checks treat them)
 
 - **Failed statement.** A statement that failed costs points (DDL_ERRORS) only when the AI review (Task 11) classifies it as the student's own error. A failure that is unclassified, a PDF artifact or another dialect costs nothing. It becomes a review reason.
 - **Table touched by a failed statement.** Its keys and constraints are not checked. This applies to the table a failed CREATE or ALTER TABLE names, so one error is never deducted twice. A review reason names those tables.
-- **Missing tables after a failed CREATE TABLE.** Sometimes a CREATE TABLE fails under a name that no alias matches, and some entities then have no table. You get a review reason instead of MISSING_TABLE.
+- **Missing tables after a failed CREATE TABLE.** Sometimes a CREATE TABLE fails under a name that neither the aliases nor the AI map knows, and some entities then have no table. You get a review reason instead of MISSING_TABLE.
+- **Unrecognised table names.** Some entities have no table, some tables match no alias, and no AI map was supplied. You get a review reason that names both, instead of MISSING_TABLE. When the AI map was supplied, the entities it leaves without a table get MISSING_TABLE.
 - **Statement over 10 seconds.** It is stopped. You get a review reason, and no points are taken.
 - **Another dialect.** A statement that ran only after it was translated from another dialect gets OTHER_DIALECT (0 points). That covers MySQL, PostgreSQL, Oracle and SQLite. A failed statement never gets OTHER_DIALECT.
-- **OCR source.** A DDL read from an image by OCR gets OCR_SOURCE (0 points) plus a review reason. Its failed statements are never deducted. Its other checks still run.
+- **OCR source.** A DDL read from an image by OCR gets OCR_SOURCE (0 points) plus a review reason. Its failed statements are never deducted, and OCR text with no statements at all is not MISSING_DDL. Its other checks still run.
 - **DDL never ran.** If `ddl-run.json` is missing, or SQL Server itself failed, you get a review reason and no points are taken.
 - **No DDL without the AI.** If no DDL was found and the extract ran without the AI, you get a review reason, not MISSING_DDL. The DDL may be an image.
+- **DDL only in an attached .sql file.** When the document has no DDL, the attached .sql with the most CREATE TABLE statements is run, with a review reason naming it. When the document has DDL, an attached .sql is run only if its CREATE TABLE count matches the document's. When no DDL ran but the submission holds a .sql file that was not run, you get a review reason, not MISSING_DDL.
 - **FEW_CONSTRAINTS.** It counts 3 points for each constraint below 4, but only when the AI extract counted them. Otherwise you get a review reason.
-
-**For you to decide:** an ISA mapped to subtype tables only, with no Vehicle table, gets MISSING_TABLE for Vehicle. The lecturer accepts that mapping. Should Vehicle become optional when both subtype tables exist?
 
 ## 3. Inefficient types (`exercises/ex1/type-rules.ts`)
 
@@ -118,7 +123,7 @@ Each column that a rule hits is one INEFFICIENT_TYPES item (1 point each, at mos
 | Type | Column name | Except columns named |
 |---|---|---|
 | `nvarchar(max)`, `varchar(max)`, `ntext`, `text` | any | `/desc\|note\|comment\|remark\|picture\|photo\|image\|url/i` |
-| `bigint` | `/year\|seat\|severity\|count\|level\|num/i` | none |
+| `bigint` | `/year\|seat\|severity\|count\|level\|num/i` | key columns: primary key, identity and foreign key columns (a foreign key must have the type of the key it references) |
 
 ## 4. Comments table (`exercises/ex1/comments/v1.ts`, draft)
 

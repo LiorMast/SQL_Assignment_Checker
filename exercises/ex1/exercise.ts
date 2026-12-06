@@ -4,7 +4,7 @@ import { loadExtract } from '../../grader/ai/extract';
 import type { Grader } from '../../grader/grader';
 import { workDir } from '../../grader/paths';
 import type { Submission } from '../../grader/types';
-import { loadDdlRun } from '../pipelines';
+import { loadDdlRun } from './pipeline';
 import { C } from './comments';
 import { checkDdl, type FailureCause } from './ddl-checks';
 import { model } from './reference/model';
@@ -42,6 +42,11 @@ export async function gradeEx1(s: Submission, g: Grader): Promise<void> {
       if (ddl.error) return;
       if (!ddl.statements.length && !extract?.ai) {
         g.review('לא נמצא DDL בטקסט ההגשה והחילוץ נעשה ללא AI (ייתכן שה-DDL מופיע כתמונה) – יש לבדוק ידנית');
+        return;
+      }
+      const unusedSql = (s.files ?? []).filter((f) => /\.sql$/i.test(f) && f !== extract?.sqlFile);
+      if (!ddl.statements.length && unusedSql.length) {
+        g.review(`לא נמצא DDL להרצה, אך בהגשה יש קובץ SQL שלא הורץ (${unusedSql.join(', ')}) – יש לבדוק ידנית`);
         return;
       }
       checkDdl({ ...ddl, classification: loadReview(s.id)?.classification }, model, g);

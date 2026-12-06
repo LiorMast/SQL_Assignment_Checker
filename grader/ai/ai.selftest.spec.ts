@@ -274,6 +274,26 @@ test('sql source: matching .sql file → file, OCR ddl page → ocr', () => {
   }
 });
 
+test('document without DDL: the attached .sql with the most CREATE TABLE is used, with a review naming it', () => {
+  const s = scenario();
+  try {
+    s.roster([['900001', DANA]]);
+    const files = { 'files/notes.sql': '-- nothing here\n', 'files/one.sql': DDL_TEXT.split('\n\n')[0], 'files/all.sql': DDL_TEXT };
+    s.submission('900001', { pages: pagesWith('עמוד שער', 'נספח: הקוד מצורף בקובץ נפרד'), files });
+    const reply = answer([{ name: DANA }], { approval: true });
+    reply.output.answers = [];
+    s.responses.extract = reply;
+    s.run();
+    const e = s.extract('900001');
+    expect(e.answers).toEqual([]);
+    expect(e.sqlSource).toEqual({ ddl: 'file' });
+    expect(e.sqlFile).toBe('files/all.sql');
+    expect(e.reviews.join('\n')).toContain('files/all.sql');
+  } finally {
+    s.cleanup();
+  }
+});
+
 test('members use AI names even when page text is garbled', () => {
   const s = scenario();
   try {
