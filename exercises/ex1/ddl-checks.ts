@@ -1,0 +1,214 @@
+import type { SqlSource } from '../../grader/ai/extract';
+import type { Grader } from '../../grader/grader';
+import type { Catalog, Table } from '../../grader/sql/catalog';
+import type { SandboxRun } from '../../grader/sql/sandbox';
+import { normalizeName } from '../../grader/text';
+import { C } from './comments';
+import type { Entity, Model, Rule } from './reference/model';
+import { TYPE_RULES } from './type-rules';
+
+/** How the AI review explains a statement that failed. */
+export type FailureCause = 'student-error' | 'pdf-artifact' | 'other-dialect';
+
+/** The student's DDL as it ran in the sandbox (ddl-run.json), with the AI review's classification of its failures. */
+export interface DdlRun {
+  statements: SandboxRun[];
+  catalog: Catalog;
+  sqlSource?: SqlSource;
+  /** By statement index. */
+  classification?: Record<number, FailureCause>;
+}
+
+const DIALECT_NAMES: Record<string, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', oracle: 'Oracle', sqlite: 'SQLite' };
+
+/** SQL Server compares names case-insensitively. */
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const list = (items: string[]) => [...new Set(items)].join(', ');
+
+/** A table name as compared with the model's aliases: Hebrew via normalizeName, lowercase, no tbl / t_ prefix, no '_' or spaces, no trailing s. */
+export function tableKey(name: string): string {
+  return normalizeName(name).replace(/^(tbl|t_)/, '').replace(/[_\s]/g, '').replace(/s$/, '');
+}
+
+const byAlias = (model: Model, name: string): Entity | undefined => {
+  const key = tableKey(name);
+  return model.entities.find((e) => e.aliases.some((a) => tableKey(a) === key));
+};
+
+/**
+ * The table of each entity: the table whose name is one of the entity's aliases; then, for entities still without
+ * one, the table the AI review named (aiMap: entity → table name). A table holds one entity at most.
+ */
+export function mapTables(catalog: Catalog, model: Model, aiMap: Record<string, string> = {}): Map<string, Table> {
+  const map = new Map<string, Table>();
+  for (const table of catalog.tables) {
+    const entity = byAlias(model, table.name);
+    if (entity && !map.has(entity.name)) map.set(entity.name, table);
+  }
+  const used = new Set(map.values());
+  for (const entity of model.entities) {
+    const name = aiMap[entity.name];
+    const table = !map.has(entity.name) && name ? catalog.tables.find((t) => same(t.name, name) && !used.has(t)) : undefined;
+    if (table) {
+      map.set(entity.name, table);
+      used.add(table);
+    }
+  }
+  return map;
+}
+
+const NAME = '(?:\\[[^\\]]+\\]|"[^"]+"|`[^`]+`|[\\p{L}\\p{N}_#@$]+)';
+const TARGET = new RegExp(`\\b(?:create|alter)\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:${NAME}\\s*\\.\\s*)*(${NAME})`, 'iu');
+
+/** The table a CREATE / ALTER TABLE statement is about, without its schema or quotes. */
+function targetTable(sql: string): string | undefined {
+  const code = sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
+  return TARGET.exec(code)?.[1].replace(/^[[`"]|[\]`"]$/g, '');
+}
+
+/** "פקודה 5 (tblSensor)": statements are numbered from 1 for the grader and the student. */
+function label(s: SandboxRun): string {
+  const table = targetTable(s.sql);
+  return `פקודה ${s.index + 1}${table ? ` (${table})` : ''}`;
+}
+
+/**
+ * Flags the DDL comments for one run against the model. Neither the grader nor the copy from the PDF ever costs
+ * points: a failed statement is deducted only when the AI review classified it as the student's error, and a table
+ * that a failed statement was about is not checked further (a review reason says so).
+ */
+export function checkDdl(run: DdlRun, model: Model, g: Grader): void {
+  if (!run.statements.length) {
+    g.flag(C.MISSING_DDL);
+    return;
+  }
+  if (run.sqlSource === 'ocr') {
+    g.flag(C.OCR_SOURCE);
+    g.review('ה-DDL חולץ מתמונה (OCR) – יש לבדוק ידנית את הרצתו ואת תוצאות הבדיקות');
+  }
+  checkStatements(run, g);
+  checkTables(run, model, g);
+}
+
+function checkStatements(run: DdlRun, g: Grader): void {
+  const ocr = run.sqlSource === 'ocr';
+  const failed = run.statements.filter((s) => !s.ok);
+  const cause = (s: SandboxRun) => run.classification?.[s.index];
+
+  const errors = ocr ? [] : failed.filter((s) => !s.timedOut && cause(s) === 'student-error');
+  if (errors.length) g.flag(C.DDL_ERRORS, list(errors.map(label)), { times: errors.length });
+  const timedOut = failed.filter((s) => s.timedOut);
+  if (timedOut.length) g.review(`פקודות שלא הסתיימו תוך 10 שניות ונעצרו (לא ירדו נקודות): ${list(timedOut.map(label))}`);
+  const unexplained = failed.filter((s) => !s.timedOut && (ocr || !cause(s)));
+  if (unexplained.length) g.review(`פקודות שנכשלו ב-SQL Server ולא ירדו עליהן נקודות – יש לבדוק ידנית: ${list(unexplained.map(label))}`);
+
+  const retried = run.statements.filter((s) => s.retried);
+  if (retried.length) g.flag(C.DDL_TABLE_ORDER, list(retried.map(label)));
+  // Only a run that succeeded counts as another dialect: on a failed run, `dialect` is just the last attempt's.
+  const dialects = run.statements.filter((s) => s.ok && s.dialect).map((s) => DIALECT_NAMES[s.dialect!] ?? s.dialect!);
+  if (dialects.length) g.flag(C.OTHER_DIALECT, list(dialects));
+}
+
+function checkTables(run: DdlRun, model: Model, g: Grader): void {
+  const { catalog } = run;
+  const tables = mapTables(catalog, model);
+  /** A subtype kept as columns of its supertype's table lives in that table. */
+  const mergedInto = (e: Entity) => {
+    const host = e.optionalIfMergedInto ? tables.get(e.optionalIfMergedInto) : undefined;
+    return host?.columns.some((c) => e.mergedColumns?.test(c.name)) ? host : undefined;
+  };
+  const tableOf = new Map(model.entities.map((e) => [e.name, tables.get(e.name) ?? mergedInto(e)]));
+
+  // A table that a failed statement is about was not created, or lacks what the statement added: its checks are skipped.
+  const failedTables = run.statements.filter((s) => !s.ok).flatMap((s) => targetTable(s.sql) ?? []);
+  if (failedTables.length) g.review(`טבלאות שפקודה עליהן נכשלה – המפתחות והאילוצים שלהן לא נבדקו אוטומטית: ${list(failedTables)}`);
+  const incomplete = (t: Table) => failedTables.some((name) => same(name, t.name));
+  const checked = (entity: string) => {
+    const t = tableOf.get(entity);
+    return t && !incomplete(t) ? t : undefined;
+  };
+
+  const missing = model.entities.filter((e) => !tableOf.get(e.name) && !failedTables.some((name) => byAlias(model, name) === e));
+  // A failed CREATE TABLE whose name matches no entity may be one of the missing tables.
+  const unknownFailed = failedTables.filter((name) => !byAlias(model, name) && !catalog.tables.some((t) => same(t.name, name)));
+  const missingTitles = list(missing.map((e) => e.title));
+  if (missing.length && unknownFailed.length) {
+    g.review(`לא נמצאו טבלאות עבור: ${missingTitles}; ייתכן שהן בין הטבלאות שיצירתן נכשלה (${list(unknownFailed)}) – יש לבדוק ידנית`);
+  } else if (missing.length) {
+    g.flag(C.MISSING_TABLE, missingTitles, { times: missing.length });
+  }
+
+  const noPk = catalog.tables.filter((t) => !t.pk && !incomplete(t));
+  if (noPk.length) g.flag(C.NO_PK, list(noPk.map((t) => t.name)), { times: noPk.length });
+
+  const byName = (name: string) => catalog.tables.find((t) => same(t.name, name));
+  // A foreign key to the parent, or to a key that holds one (the reference's trip → assignment(licensePlate, ID) → vehicle, driver).
+  const references = (child: Table, parent: Table) =>
+    child.fks.some(
+      (fk) =>
+        same(fk.refTable, parent.name) ||
+        byName(fk.refTable)?.fks.some((via) => same(via.refTable, parent.name) && via.columns.every((c) => fk.refColumns.some((r) => same(r, c)))),
+    );
+  const missingFks = model.relationships.flatMap(({ child, parent }) => {
+    const [c, p] = [checked(child), tableOf.get(parent)];
+    return c && p && c !== p && !references(c, p) ? [`${c.name} → ${p.name}`] : [];
+  });
+  if (missingFks.length) g.flag(C.MISSING_FK, missingFks.join(', '), { times: missingFks.length });
+
+  const unenforced: string[] = [];
+  for (const rule of model.rules) {
+    const t = checked(rule.entity);
+    if (!t) continue;
+    if (rule.kind === 'identity') {
+      if (!t.columns.some((c) => c.identity)) g.flag(C.NO_IDENTITY, t.name);
+      continue;
+    }
+    const status = enforcement(rule, t);
+    if (status === 'missing') unenforced.push(`${t.name} – ${rule.title}`);
+    if (status === 'other-values') g.review(`רשימת הערכים המותרים (${t.name} – ${rule.title}) שונה מהצפוי – יש לבדוק ידנית`);
+  }
+  if (unenforced.length) g.flag(C.MISSING_CHECK, unenforced.join(', '), { times: unenforced.length });
+
+  const inefficient = catalog.tables.flatMap((t) =>
+    t.columns
+      .filter((c) => TYPE_RULES.some((r) => r.type.test(c.type) && (!r.column || r.column.test(c.name)) && !r.unless?.test(c.name)))
+      .map((c) => `${t.name}.${c.name} ${c.type}`),
+  );
+  if (inefficient.length) g.flag(C.INEFFICIENT_TYPES, inefficient.join(', '), { times: inefficient.length });
+}
+
+const STRING = /N?'((?:[^']|'')*)'/g;
+const strings = (definition: string) => [...definition.matchAll(STRING)].map((m) => m[1].replace(/''/g, "'"));
+/** Numbers outside strings and [column names]. */
+const numbers = (definition: string) =>
+  (definition.replace(STRING, ' ').replace(/\[[^\]]*\]/g, ' ').match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+/** Values compared without case, spaces or punctuation: 'Tel-Aviv' = 'tel aviv', 'ת"א' = 'תא'. */
+const valueKey = (value: string) => normalizeName(value).replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * Whether the table enforces the rule, by its CHECK definitions as SQL Server stores them ("([severity]>=(1) AND …)").
+ * - enum: a CHECK on the column with at least two of the listed values, or a foreign key on the column (a lookup
+ *   table). A CHECK on the column with other values is 'other-values' (for the grader to judge).
+ * - range: CHECKs on the column with both bounds (a bound may also be written one past it: > 0 for ≥ 1).
+ * - compare: one CHECK that mentions both columns.
+ */
+function enforcement(rule: Exclude<Rule, { kind: 'identity' }>, t: Table): 'enforced' | 'missing' | 'other-values' {
+  const columns = (re: RegExp) => t.columns.filter((c) => re.test(c.name)).map((c) => c.name);
+  const mentions = (definition: string, cols: string[]) => cols.some((c) => definition.toLowerCase().includes(`[${c.toLowerCase()}]`));
+  if (rule.kind === 'compare') {
+    const [a, b] = rule.columns.map(columns);
+    return t.checks.some((d) => mentions(d, a) && mentions(d, b)) ? 'enforced' : 'missing';
+  }
+  const cols = columns(rule.column);
+  const definitions = t.checks.filter((d) => mentions(d, cols));
+  if (rule.kind === 'range') {
+    const found = new Set(definitions.flatMap(numbers));
+    const has = (...bounds: number[]) => bounds.some((n) => found.has(n));
+    return has(rule.min, rule.min - 1) && has(rule.max, rule.max + 1) ? 'enforced' : 'missing';
+  }
+  if (t.fks.some((fk) => fk.columns.some((c) => cols.some((col) => same(col, c))))) return 'enforced';
+  const found = new Set(definitions.flatMap((d) => [...strings(d), ...numbers(d).map(String)]).map(valueKey));
+  const allowed = new Set(rule.values.map(valueKey));
+  if ([...found].filter((v) => allowed.has(v)).length >= 2) return 'enforced';
+  return found.size >= 2 ? 'other-values' : 'missing';
+}

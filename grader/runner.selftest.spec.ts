@@ -48,12 +48,17 @@ function repoResultsSnapshot(): string[] {
 /** Runs the real grading pipeline (Playwright, the reporter) once as a child against a temp data root. */
 function runGrading(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grader-runner-'));
-  fs.mkdirSync(path.join(root, '.work', 'ex1'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.work', 'ex1', 'manifest.json'), JSON.stringify(SUBMISSIONS));
+  const work = path.join(root, '.work', 'ex1');
+  fs.mkdirSync(path.join(work, 'A'), { recursive: true });
+  fs.writeFileSync(path.join(work, 'manifest.json'), JSON.stringify(SUBMISSIONS));
+  // A: the AI extract found no DDL, so the sandbox ran nothing → MISSING_DDL (35). The others have no artifacts: reviews only.
+  const extract = { submitters: [], approval: { found: false }, sections: [], constraintsListed: 4, answers: [], ai: true, verified: {}, sqlSource: {} };
+  fs.writeFileSync(path.join(work, 'A', 'extract.json'), JSON.stringify(extract));
+  fs.writeFileSync(path.join(work, 'A', 'ddl-run.json'), JSON.stringify({ statements: [], catalog: { tables: [] }, removed: [] }));
   const run = spawnSync('npx', ['playwright', 'test', '--project=ex1'], {
     cwd: ROOT,
     encoding: 'utf8',
-    env: { ...process.env, GRADER_DATA_ROOT: root, GRADER_EXERCISE: 'ex1', GRADER_TEST_STUB_FLAG: 'NO_PK' },
+    env: { ...process.env, GRADER_DATA_ROOT: root, GRADER_EXERCISE: 'ex1' },
   });
   // A deduction fails its test, so a non-zero exit is normal; what matters is that the reporter wrote the outputs.
   expect(run.stdout, run.stderr).toContain(`Grading ex1: ${SUBMISSIONS.length} submission(s)`);
@@ -72,17 +77,17 @@ test.beforeAll(() => {
   root = runGrading();
 });
 
-test('results.json has A with NO_PK and B ungraded', () => {
+test('results.json has A with MISSING_DDL and B ungraded', () => {
   const a = resultOf('A');
   const b = resultOf('B');
-  expect(a.flags.map((f) => f.key)).toEqual(['NO_PK']);
+  expect(a.flags.map((f) => f.key)).toEqual(['MISSING_DDL']);
   expect(a.graded).toBe(true);
   expect(a.students).toEqual(['A1', 'A2']);
   expect(b.graded).toBe(false);
   expect(b.review).toContain('לא נמצא קובץ להגשה');
 });
 
-test('grades.xlsx has one row per member, A1 and A2 both 98', async () => {
+test('grades.xlsx has one row per member, A1 and A2 both 65', async () => {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(path.join(root, 'results', 'ex1', 'grades.xlsx'));
   const sheet = workbook.getWorksheet('ציוני מטלה 1')!;
@@ -91,8 +96,8 @@ test('grades.xlsx has one row per member, A1 and A2 both 98', async () => {
     const id = sheet.getRow(i).getCell(1).value;
     if (id !== null && id !== undefined) rows.set(String(id), sheet.getRow(i).getCell(2).value);
   }
-  expect(rows.get('A1')).toBe(98);
-  expect(rows.get('A2')).toBe(98);
+  expect(rows.get('A1')).toBe(65);
+  expect(rows.get('A2')).toBe(65);
   expect(sheet.getRow(3).getCell(5).value).toBe('A');
 });
 
@@ -108,7 +113,7 @@ test('a LATE note is a 0-point flag, a review reason and in the feedback', () =>
   expect(flag.no).toBe(104);
   expect(flag.points).toBe(0);
   expect(c.review).toContain(late.text);
-  expect(gradeOf(c)).toBe(gradeOf(resultOf('A')));
+  expect(gradeOf(c)).toBe(100);
   expect(fs.readFileSync(path.join(root, 'results', 'ex1', 'feedback', 'C.txt'), 'utf8')).toContain(late.text);
 });
 

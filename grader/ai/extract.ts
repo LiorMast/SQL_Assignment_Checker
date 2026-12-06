@@ -46,7 +46,7 @@ export function loadExtract(ex: string, id: string): Extract | undefined {
 }
 
 /** Text of a .sql file: UTF-16 (SSMS) or UTF-8, without a BOM. */
-function readSql(file: string): string {
+export function readSql(file: string): string {
   const buf = fs.readFileSync(file);
   const text = buf[0] === 0xff && buf[1] === 0xfe ? buf.toString('utf16le') : buf.toString('utf8');
   return text.replace(/^\uFEFF/, '');
