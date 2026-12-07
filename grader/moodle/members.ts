@@ -19,7 +19,7 @@ const OWN = [UNMATCHED, FUZZY, AMBIGUOUS, NO_NAMES, PAIRS_UNKNOWN];
 const Pairs = z.record(z.string(), z.array(z.string()));
 
 /** manual-submissions/<ex>/pairs.json: { "<subId>": ["<participantId>", …] }, the grader's member overrides. */
-function loadPairs(ex: string): Record<string, string[]> {
+export function loadPairs(ex: string): Record<string, string[]> {
   const file = pairsFile(ex);
   if (!fs.existsSync(file)) return {};
   const parsed = Pairs.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')));
@@ -89,6 +89,16 @@ function resolveOne(ex: string, sub: Submission, byParticipant: Map<string, Rost
   if (notes.length) out.notes = notes;
   if (reviews.length) out.reviews = reviews;
   return out;
+}
+
+/** results.json keeps its own copy of the members (the grades page and grades.xlsx read it): a row per student of the group. */
+export function applyMembersToResults<R extends { id: string }>(results: R[], subs: Submission[]): void {
+  for (const s of subs) {
+    const r = results.find((x) => x.id === s.id);
+    if (!r) continue;
+    const members = s.members ?? [];
+    Object.assign(r, { group: s.id, students: members.map((m) => m.participantId).filter((id): id is string => !!id), memberNames: members.map((m) => m.name) });
+  }
 }
 
 /** Each participant in more than one submission gets a review reason on every one of them; nothing is merged. */

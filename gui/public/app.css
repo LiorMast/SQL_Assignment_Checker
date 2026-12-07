@@ -475,3 +475,18 @@ main > h1:first-child { margin-bottom: 16px; }
 .sql-table tr.fail .status { color: var(--bad); }
 .sql-table tr.dialect .status, .sql-table tr.timeout .status { color: var(--warn); }
 .sql-table pre { margin: 4px 0 0; white-space: pre-wrap; background: var(--sunken); padding: 6px; border-radius: 6px; }
+
+/* The Moodle list */
+.moodle-table td.moodle-feedback { white-space: pre-wrap; }
+.moodle-table td .btn { margin-inline-start: 8px; }
+.moodle-table tr.moodle-review td, .moodle-table tr.moodle-ungraded td { background: var(--warn-soft); }
+.moodle-table .mark { font-size: 12px; font-weight: 600; margin-inline-start: 8px; color: var(--warn); }
+.moodle-page section { margin-top: 20px; }
+.moodle-page h3 { margin: 0 0 6px; font-size: 16px; }
+
+/* The members editor of the submission panel */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0 0 8px; list-style: none; }
+.sub-content ul.chips { padding-inline-start: 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--sunken); }
+.chip .btn { padding: 0 6px; }
+.member-add { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

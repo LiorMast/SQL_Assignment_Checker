@@ -188,3 +188,65 @@ test.describe('submission details', () => {
   });
 });
 
+
+test.describe('members route', () => {
+  const put = (ids: unknown, id = SUB_ID) => send('PUT', `/api/exercises/ex1/submissions/${id}/members`, { participantIds: ids });
+  const pairs = () => path.join(root, 'manual-submissions', 'ex1', 'pairs.json');
+  const readJson = (...p: string[]) => JSON.parse(fs.readFileSync(path.join(root, ...p), 'utf8'));
+  const lock = path.join('results', 'ex1', '.lock');
+
+  test.beforeAll(() => {
+    fs.writeFileSync(path.join(root, 'exercises/ex1/moodle/A.csv'), 'Identifier,Full name\n654321,Test Student\n777001,Partner One\n777002,Partner Two\n');
+  });
+
+  test('refuses unknown participants, an empty list and a bad body, and writes nothing', async () => {
+    const unknown = await put(['654321', '999999']);
+    expect(unknown.status).toBe(400);
+    expect(((await unknown.json()) as { error: string }).error).toContain('999999');
+    expect((await put([])).status).toBe(400);
+    expect((await put('654321')).status).toBe(400);
+    expect((await put([1])).status).toBe(400);
+    expect((await put(['654321'], '999999')).status).toBe(404);
+    expect(fs.existsSync(pairs())).toBe(false);
+  });
+
+  test('is refused while a job holds the exercise lock', async () => {
+    fs.writeFileSync(path.join(root, lock), JSON.stringify({ pid: process.pid, kind: 'grade', at: new Date().toISOString() }));
+    try {
+      const res = await put(['654321', '777001']);
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toContain('בטיפול');
+      expect(fs.existsSync(pairs())).toBe(false);
+    } finally {
+      fs.rmSync(path.join(root, lock), { force: true });
+    }
+  });
+
+  test('saves pairs.json, the manifest and results.json together, deduplicated, without re-grading', async () => {
+    const flagsBefore = readJson('results/ex1/results.json')[0].flags;
+    const res = await put(['654321', '777001', '777001']);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ regrade: false });
+    expect(readJson('manual-submissions/ex1/pairs.json')).toEqual({ [SUB_ID]: ['654321', '777001'] });
+    const manifest = readJson('.work/ex1/manifest.json');
+    expect(manifest[0].members.map((m: { participantId: string }) => m.participantId)).toEqual(['654321', '777001']);
+    const [result] = readJson('results/ex1/results.json');
+    expect(result).toMatchObject({ group: SUB_ID, students: ['654321', '777001'], memberNames: ['Test Student', 'Partner One'] });
+    expect(result.flags).toEqual(flagsBefore);
+    const sheet = new ExcelJS.Workbook();
+    await sheet.xlsx.readFile(path.join(root, 'results/ex1/grades.xlsx'));
+    const ids = new Set<string>();
+    sheet.worksheets[0].eachRow((row) => ids.add(String(row.getCell(1).value)));
+    expect(ids.has('777001')).toBe(true);
+    const moodle = await getJson<{ courses: { rows: { participantId: string }[] }[] }>('/api/exercises/ex1/moodle');
+    expect(moodle.courses.flatMap((c) => c.rows.map((r) => r.participantId)).sort()).toEqual(['654321', '777001']);
+  });
+
+  test('says a re-grade is needed when the procedure notes change', async () => {
+    // The PDF lists three names and no approval: three members is not a pair, so GROUP_SIZE appears (not recomputed in results.json).
+    const dir = path.join(root, '.work/ex1', SUB_ID);
+    fs.writeFileSync(path.join(dir, 'extract.json'), JSON.stringify({ ai: true, submitters: [{ name: 'Test Student' }, { name: 'Partner One' }, { name: 'Partner Two' }], approval: { found: false } }));
+    const res = await put(['654321', '777001', '777002']);
+    expect(await res.json()).toEqual({ regrade: true });
+  });
+});

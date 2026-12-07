@@ -150,3 +150,16 @@ export function toast(text: string): void {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (node.hidden = true), 2600);
 }
+
+/** Puts `text` on the clipboard (the clipboard API needs HTTPS or localhost, so plain HTTP on the LAN uses a hidden textarea). Nothing leaves the browser. */
+export async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = el('textarea', { class: 'offscreen' }, text);
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+}

@@ -11,10 +11,8 @@ import { resultsDir } from '../../grader/paths';
 import { mergeEditsPatch, type EditsPatch } from '../shared/edits-patch';
 import type { EventHub } from '../events';
 import { serveFile } from '../files';
-import { exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
+import { EXERCISE_BUSY as BUSY, exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
 import { loadAutomaticResults, type Rebuilder } from '../rebuild';
-
-const BUSY = new HttpError(409, 'התרגיל בטיפול כרגע (בדיקה, הורדה או בניית דוחות). נסו שוב בעוד רגע.');
 
 /** Writing over grades.xlsx while Excel has it open (`~$grades.xlsx`) would fail or be lost when Excel saves. */
 function refuseWhileOpen(key: string): void {

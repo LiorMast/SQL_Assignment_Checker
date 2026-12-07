@@ -8,6 +8,7 @@ import { applyEdits, type GradeEdits } from '../grader/apply-edits';
 import { gradeOf } from '../grader/grade';
 import { writeWorkbook } from '../grader/output';
 import type { StudentResult } from '../grader/types';
+import { NOTIFY_BANNER } from './client/pages/moodle';
 import { ex1Results, flag, makeDataRoot, SUB_ID } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
 
@@ -611,6 +612,78 @@ test.describe('grades tab', () => {
     await expect(page.locator('#status')).toContainText('נשמר', { timeout: 10_000 });
     expect(readEdits(root)?.groups?.[SUB_ID]).toEqual({ grade: 88 });
     expect(attempts).toBe(2);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('moodle tab and members editor', () => {
+  const servers: TestServer[] = [];
+  test.afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => s.stop()));
+  });
+
+  /** The fixture's group with a worksheet that knows both people (synthetic), served by a real server. */
+  async function start(info: { outputPath(name: string): string }) {
+    const root = makeDataRoot(info.outputPath('data'));
+    fs.writeFileSync(path.join(root, 'exercises/ex1/moodle/A.csv'), 'Identifier,Full name\n654321,Test Student\n777001,Partner One\n');
+    const server = await startTestServer(root);
+    servers.push(server);
+    return { root, server };
+  }
+
+  test('moodle page shows the notify banner and copies feedback', async ({ page, context }, info) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const { server } = await start(info);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${server.url}/#/ex/ex1/moodle`);
+    await expect(page.locator('[data-k="notify-banner"]')).toHaveText(NOTIFY_BANNER);
+    const row = page.locator('[data-k="moodle-row"][data-id="654321"]');
+    // The fixture result has pending suggestions and a review reason: highlighted.
+    await expect(row).toHaveAttribute('data-status', 'review');
+    await expect(row.locator('[data-k="feedback"]')).toHaveCSS('white-space', 'pre-wrap');
+    const feedback = (await row.locator('[data-k="feedback"]').innerText()).replace(/\s*העתקה\s*$/, '');
+    await row.locator('[data-k="copy-feedback"]').click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(feedback);
+    await expect(row.locator('[data-k="feedback"]')).not.toContainText('654321');
+    await row.locator('[data-k="copy-grade"]').click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(String(100 - C.DDL_ERRORS.points));
+    // The partner of the roster who is on no submission, and the member the worksheet does not know.
+    await expect(page.locator('[data-k="no-submission"]')).toContainText('Partner One');
+    await expect(page.locator('[data-k="unmatched"]')).toContainText('Unlisted Partner');
+    expect(errors).toEqual([]);
+  });
+
+  test('editing members updates pairs.json and the moodle list without re-grading', async ({ page }, info) => {
+    const { root, server } = await start(info);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    const { field } = gradesTab(page);
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    const panel = field(SUB_ID, 'submission');
+    await panel.locator('summary').click();
+    const members = panel.locator('[data-k="members"]');
+    await expect(members.locator('li.chip')).toHaveCount(1);
+    await expect(members.locator('[data-k="member-remove"]')).toBeDisabled();
+    const resultsBefore = fs.readFileSync(path.join(root, 'results/ex1/results.json'), 'utf8');
+    await members.locator('[data-k="member-input"]').fill('Partner One');
+    await members.locator('[data-k="member-add"]').click();
+    await expect(members.locator('li.chip')).toHaveCount(2);
+    const pairs = JSON.parse(fs.readFileSync(path.join(root, 'manual-submissions/ex1/pairs.json'), 'utf8'));
+    expect(pairs).toEqual({ [SUB_ID]: ['654321', '777001'] });
+    // Only the members changed in results.json: the grading itself was not redone.
+    const after = JSON.parse(fs.readFileSync(path.join(root, 'results/ex1/results.json'), 'utf8'))[0];
+    const before = JSON.parse(resultsBefore)[0];
+    expect({ ...after, group: undefined, students: undefined, memberNames: undefined }).toEqual({ ...before, group: undefined, students: undefined, memberNames: undefined });
+    await page.goto(`${server.url}/#/ex/ex1/moodle`);
+    await expect(page.locator('[data-k="moodle-row"][data-id="777001"]')).toBeVisible();
+    await expect(page.locator('[data-k="no-submission"]')).toHaveCount(0);
+    // And a member can be removed again.
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    await field(SUB_ID, 'submission').locator('summary').click();
+    await field(SUB_ID, 'members').locator('li.chip[data-id="777001"] [data-k="member-remove"]').click();
+    await expect(field(SUB_ID, 'members').locator('li.chip')).toHaveCount(1);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'manual-submissions/ex1/pairs.json'), 'utf8'))).toEqual({ [SUB_ID]: ['654321'] });
     expect(errors).toEqual([]);
   });
 });

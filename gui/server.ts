@@ -7,6 +7,7 @@ import { ROOT } from '../grader/paths';
 import { buildClient } from './bundle';
 import { registerGradesApi } from './api/grades';
 import { registerJobsApi } from './api/jobs';
+import { registerMoodleApi } from './api/moodle';
 import { registerOverviewApi } from './api/overview';
 import { registerSettingsApi } from './api/settings';
 import { registerSubmissionsApi } from './api/submissions';
@@ -104,7 +105,8 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerSettingsApi(router, { port: () => boundPort, local: opts.host === '127.0.0.1' });
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
-  registerSubmissionsApi(router);
+  registerSubmissionsApi(router, rebuilder);
+  registerMoodleApi(router);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);
 

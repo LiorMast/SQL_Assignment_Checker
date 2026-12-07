@@ -13,6 +13,9 @@ export class HttpError extends Error {
   }
 }
 
+/** A change refused because a grade, fetch or report job holds the exercise's lock. */
+export const EXERCISE_BUSY = new HttpError(409, 'התרגיל בטיפול כרגע (בדיקה, הורדה או בניית דוחות). נסו שוב בעוד רגע.');
+
 export type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>) => Promise<void> | void;
 
 interface Route {

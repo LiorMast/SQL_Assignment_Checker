@@ -1,6 +1,7 @@
 /** The exercise page: its title and the tabs; each tab's content is its own module. */
 import { el } from '../dom';
 import { renderGradesTab } from '../grades/page';
+import { moodleTab } from './moodle';
 import { reportsTab } from './reports';
 import { stepsPage } from './steps';
 
@@ -13,18 +14,10 @@ export const EXERCISE_TABS = [
 
 type TabPage = (panel: HTMLElement, ex: string, group?: string) => void | (() => void) | Promise<void | (() => void)>;
 
-/** Tabs that are not built yet show a line of text. */
-const pending =
-  (label: string): TabPage =>
-  (panel) => {
-    panel.classList.add('placeholder');
-    panel.append(`${label}: בקרוב`);
-  };
-
 const TAB_PAGES: Record<string, TabPage> = {
   steps: stepsPage,
   grades: renderGradesTab,
-  moodle: pending('רשימה להזנה במודל'),
+  moodle: moodleTab,
   reports: reportsTab,
 };
 

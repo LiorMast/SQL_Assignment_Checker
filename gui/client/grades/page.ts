@@ -5,7 +5,7 @@ import type { SheetChanges, SheetCommentChange, SheetGroupChange } from '../../.
 import { feedbackText } from '../../../grader/grade';
 import type { GuiEvent } from '../../events';
 import { api, ApiError } from '../api';
-import { el, fmt, icon, loading as loadingLine, num, numberValue, plural, scheduleRender, setBusy, swap, toast, type Child } from '../dom';
+import { copyText, el, fmt, icon, loading as loadingLine, num, numberValue, plural, scheduleRender, setBusy, swap, toast, type Child } from '../dom';
 import { onEvent } from '../events';
 import { GradesModel, type GroupView } from './model';
 import { createPool } from './pool';
@@ -710,16 +710,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   /** Copies the student's feedback, as in feedback/<id>.txt. */
   async function copyFeedback(g: GroupView): Promise<void> {
     const text = feedbackText(model.base.meta.title, g.r);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Plain HTTP on the LAN has no clipboard API.
-      const area = el('textarea', { class: 'offscreen' }, text);
-      document.body.append(area);
-      area.select();
-      document.execCommand('copy');
-      area.remove();
-    }
+    await copyText(text);
     toast(`המשוב של ${g.name} הועתק`);
   }
 

@@ -2,7 +2,7 @@
 // Loaded when it is first opened. Everything from the student or the AI (SQL, errors, notes) is shown as text.
 import type { SubmissionDetails, SubmissionSql } from '../../shared/submission';
 import { api, ApiError } from '../api';
-import { el, loading, type Child } from '../dom';
+import { el, loading, toast, type Child } from '../dom';
 
 type Statement = SubmissionSql['statements'][number];
 
@@ -56,7 +56,95 @@ function sqlSection(sql: SubmissionSql): HTMLElement {
   );
 }
 
-function content(exercise: string, id: string, d: SubmissionDetails): Child[] {
+
+const REGRADE_HINT = 'החברים עודכנו. הערות הנוהל שתלויות בהרכב ההגשה (למשל גודל הקבוצה) ובדיקות השותפים יתעדכנו רק אחרי בדיקה מחדש.';
+const messageOf = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
+
+/** The members of the group as chips (✕ removes one) and an input offering the roster's names; each change saves the whole list (pairs.json replaces the members). */
+function membersEditor(exercise: string, id: string, members: SubmissionDetails['members'], reload: (note?: string) => void, note?: string): HTMLElement {
+  const url = `/api/exercises/${encodeURIComponent(exercise)}`;
+  const current = members.flatMap((m) => (m.participantId ? [m.participantId] : []));
+  let roster: Promise<{ participantId: string; name: string; dept: string }[]> | undefined;
+  const datalist = el('datalist', { id: `roster-${id}` });
+  const input = el('input', { type: 'text', list: datalist.id, placeholder: 'הוספת חבר/ה לפי שם', 'data-k': 'member-input', 'aria-label': 'הוספת חבר/ה להגשה', dir: 'auto' });
+  const loadRoster = () =>
+    (roster ??= api<{ students: { participantId: string; name: string; dept: string }[] }>('GET', `${url}/roster`).then(
+      (r) => {
+        datalist.replaceChildren(...r.students.map((s) => el('option', { value: s.name }, `${s.dept} · ${s.participantId}`)));
+        return r.students;
+      },
+      (error: unknown) => {
+        roster = undefined;
+        throw error;
+      },
+    ));
+  const save = async (ids: string[]): Promise<void> => {
+    try {
+      const { regrade } = await api<{ regrade: boolean }>('PUT', `${url}/submissions/${encodeURIComponent(id)}/members`, { participantIds: ids });
+      toast('חברי ההגשה נשמרו');
+      reload(regrade ? REGRADE_HINT : undefined);
+    } catch (error) {
+      toast(messageOf(error, 'שמירת החברים נכשלה'));
+    }
+  };
+  const add = async (): Promise<void> => {
+    const name = input.value.trim();
+    if (!name) return;
+    let students;
+    try {
+      students = await loadRoster();
+    } catch (error) {
+      toast(messageOf(error, 'טעינת רשימת הסטודנטים נכשלה'));
+      return;
+    }
+    const found = students.filter((s) => s.name === name);
+    if (found.length !== 1) {
+      toast(found.length ? 'יש כמה סטודנטים בשם הזה' : 'השם לא נמצא ברשימת Moodle');
+      return;
+    }
+    if (!current.includes(found[0].participantId)) await save([...current, found[0].participantId]);
+    else input.value = '';
+  };
+  input.addEventListener('focus', () => void loadRoster().catch(() => {}), { once: true });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void add();
+    }
+  });
+  return el(
+    'div',
+    { class: 'sub-members', 'data-k': 'members' },
+    el('h4', {}, 'חברי ההגשה'),
+    members.length
+      ? el(
+          'ul',
+          { class: 'chips' },
+          members.map((m) =>
+            m.participantId
+              ? el(
+                  'li',
+                  { class: 'chip', 'data-matched': 'true', 'data-id': m.participantId },
+                  el('span', { dir: 'auto' }, m.name),
+                  el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'member-remove', 'aria-label': `הסרת ${m.name}`, disabled: current.length < 2, onclick: () => void save(current.filter((x) => x !== m.participantId)) }, '✕'),
+                )
+              : el(
+                  'li',
+                  { class: 'unmatched', 'data-matched': 'false' },
+                  el('span', { dir: 'auto' }, m.name),
+                  m.idNumber ? el('span', { class: 'num label' }, ` ${m.idNumber}`) : null,
+                  el('span', { class: 'mark' }, 'לא נמצא ברשימת Moodle'),
+                ),
+          ),
+        )
+      : el('p', { class: 'label' }, 'אין חברים ידועים'),
+    el('div', { class: 'member-add' }, input, datalist, el('button', { class: 'btn small', type: 'button', 'data-k': 'member-add', onclick: () => void add() }, 'הוספה')),
+    el('p', { class: 'label' }, 'השמירה מחליפה את כל חברי ההגשה ברשימה שמוצגת (שותפים שלא נמצאו ברשימת Moodle לא נשמרים).'),
+    note ? el('p', { class: 'warning', role: 'status', 'data-k': 'regrade-note' }, note) : null,
+  );
+}
+
+function content(exercise: string, id: string, d: SubmissionDetails, reload: (note?: string) => void, note?: string): Child[] {
   const pdf = d.pdf
     ? el('a', { class: 'btn small', href: fileUrl(exercise, id, 'main.pdf'), target: '_blank', rel: 'noopener', 'data-k': 'open-pdf' }, 'פתיחת ה-PDF')
     : el('span', { class: 'label' }, 'אין קובץ PDF');
@@ -74,26 +162,7 @@ function content(exercise: string, id: string, d: SubmissionDetails): Child[] {
           }),
         )
       : null,
-    el(
-      'div',
-      { class: 'sub-members', 'data-k': 'members' },
-      el('h4', {}, 'חברי ההגשה'),
-      d.members.length
-        ? el(
-            'ul',
-            {},
-            d.members.map((m) =>
-              el(
-                'li',
-                { class: m.matched ? '' : 'unmatched', 'data-matched': String(m.matched) },
-                el('span', { dir: 'auto' }, m.name),
-                m.idNumber || m.participantId ? el('span', { class: 'num label' }, ` ${m.idNumber ?? m.participantId}`) : null,
-                m.matched ? null : el('span', { class: 'mark' }, 'לא נמצא ברשימת Moodle'),
-              ),
-            ),
-          )
-        : el('p', { class: 'label' }, 'אין חברים ידועים'),
-    ),
+    membersEditor(exercise, id, d.members, reload, note),
     d.files.length
       ? el('div', { class: 'sub-files' }, el('h4', {}, 'קבצי הסטודנט'), el('ul', {}, d.files.map((f) => el('li', {}, el('a', { href: fileUrl(exercise, id, f), target: '_blank', rel: 'noopener', dir: 'auto' }, f)))))
       : null,
@@ -106,17 +175,19 @@ export function submissionPanel(exercise: string, id: string): HTMLElement {
   const body = el('div', { class: 'sub-body' });
   let started = false;
   const panel = el('details', { class: 'submission', 'data-k': 'submission' }, el('summary', {}, 'ההגשה'), body);
+  const load = (note?: string) =>
+    api<SubmissionDetails>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(id)}`).then(
+      (d) => body.replaceChildren(el('div', { class: 'sub-content' }, content(exercise, id, d, load, note))),
+      (error: unknown) => {
+        started = false; // closing and opening it again tries again
+        body.replaceChildren(el('p', { class: 'error', role: 'alert' }, messageOf(error, 'טעינת פרטי ההגשה נכשלה')));
+      },
+    );
   panel.addEventListener('toggle', () => {
     if (!panel.open || started) return;
     started = true;
     body.replaceChildren(loading('טוען את פרטי ההגשה…'));
-    api<SubmissionDetails>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(id)}`).then(
-      (d) => body.replaceChildren(el('div', { class: 'sub-content' }, content(exercise, id, d))),
-      (error: unknown) => {
-        started = false; // closing and opening it again tries again
-        body.replaceChildren(el('p', { class: 'error', role: 'alert' }, error instanceof ApiError ? error.message : 'טעינת פרטי ההגשה נכשלה'));
-      },
-    );
+    void load();
   });
   return panel;
 }
