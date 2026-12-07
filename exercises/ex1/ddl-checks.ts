@@ -3,7 +3,7 @@ import type { FailureCause } from '../../grader/ai/review';
 import type { Grader } from '../../grader/grader';
 import type { Catalog, Column, Table } from '../../grader/sql/catalog';
 import type { SandboxRun } from '../../grader/sql/sandbox';
-import { isDml, statementLabel, targetTables } from '../../grader/sql/split';
+import { bareName, isDml, statementLabel, targetTables } from '../../grader/sql/split';
 import { normalizeName } from '../../grader/text';
 import { C } from './comments';
 import type { Entity, Model, Rule } from './reference/model';
@@ -99,32 +99,44 @@ function checkStatements(run: DdlRun, g: Grader): void {
   const unexplained = failed.filter((s) => !s.timedOut && (!trusted(run, s) || !cause(s)));
   if (unexplained.length) g.review(`פקודות שנכשלו ב-SQL Server ולא ירדו עליהן נקודות – יש לבדוק ידנית: ${list(unexplained.map(label))}`);
 
+  // A retried statement ran before a table it needs. The order is the student's only when it and every statement after
+  // it (the table it needed is one of them) are their text, in their order: an AI copy may have moved a statement.
+  const lastUnverified = Math.max(-1, ...(run.unverified ?? []));
   const retried = run.statements.filter((s) => s.retried);
-  if (retried.length) g.flag(C.DDL_TABLE_ORDER, list(retried.map(label)));
+  const ordered = retried.filter((s) => trusted(run, s) && s.index > lastUnverified);
+  if (ordered.length) g.flag(C.DDL_TABLE_ORDER, list(ordered.map(label)));
+  const unsureOrder = retried.filter((s) => !ordered.includes(s));
+  if (unsureOrder.length) {
+    g.review(`פקודות שרצו לפני טבלה שהן צריכות, בסדר שלא אומת מול טקסט ה-PDF (לא ירדו נקודות) – יש לבדוק ידנית את סדר הטבלאות: ${list(unsureOrder.map(label))}`);
+  }
   // Only a run that succeeded counts as another dialect: on a failed run, `dialect` is just the last attempt's.
   const dialects = run.statements.filter((s) => s.ok && s.dialect).map((s) => DIALECT_NAMES[s.dialect!] ?? s.dialect!);
   if (dialects.length) g.flag(C.OTHER_DIALECT, list(dialects));
 }
 
 /**
- * The AI review's table map without the entries that name an entity the model doesn't have, or a table the DDL
- * doesn't have (neither in the catalog nor named by a failed statement); those are ignored with a review reason.
+ * The AI review's table map, its table names without schema or quotes ("dbo.tblX", "[tblX]"), without the entries
+ * that name an entity the model doesn't have, or a table the DDL doesn't have (neither in the catalog nor named by a
+ * failed statement); those are ignored with a review reason. `rejected`: the model's entities whose entry was ignored.
  */
-function knownMap(run: DdlRun, model: Model, failedTables: string[], g: Grader): Record<string, string> | undefined {
-  if (!run.tableMap) return undefined;
+function knownMap(run: DdlRun, model: Model, failedTables: string[], g: Grader): { map?: Record<string, string>; rejected: string[] } {
+  if (!run.tableMap) return { rejected: [] };
   const names = [...run.catalog.tables.map((t) => t.name), ...failedTables];
-  const entries = Object.entries(run.tableMap);
-  const known = entries.filter(([entity, table]) => model.entities.some((e) => e.name === entity) && names.some((name) => same(name, table)));
-  const ignored = entries.filter((e) => !known.includes(e));
-  if (ignored.length) g.review(`מיפוי טבלאות של ה-AI שאינו תואם למודל או ל-DDL ולא נלקח בחשבון: ${ignored.map(([e, t]) => `${e} → ${t}`).join(', ')}`);
-  return Object.fromEntries(known);
+  const isEntity = (entity: string) => model.entities.some((e) => e.name === entity);
+  const entries = Object.entries(run.tableMap).map(([entity, table]) => [entity, bareName(table)] as const);
+  const known = entries.filter(([entity, table]) => isEntity(entity) && names.some((name) => same(name, table)));
+  const ignored = entries.filter((e) => !known.includes(e)).map(([entity]) => entity);
+  if (ignored.length) g.review(`מיפוי טבלאות של ה-AI שאינו תואם למודל או ל-DDL ולא נלקח בחשבון: ${ignored.map((e) => `${e} → ${run.tableMap![e]}`).join(', ')}`);
+  return { map: Object.fromEntries(known), rejected: ignored.filter(isEntity) };
 }
 
 function checkTables(run: DdlRun, model: Model, g: Grader): void {
   const { catalog } = run;
   // A table that a failed statement is about was not created, or lacks what the statement added: its checks are skipped.
   const failedTables = run.statements.filter((s) => !s.ok).flatMap((s) => targetTables(s.sql));
-  const tableMap = knownMap(run, model, failedTables, g);
+  // A table that an unverified statement created or changed is as the AI copied it, maybe not as the student wrote it.
+  const unverifiedTables = run.statements.filter((s) => s.ok && run.unverified?.includes(s.index)).flatMap((s) => targetTables(s.sql));
+  const { map: tableMap, rejected } = knownMap(run, model, failedTables, g);
   const tables = mapTables(catalog, model, tableMap);
   /** The entity a table name means: by alias, else by the AI review's map. */
   const entityNamed = (name: string) =>
@@ -136,8 +148,11 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
   };
   const tableOf = new Map(model.entities.map((e) => [e.name, tables.get(e.name) ?? mergedInto(e)]));
 
-  if (failedTables.length) g.review(`טבלאות שפקודה עליהן נכשלה – המפתחות והאילוצים שלהן לא נבדקו אוטומטית: ${list(failedTables)}`);
-  const incomplete = (t: Table) => failedTables.some((name) => same(name, t.name));
+  if (failedTables.length) g.review(`טבלאות שפקודה עליהן נכשלה – המפתחות, האילוצים והטיפוסים שלהן לא נבדקו אוטומטית: ${list(failedTables)}`);
+  if (unverifiedTables.length) {
+    g.review(`טבלאות שפקודה עליהן לא נמצאה מילה במילה בטקסט ה-PDF – המפתחות, האילוצים והטיפוסים שלהן לא נבדקו אוטומטית: ${list(unverifiedTables)}`);
+  }
+  const incomplete = (t: Table) => [...failedTables, ...unverifiedTables].some((name) => same(name, t.name));
   const checked = (entity: string) => {
     const t = tableOf.get(entity);
     return t && !incomplete(t) ? t : undefined;
@@ -146,9 +161,13 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
   // A supertype mapped as its subtypes' tables only (one of the ISA mappings the lecturer accepts).
   const subtypes = (e: Entity) => model.entities.filter((sub) => sub.optionalIfMergedInto === e.name);
   const splitIntoSubtypes = (e: Entity) => subtypes(e).length > 0 && subtypes(e).every((sub) => tables.has(sub.name));
-  const missing = model.entities.filter(
+  const allMissing = model.entities.filter(
     (e) => !tableOf.get(e.name) && !splitIntoSubtypes(e) && !failedTables.some((name) => entityNamed(name) === e),
   );
+  // The AI named a table for these that this check could not match: maybe a name it wrote differently.
+  const unmapped = allMissing.filter((e) => rejected.includes(e.name));
+  if (unmapped.length) g.review(`לא נמצאו טבלאות עבור: ${list(unmapped.map((e) => e.title))}; הטבלה שה-AI מיפה עבורן לא זוהתה – יש לבדוק ידנית`);
+  const missing = allMissing.filter((e) => !rejected.includes(e.name));
   // A failed CREATE TABLE whose name matches no entity may be one of the missing tables; so may any failed statement
   // that is not the student's own error (text garbled on its way out of the PDF hides the table and its name).
   const unknownFailed = failedTables.filter((name) => !entityNamed(name) && !catalog.tables.some((t) => same(t.name, name)));
@@ -200,7 +219,7 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
     c.identity || !!t.pk?.some((k) => same(k, c.name)) || t.fks.some((fk) => fk.columns.some((k) => same(k, c.name)));
   const hits = (t: Table, c: Column) =>
     TYPE_RULES.some((r) => r.type.test(c.type) && (!r.column || r.column.test(c.name)) && !r.unless?.test(c.name) && !(r.skipKeys && isKey(t, c)));
-  const inefficient = catalog.tables.flatMap((t) => t.columns.filter((c) => hits(t, c)).map((c) => `${t.name}.${c.name} ${c.type}`));
+  const inefficient = catalog.tables.filter((t) => !incomplete(t)).flatMap((t) => t.columns.filter((c) => hits(t, c)).map((c) => `${t.name}.${c.name} ${c.type}`));
   if (inefficient.length) g.flag(C.INEFFICIENT_TYPES, inefficient.join(', '), { times: inefficient.length });
 }
 

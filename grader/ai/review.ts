@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { pipelines } from '../../exercises/pipelines';
 import { exercises, type ExerciseInfo } from '../../exercises/registry';
 import type { Comment } from '../comments';
-import { writeFileAtomic } from '../files';
+import { sha256, writeFileAtomic } from '../files';
 import { firstLine } from '../grader';
 import { cacheDir, materialDir, ROOT, workDir } from '../paths';
 import { runPool } from '../pool';
@@ -38,8 +38,23 @@ export function reviewSchema(info: ExerciseInfo) {
 }
 export type ReviewResult = z.infer<ReturnType<typeof reviewSchema>>;
 
-/** .work/<ex>/<id>/review.json: the AI's answer, or none (ai: false) with the reason in `reviews` (none when the run skipped the AI). */
-export type ReviewFile = ({ ai: true } & ReviewResult) | { ai: false; reviews?: string[] };
+/**
+ * .work/<ex>/<id>/review.json: the AI's answer, with the sha256 of each exercise input it read (by file name; see
+ * readSameInputs) and review reasons about the review itself (a missing reference file); or none (ai: false) with the
+ * reason in `reviews` (none when the run skipped the AI).
+ */
+export type ReviewFile = ({ ai: true; inputs?: Record<string, string>; reviews?: string[] } & ReviewResult) | { ai: false; reviews?: string[] };
+
+/** Each existing file's sha256, by its name. */
+const inputHashes = (files: string[]): Record<string, string> =>
+  Object.fromEntries(files.filter((f) => fs.existsSync(f)).map((f) => [path.basename(f), sha256(fs.readFileSync(f))]));
+
+/** Whether the review read these files as they are now. A review.json written before the hashes were kept did not. */
+export function readSameInputs(review: { inputs?: Record<string, string> }, files: string[]): boolean {
+  if (!review.inputs) return false;
+  const [now, then] = [inputHashes(files), review.inputs];
+  return [...new Set([...Object.keys(now), ...Object.keys(then)])].every((name) => now[name] === then[name]);
+}
 
 /** An exercise's part of the review (exercises/pipelines.ts). */
 export interface ReviewSpec {
@@ -60,20 +75,29 @@ export function loadReview(ex: string, id: string): ReviewFile | undefined {
  * Fresh copies of only the exercise's reference files in .cache/ai/<ex>/reference/, the one folder the review reads
  * besides the submission's: exercises/<ex>/ holds every student's submission and the worksheets, so it is never given.
  */
-function copyReferences(ex: string, references: Record<string, string>): { dir: string; files: string[] } {
+interface References {
+  dir: string;
+  files: string[];
+  /** The names of the reference files that are missing: the AI reviews without them. */
+  missing: string[];
+}
+
+function copyReferences(ex: string, references: Record<string, string>): References {
   const dir = path.join(cacheDir, 'ai', ex, 'reference');
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const files: string[] = [];
+  const missing: string[] = [];
   for (const [name, source] of Object.entries(references)) {
     if (!fs.existsSync(source)) {
       console.warn(`  ! review: ${path.relative(ROOT, source)} is missing; the AI reviews without it`);
+      missing.push(name);
       continue;
     }
     fs.copyFileSync(source, path.join(dir, name));
     files.push(path.join(dir, name));
   }
-  return { dir, files };
+  return { dir, files, missing };
 }
 
 /** The comments the AI may suggest, with their text and points, then those the automatic checks decide. */
@@ -119,10 +143,11 @@ function mergeByKey(suggestions: Suggestion[]): Suggestion[] {
 
 /**
  * One AI review per submission (ERD, normalisation, constraints, consistency, the table map and the classification
- * of failed statements), written to .work/<ex>/<id>/review.json. Its cache key covers main.pdf, images/,
- * extract.json, the reference copies, the exercise's inputs (Ex1: ddl-run.json), the prompt file and the prompt.
- * An AI failure, or a throw for one submission, is a review reason in that submission's review.json; `skipAi` writes
- * `{ ai: false }`. Submissions without a main PDF are skipped.
+ * of failed statements), written to .work/<ex>/<id>/review.json with the hashes of the exercise's inputs it read.
+ * Its cache key covers main.pdf, images/, extract.json, the reference copies, the exercise's inputs (Ex1:
+ * ddl-run.json), the prompt file and the prompt. A missing reference file, an AI failure, or a throw for one
+ * submission is a review reason in that submission's review.json; `skipAi` writes `{ ai: false }`. Submissions
+ * without a main PDF are skipped.
  */
 export async function reviewAll(ex: string, subs: Submission[], opts: { refresh?: boolean; skipAi?: boolean } = {}): Promise<void> {
   const info = exercises[ex];
@@ -131,13 +156,14 @@ export async function reviewAll(ex: string, subs: Submission[], opts: { refresh?
   const promptFile = path.join(materialDir(ex), 'ai', 'review.md');
   const references = opts.skipAi ? undefined : copyReferences(ex, spec.references);
 
-  const reviewOne = async (sub: Submission, references: { dir: string; files: string[] }): Promise<ReviewFile> => {
+  const reviewOne = async (sub: Submission, references: References): Promise<ReviewFile> => {
     const dir = path.join(workDir(ex), sub.id);
     const imagesDir = path.join(dir, 'images');
     const images = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir).sort() : [];
     const pages = (JSON.parse(fs.readFileSync(path.join(dir, 'pages.json'), 'utf8')) as unknown[]).length;
     const extract = extractFile(ex, sub.id);
     const context = spec.context(sub);
+    const inputs = inputHashes(context.inputs);
     const names = references.files.map((f) => path.basename(f));
     const prompt = [
       'Review this submission, following your instructions.',
@@ -161,7 +187,9 @@ export async function reviewAll(ex: string, subs: Submission[], opts: { refresh?
       inputs: [path.join(dir, sub.mainPdf!), ...images.map((f) => path.join(imagesDir, f)), ...(fs.existsSync(extract) ? [extract] : []), ...references.files, ...context.inputs],
       refresh: opts.refresh,
     });
-    return r.ok ? { ai: true, ...r.value, suggestions: mergeByKey(r.value.suggestions) } : { ai: false, reviews: [`${AI_UNAVAILABLE} (סקירה): ${r.reason}`] };
+    if (!r.ok) return { ai: false, reviews: [`${AI_UNAVAILABLE} (סקירה): ${r.reason}`] };
+    const reviews = references.missing.map((name) => `סקירת ה-AI נעשתה בלי קובץ הייחוס ${name}, שחסר – יש לבדוק ידנית את הסקירה`);
+    return { ai: true, inputs, ...(reviews.length && { reviews }), ...r.value, suggestions: mergeByKey(r.value.suggestions) };
   };
 
   await runPool(

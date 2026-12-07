@@ -5,9 +5,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type TestInfo } from '@playwright/test';
 import type { Extract, SqlSource } from '../../grader/ai/extract';
+import { unverifiedStatements } from '../../grader/ai/verbatim';
 import type { FakeResponse } from '../../grader/ai/fake-claude';
 import type { FailureCause } from '../../grader/ai/review';
 import { applyEdits, type GradeEdits } from '../../grader/edits';
+import { sha256 } from '../../grader/files';
 import { gradeOf } from '../../grader/grade';
 import { Grader } from '../../grader/grader';
 import { ROOT } from '../../grader/paths';
@@ -15,7 +17,7 @@ import { splitStatements } from '../../grader/sql/split';
 import type { StudentResult, Submission } from '../../grader/types';
 import { exercises } from '../registry';
 import { checkDdl, mapTables, type DdlRun } from './ddl-checks';
-import { AI_REVIEW_UNAVAILABLE } from './exercise';
+import { AI_REVIEW_OUTDATED, AI_REVIEW_UNAVAILABLE } from './exercise';
 import type { DdlRunFile } from './pipeline';
 import { model } from './reference/model';
 
@@ -128,6 +130,31 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     allRan(run);
     expect(run.statements.some((s) => s.retried)).toBe(true);
     expect(keys(check(info, run))).toEqual(['DDL_TABLE_ORDER']);
+  });
+
+  test('the AI moved a statement: it is unverified, and the retry it causes is a review, not DDL_TABLE_ORDER', async ({}, info) => {
+    const fleet = statement('tblVehicleFleet');
+    const copy = `${mutate([fleet, ''])}\n\n${fleet}\n`;
+    const { statements } = splitStatements(copy);
+    // The student's PDF has the reference order.
+    const unverified = unverifiedStatements(statements, SCHEMA);
+    expect(unverified).toEqual([statements.length - 1]);
+    const run = runSql('moved', copy, 'ai', { verified: { ddl: false }, unverified: { ddl: unverified } });
+    allRan(run);
+    expect(run.statements.some((s) => s.retried)).toBe(true);
+    const r = check(info, run);
+    expect(keys(r)).toEqual([]);
+    expect(r.review.join('\n')).toContain('סדר הטבלאות');
+  });
+
+  test('a table created by an unverified statement is not checked: a missing CHECK there is a review, not MISSING_CHECK', async ({}, info) => {
+    const sql = mutate(['severityGrade tinyint check(severityGrade between 1 and 5),', 'severityGrade tinyint,']);
+    const index = splitStatements(sql).statements.findIndex((s) => s.includes('severityGrade tinyint,'));
+    const run = runSql('severity-unverified', sql, 'ai', { verified: { ddl: false }, unverified: { ddl: [index] } });
+    const r = check(info, run);
+    expect(keys(r)).toEqual([]);
+    const [table] = run.catalog.tables.filter((t) => t.columns.some((c) => c.name === 'severityGrade')).map((t) => t.name);
+    expect(r.review.join('\n')).toMatch(new RegExp(`לא נמצאה מילה במילה.*${table}`));
   });
 
   test('tblSensor removed → MISSING_TABLE (its relationship is not a MISSING_FK)', async ({}, info) => {
@@ -288,6 +315,17 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     expect(keys(check(info, { ...run, tableMap: {} }))).toEqual(['MISSING_TABLE']);
   });
 
+  test('an AI map entry with a schema or brackets counts; one the check cannot match is a review, not MISSING_TABLE', async ({}, info) => {
+    const run = runSql('device-map', mutate(['create table tblSensor(', 'create table tblDevice(']));
+    const qualified = check(info, { ...run, tableMap: { Sensor: '[dbo].[tblDevice]' } });
+    expect(keys(qualified)).toEqual([]);
+    expect(qualified.review).toEqual([]);
+    const typo = check(info, { ...run, tableMap: { Sensor: 'tblDevise' } });
+    expect(keys(typo)).toEqual([]);
+    expect(typo.review.join('\n')).toContain('Sensor → tblDevise');
+    expect(typo.review.join('\n')).toMatch(/לא נמצאו טבלאות עבור: חיישן; הטבלה שה-AI מיפה/);
+  });
+
   test('a failed CREATE TABLE under a name only the AI map knows → DDL_ERRORS, no missing-table review', async ({}, info) => {
     const run = runSql('renamedbroken', mutate(['create table tblSensor(', 'create table tblDevice('], BROKEN_COMMA));
     const r = check(info, { ...run, classification: classifyFailed(run, 'student-error'), tableMap: { Sensor: 'tblDevice' } });
@@ -411,6 +449,16 @@ test.describe('gradeEx1', () => {
       ddlRun: { statements: [{ index: 0, sql: 'create table x (a int,, b int)', ok: false, error: { number: 102, message: "Incorrect syntax near ','." } }] },
       review: emptyReview({ failedStatements: [{ index: 0, cause: 'student-error', note: 'פסיק כפול' }] }),
     },
+    // The same, but review.json classified another ddl-run.json; it also says it reviewed without a reference file.
+    stale: {
+      extract: {},
+      ddlRun: { statements: [{ index: 0, sql: 'create table x (a int,, b int)', ok: false, error: { number: 102, message: "Incorrect syntax near ','." } }] },
+      review: emptyReview({
+        inputs: { 'ddl-run.json': sha256('another run') },
+        failedStatements: [{ index: 0, cause: 'student-error', note: 'פסיק כפול' }],
+        reviews: ['סקירה בלי קובץ ייחוס'],
+      }),
+    },
     // No DDL found, but the submission holds a .sql file the extract did not use.
     sqlfile: { files: ['files/schema.sql'], extract: { answers: [], sqlSource: {} }, ddlRun: {} },
   };
@@ -426,7 +474,10 @@ test.describe('gradeEx1', () => {
     for (const [id, s] of Object.entries(SUBMISSIONS)) {
       if (s.extract) write(id, 'extract.json', extractFor('', 'ai', s.extract));
       if (s.ddlRun) write(id, 'ddl-run.json', { statements: [], catalog: { tables: [] }, removed: [], ...s.ddlRun });
-      if (s.review !== null) write(id, 'review.json', s.review ?? emptyReview());
+      // As reviewAll writes it: the hash of the ddl-run.json the review read, unless the case sets its own.
+      const ddlRun = path.join(work, id, 'ddl-run.json');
+      const inputs = fs.existsSync(ddlRun) ? { 'ddl-run.json': sha256(fs.readFileSync(ddlRun)) } : {};
+      if (s.review !== null) write(id, 'review.json', { inputs, ...(s.review ?? emptyReview()) });
     }
     const manifest: Submission[] = Object.entries(SUBMISSIONS).map(([id, s]) => ({
       id,
@@ -470,6 +521,16 @@ test.describe('gradeEx1', () => {
     const r = results.get('failed')!;
     expect(keys(r)).toEqual(['DDL_ERRORS']);
     expect(r.flags[0].detail).toBe('פקודה 1 (x): פסיק כפול');
+  });
+
+  test('a review of another ddl-run.json: its classification is not used, a review reason says it is out of date', () => {
+    const r = results.get('stale')!;
+    expect(keys(r)).toEqual([]);
+    expect(r.review).toContain(AI_REVIEW_OUTDATED);
+    // The failure is then unexplained: a review, no points.
+    expect(r.review.join('\n')).toContain('פקודה 1 (x)');
+    // The AI review's own review reasons are passed on.
+    expect(r.review).toContain('סקירה בלי קובץ ייחוס');
   });
 
   test('no DDL but an unused .sql file → review naming it, not MISSING_DDL', () => {
@@ -695,6 +756,34 @@ test.describe('AI review through the pipeline (fake claude)', () => {
     expect(s.starts('review', SUGGESTS)).toHaveLength(2);
     expect(s.starts('review', FAILED)).toHaveLength(1);
   });
+});
+
+test('a missing reference file: the review runs without it and its review.json says so', () => {
+  const s = pipelineRoot();
+  try {
+    const id = '900302';
+    s.submission(id, SCHEMA, reviewAnswer());
+    s.save();
+    // Only reviewAll runs, with the brief's path pointing nowhere.
+    const pipelines = req('exercises/pipelines.ts');
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '-e',
+        `(async()=>{const r=${pipelines}.pipelines.ex1.review;r.references={...r.references,'brief.pdf':'/nonexistent/brief.pdf'};` +
+          `await ${req('grader/ai/review.ts')}.reviewAll('ex1',${req('grader/manifest.ts')}.loadManifest('ex1'),{});})().catch((e)=>{console.error(e);process.exit(1)})`,
+      ],
+      { env: s.env, encoding: 'utf8' },
+    );
+    const review = JSON.parse(fs.readFileSync(s.work(id, 'review.json'), 'utf8'));
+    expect(review.ai).toBe(true);
+    expect(review.reviews).toEqual([expect.stringContaining('בלי קובץ הייחוס brief.pdf')]);
+    expect(fs.readdirSync(path.join(s.root, '.cache', 'ai', 'ex1', 'reference'))).toEqual(['schema.sql']);
+  } finally {
+    s.cleanup();
+  }
 });
 
 test('--skip-ai grades DDL and adds the AI-unavailable review', () => {

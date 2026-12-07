@@ -143,13 +143,21 @@ const code = (sql: string) => sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[
 
 const NAME = '(?:\\[[^\\]]+\\]|"[^"]+"|`[^`]+`|[\\p{L}\\p{N}_#@$]+)';
 const TARGET = new RegExp(`\\b(?:create|alter)\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:${NAME}\\s*\\.\\s*)*(${NAME})`, 'giu');
+const QUALIFIED = new RegExp(`^\\s*(?:${NAME}\\s*\\.\\s*)*(${NAME})\\s*$`, 'u');
+const unquote = (name: string) => name.replace(/^[[`"]|[\]`"]$/g, '');
 
 /**
  * The tables a CREATE / ALTER TABLE statement is about, without their schema or quotes. Usually one; a statement the
  * splitter kept together (text taken out of a PDF, statements on one line) may hold several.
  */
 export function targetTables(sql: string): string[] {
-  return [...code(sql).matchAll(TARGET)].map((m) => m[1].replace(/^[[`"]|[\]`"]$/g, ''));
+  return [...code(sql).matchAll(TARGET)].map((m) => unquote(m[1]));
+}
+
+/** A table name without its schema or quotes: "[dbo].[tblSensor]", "dbo.tblSensor" → "tblSensor". */
+export function bareName(name: string): string {
+  const m = QUALIFIED.exec(name);
+  return m ? unquote(m[1]) : name.trim();
 }
 
 /** "פקודה 5 (tblSensor)": statements are numbered from 1 for the grader and the student. */

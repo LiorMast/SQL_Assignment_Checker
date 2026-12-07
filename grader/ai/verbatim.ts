@@ -1,4 +1,14 @@
-// Checks the AI's copy of the SQL against the PDF's text, statement by statement.
+// Checks the AI's copy of the SQL against the PDF's text, statement by statement and in order.
+//
+// pdftotext reverses Hebrew inside SQL and puts page numbers anywhere, so the comparison tolerates exactly this:
+// - number-only lines in the page text (page numbers: "7", "- 3 -", "עמוד 2 מתוך 3", "Page 3 of 9"); the copy keeps them;
+// - a Hebrew run compares as its sorted characters: in any order, letter for letter;
+// - a quote, an N prefix (next to a quote) or [ ] at a Hebrew run's edge may sit on either side of it.
+// Three more relaxations are deliberate (ratified): comments are ignored, whitespace next to punctuation is ignored,
+// and [ ] count as edge quotes. Accepted risks: an unterminated /* in the PDF that the AI's copy closes is not
+// caught (the commented-out statements run and verify), and spacing inside a literal next to a quote or punctuation
+// ('a ' = 'a') is not compared. Everything else must match: keywords, names, numbers, and commas and parentheses
+// outside Hebrew.
 
 import { normalizeSql } from '../text';
 
@@ -17,23 +27,30 @@ const HEBREW_RUN = new RegExp(`${EDGE}[${HEBREW}](?:[${HEBREW}\\s'",_.\\-׳״]*[
 /** A Hebrew run as its characters in sorted order, between markers that are punctuation to LOOSE_SPACE. */
 const sorted = (run: string) => `\u0001${[...run.replace(/\s+/g, '')].sort().join('')}\u0002`;
 
-/**
- * SQL text as the check compares it. pdftotext reverses Hebrew inside SQL and puts page numbers anywhere, so:
- * page-number lines and comments are dropped, whitespace is collapsed and dropped next to punctuation, and each Hebrew
- * run (with the quotes, N prefix and brackets at its edges) becomes its sorted characters: their order may differ, a
- * letter may not. Keywords, names, numbers, and commas and parentheses outside Hebrew must still match exactly.
- */
+/** SQL text as the check compares it: no comments, whitespace collapsed and dropped next to punctuation, each Hebrew
+ *  run (with the quotes, N prefix and brackets at its edges) as its sorted characters. */
 export function comparable(text: string): string {
-  const lines = text
-    .split('\n')
-    .filter((l) => !PAGE_NUMBER.test(l))
-    .join('\n');
-  const code = lines.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
   return normalizeSql(code).replace(LOOSE_SPACE, '').replace(HEBREW_RUN, sorted).replace(LOOSE_SPACE, '');
 }
 
-/** The indexes of the statements (as splitStatements gives them) that the page text does not hold. */
+/**
+ * The indexes of the statements (as splitStatements gives them) that the page text does not hold, in their order:
+ * each statement is looked for after the previous one found, so a statement the AI moved is not verified.
+ */
 export function unverifiedStatements(statements: string[], pageText: string): number[] {
-  const page = comparable(pageText);
-  return statements.flatMap((s, i) => (page.includes(comparable(s)) ? [] : [i]));
+  const page = comparable(
+    pageText
+      .split('\n')
+      .filter((l) => !PAGE_NUMBER.test(l))
+      .join('\n'),
+  );
+  let from = 0;
+  return statements.flatMap((s, i) => {
+    const copy = comparable(s);
+    const at = page.indexOf(copy, from);
+    if (at < 0) return [i];
+    from = at + copy.length;
+    return [];
+  });
 }

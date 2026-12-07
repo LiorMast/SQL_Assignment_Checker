@@ -86,6 +86,16 @@ test('each change of the copy is caught, in its own statement only', () => {
   expect(changed("'עיר גדולה'", "'עיר גדול'")).toEqual([0]);
 });
 
+test('statements in another order than the page\'s are caught: the one moved is unverified', () => {
+  const [first, second] = COPY.split('\n\n');
+  expect(unverified(`${second}\n\n${first}`)).toEqual([1]);
+});
+
+test('a number-only line counts in the copy: only the page\'s are taken for page numbers', () => {
+  const wrapped = COPY.replace('BETWEEN 0 AND 120)', 'BETWEEN 0 AND\n120\n)');
+  expect(unverified(wrapped.replace('\n120\n', '\n130\n'), wrapped)).toEqual([1]);
+});
+
 test('a statement the page does not hold is caught', () => {
   const extra = `${COPY}\n\nCREATE TABLE tblExtra (extraId INT PRIMARY KEY);`;
   expect(unverified(extra)).toEqual([2]);
