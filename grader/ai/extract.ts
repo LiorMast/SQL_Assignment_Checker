@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '../files';
+import { firstLine } from '../grader';
 import { materialDir, workDir } from '../paths';
 import { runPool } from '../pool';
 import type { PageText } from '../prepare/pdf';
@@ -162,10 +163,42 @@ const extractPrompt = (sub: Submission, pages: PageText[], images: string[]) =>
     .filter(Boolean)
     .join('\n');
 
+/** One submission's extract: the AI's (or, without it, the pages with CREATE TABLE), checked against the PDF text. */
+async function extractOne(ex: string, sub: Submission, promptFile: string, opts: { refresh?: boolean; skipAi?: boolean }): Promise<void> {
+  const dir = path.join(workDir(ex), sub.id);
+  const pages = (JSON.parse(fs.readFileSync(path.join(dir, 'pages.json'), 'utf8')) as PageText[]).map((p) => ({ ...p, text: pageBody(p.text) }));
+  const imagesDir = path.join(dir, 'images');
+  const images = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir).sort() : [];
+  const reviews: string[] = [];
+  let result: ExtractResult | undefined;
+  if (opts.skipAi) {
+    reviews.push(`${AI_UNAVAILABLE} – ההרצה הייתה ללא AI`);
+  } else {
+    const r = await runAi({
+      ex,
+      subId: sub.id,
+      name: 'extract',
+      promptFile,
+      prompt: extractPrompt(sub, pages, images),
+      dirs: [dir],
+      schema: ExtractResult,
+      inputs: [path.join(dir, sub.mainPdf!), ...(sub.files ?? []).map((f) => path.join(dir, f))],
+      refresh: opts.refresh,
+    });
+    if (r.ok) result = r.value;
+    else reviews.push(`${AI_UNAVAILABLE} (חילוץ): ${r.reason}`);
+  }
+  const out = finish(result ?? withoutAi(pages), !!result, pages, sub, dir, reviews);
+  writeFileAtomic(extractFile(ex, sub.id), JSON.stringify(out, null, 2));
+  console.log(`extract ${sub.id}: ${opts.skipAi ? 'skipped (no AI)' : result ? 'ok' : 'AI unavailable'}`);
+}
+
 /**
  * One AI extract per submission (who submitted, the pages of each section, the DDL verbatim), checked against the
  * PDF text; writes .work/<ex>/<id>/extract.json. An AI failure, or `skipAi`, falls back to the pages that hold
- * CREATE TABLE and adds the review reason "בדיקת AI לא זמינה". Submissions without a main PDF are skipped.
+ * CREATE TABLE and adds the review reason "בדיקת AI לא זמינה". A submission that throws (a missing pages.json, a corrupt
+ * cache file) gets an extract.json with no answers and the reason as a review; the others go on. Submissions without a
+ * main PDF are skipped.
  */
 export async function extractAll(ex: string, subs: Submission[], opts: { refresh?: boolean; skipAi?: boolean } = {}): Promise<void> {
   const promptFile = path.join(materialDir(ex), 'ai', 'extract.md');
@@ -173,32 +206,14 @@ export async function extractAll(ex: string, subs: Submission[], opts: { refresh
     subs.filter((s) => s.mainPdf && !s.error),
     AI_CONCURRENCY,
     async (sub) => {
-      const dir = path.join(workDir(ex), sub.id);
-      const pages = (JSON.parse(fs.readFileSync(path.join(dir, 'pages.json'), 'utf8')) as PageText[]).map((p) => ({ ...p, text: pageBody(p.text) }));
-      const imagesDir = path.join(dir, 'images');
-      const images = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir).sort() : [];
-      const reviews: string[] = [];
-      let result: ExtractResult | undefined;
-      if (opts.skipAi) {
-        reviews.push(`${AI_UNAVAILABLE} – ההרצה הייתה ללא AI`);
-      } else {
-        const r = await runAi({
-          ex,
-          subId: sub.id,
-          name: 'extract',
-          promptFile,
-          prompt: extractPrompt(sub, pages, images),
-          dirs: [dir],
-          schema: ExtractResult,
-          inputs: [path.join(dir, sub.mainPdf!), ...(sub.files ?? []).map((f) => path.join(dir, f))],
-          refresh: opts.refresh,
-        });
-        if (r.ok) result = r.value;
-        else reviews.push(`${AI_UNAVAILABLE} (חילוץ): ${r.reason}`);
+      try {
+        await extractOne(ex, sub, promptFile, opts);
+      } catch (error) {
+        const message = firstLine(error);
+        const out: Extract = { ...withoutAi([]), ai: false, verified: {}, sqlSource: {}, reviews: [`חילוץ ההגשה נכשל: ${message} – יש לבדוק ידנית`] };
+        writeFileAtomic(extractFile(ex, sub.id), JSON.stringify(out, null, 2));
+        console.log(`extract ${sub.id}: failed – ${message}`);
       }
-      const out = finish(result ?? withoutAi(pages), !!result, pages, sub, dir, reviews);
-      writeFileAtomic(extractFile(ex, sub.id), JSON.stringify(out, null, 2));
-      console.log(`extract ${sub.id}: ${opts.skipAi ? 'skipped (no AI)' : result ? 'ok' : 'AI unavailable'}`);
     },
   );
 }

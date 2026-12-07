@@ -2,13 +2,20 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test, type TestInfo } from '@playwright/test';
 import type { Extract, SqlSource } from '../../grader/ai/extract';
+import type { FakeResponse } from '../../grader/ai/fake-claude';
+import type { FailureCause } from '../../grader/ai/review';
+import { applyEdits, type GradeEdits } from '../../grader/edits';
 import { gradeOf } from '../../grader/grade';
 import { Grader } from '../../grader/grader';
 import { ROOT } from '../../grader/paths';
+import { splitStatements } from '../../grader/sql/split';
 import type { StudentResult, Submission } from '../../grader/types';
+import { exercises } from '../registry';
 import { checkDdl, mapTables, type DdlRun } from './ddl-checks';
+import { AI_REVIEW_UNAVAILABLE } from './exercise';
 import type { DdlRunFile } from './pipeline';
 import { model } from './reference/model';
 
@@ -28,6 +35,10 @@ function mutate(...edits: [string, string][]): string {
   }
   return sql;
 }
+
+// A missing comma inside tblSensor: the statement fails and the table is not created.
+const BROKEN_COMMA: [string, string] = ['licensePlate char(8) foreign key references tblVehicle (licensePlate),\ninstallationDate', 'licensePlate char(8) foreign key references tblVehicle (licensePlate)\ninstallationDate'];
+const broken = () => mutate(BROKEN_COMMA);
 
 /** Synthetic extract.json whose DDL answer is `sql`. */
 const extractFor = (sql: string, sqlSource: SqlSource, over: Partial<Extract> = {}): Extract => ({
@@ -165,10 +176,7 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     expect(keys(check(info, run))).toEqual([]);
   });
 
-  // A missing comma inside tblSensor: the statement fails and the table is not created.
-  const BROKEN_COMMA: [string, string] = ['licensePlate char(8) foreign key references tblVehicle (licensePlate),\ninstallationDate', 'licensePlate char(8) foreign key references tblVehicle (licensePlate)\ninstallationDate'];
-  const broken = () => mutate(BROKEN_COMMA);
-  const classifyFailed = (run: DdlRun, cause: 'student-error') => Object.fromEntries(run.statements.filter((s) => !s.ok).map((s) => [s.index, cause]));
+  const classifyFailed = (run: DdlRun, cause: FailureCause) => Object.fromEntries(run.statements.filter((s) => !s.ok).map((s) => [s.index, { cause, note: 'חסר פסיק' }]));
 
   test('a broken statement classified student-error → DDL_ERRORS (the table it failed to create costs nothing more)', async ({}, info) => {
     const run = runSql('broken', broken());
@@ -176,6 +184,8 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     const r = check(info, { ...run, classification: classifyFailed(run, 'student-error') });
     expect(keys(r)).toEqual(['DDL_ERRORS']);
     expect(r.flags[0].detail).toContain('tblSensor');
+    // The AI's note on what is wrong reaches the student.
+    expect(r.flags[0].detail).toContain('חסר פסיק');
   });
 
   test('the same, unclassified → [] + review', async ({}, info) => {
@@ -258,6 +268,24 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     expect(r.review.join('\n')).not.toContain('לא נמצאו טבלאות');
   });
 
+  test('a failed statement holding several CREATE TABLEs excuses all of them: one mistake, one deduction', async ({}, info) => {
+    // tblElectricVehicle on tblSensor's last line: the splitter keeps both in one statement, which fails as a whole.
+    const run = runSql('glued', mutate(BROKEN_COMMA, ['check (producationDate<installationDate))\n\ncreate table tblElectricVehicle (', 'check (producationDate<installationDate)) create table tblElectricVehicle (']));
+    expect(run.statements.filter((s) => !s.ok)).toHaveLength(1);
+    const r = check(info, { ...run, classification: classifyFailed(run, 'student-error'), tableMap: {} });
+    expect(keys(r)).toEqual(['DDL_ERRORS']);
+    expect(r.review.join('\n')).toContain('tblElectricVehicle');
+  });
+
+  test('a missing table next to a failure that is not the student\'s error → review; next to their own error → MISSING_TABLE', async ({}, info) => {
+    // The garbled text of a failed statement may hide any table, under any name.
+    const run = runSql('notours', mutate(BROKEN_COMMA, [statement('tblEvent'), '']));
+    const artifact = check(info, { ...run, classification: classifyFailed(run, 'pdf-artifact'), tableMap: {} });
+    expect(keys(artifact)).toEqual([]);
+    expect(artifact.review.join('\n')).toContain('אירוע');
+    expect(keys(check(info, { ...run, classification: classifyFailed(run, 'student-error'), tableMap: {} }))).toEqual(['DDL_ERRORS', 'MISSING_TABLE']);
+  });
+
   test('surrogate key on the assignment, referenced by the trip → []', async ({}, info) => {
     const run = runSql(
       'surrogate',
@@ -326,12 +354,24 @@ test('mapTables: names after normalising (tbl, t_, _, plural, Hebrew), then the 
   });
 });
 
+/** review.json of an AI review that found nothing. */
+const emptyReview = (over: object = {}) => ({ ai: true, suggestions: [], tableMap: {}, failedStatements: [], reviewNotes: [], ...over });
+
+/** Grades the manifest under `root` with the ex1 Playwright project (as `npm run grade` does); results by submission ID. */
+function gradeIn(root: string, count: number): Map<string, StudentResult> {
+  const run = spawnSync('npx', ['playwright', 'test', '--project=ex1'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, GRADER_DATA_ROOT: root, GRADER_EXERCISE: 'ex1' } });
+  expect(run.stdout, run.stderr).toContain(`Grading ex1: ${count} submission(s)`);
+  const all = JSON.parse(fs.readFileSync(path.join(root, 'results', 'ex1', 'results.json'), 'utf8')) as StudentResult[];
+  return new Map(all.map((r) => [r.id, r]));
+}
+
 test.describe('gradeEx1', () => {
   test.describe.configure({ mode: 'serial' });
 
-  const SUBMISSIONS: Record<string, { files?: string[]; extract?: Partial<Extract>; ddlRun?: Partial<DdlRunFile>; review?: object }> = {
-    // Nothing ran: no extract.json, no ddl-run.json.
-    nothing: {},
+  // Each submission gets an AI review that found nothing unless it sets `review` (null: no review.json).
+  const SUBMISSIONS: Record<string, { files?: string[]; extract?: Partial<Extract>; ddlRun?: Partial<DdlRunFile>; review?: object | null }> = {
+    // Nothing ran: no extract.json, no ddl-run.json, no review.json.
+    nothing: { review: null },
     // No DDL found by the AI, two constraints listed; the extract's own review reason is passed on.
     noddl: { extract: { constraintsListed: 2, answers: [], sqlSource: {}, reviews: ['הערת חילוץ'] }, ddlRun: {} },
     // No DDL found and no AI: maybe an image, so not MISSING_DDL.
@@ -342,7 +382,7 @@ test.describe('gradeEx1', () => {
     failed: {
       extract: {},
       ddlRun: { statements: [{ index: 0, sql: 'create table x (a int,, b int)', ok: false, error: { number: 102, message: "Incorrect syntax near ','." } }] },
-      review: { classification: { 0: 'student-error' } },
+      review: emptyReview({ failedStatements: [{ index: 0, cause: 'student-error', note: 'פסיק כפול' }] }),
     },
     // No DDL found, but the submission holds a .sql file the extract did not use.
     sqlfile: { files: ['files/schema.sql'], extract: { answers: [], sqlSource: {} }, ddlRun: {} },
@@ -359,7 +399,7 @@ test.describe('gradeEx1', () => {
     for (const [id, s] of Object.entries(SUBMISSIONS)) {
       if (s.extract) write(id, 'extract.json', extractFor('', 'ai', s.extract));
       if (s.ddlRun) write(id, 'ddl-run.json', { statements: [], catalog: { tables: [] }, removed: [], ...s.ddlRun });
-      if (s.review) write(id, 'review.json', s.review);
+      if (s.review !== null) write(id, 'review.json', s.review ?? emptyReview());
     }
     const manifest: Submission[] = Object.entries(SUBMISSIONS).map(([id, s]) => ({
       id,
@@ -368,18 +408,16 @@ test.describe('gradeEx1', () => {
       members: [{ participantId: `p_${id}`, name: 'Test Student', matched: true }],
     }));
     fs.writeFileSync(path.join(work, 'manifest.json'), JSON.stringify(manifest));
-    const run = spawnSync('npx', ['playwright', 'test', '--project=ex1'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, GRADER_DATA_ROOT: root, GRADER_EXERCISE: 'ex1' } });
-    expect(run.stdout, run.stderr).toContain(`Grading ex1: ${manifest.length} submission(s)`);
-    const all = JSON.parse(fs.readFileSync(path.join(root, 'results', 'ex1', 'results.json'), 'utf8')) as StudentResult[];
-    results = new Map(all.map((r) => [r.id, r]));
+    results = gradeIn(root, manifest.length);
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  test('missing extract.json and ddl-run.json → reviews only', () => {
+  test('missing extract.json, ddl-run.json and review.json → reviews only', () => {
     const r = results.get('nothing')!;
     expect(r.flags).toEqual([]);
     expect(r.graded).toBe(true);
-    expect(r.review).toHaveLength(2);
+    expect(r.review).toHaveLength(3);
+    expect(r.review).toContain(AI_REVIEW_UNAVAILABLE);
   });
 
   test('no DDL with the AI extract → MISSING_DDL, and FEW_CONSTRAINTS ×2', () => {
@@ -401,8 +439,10 @@ test.describe('gradeEx1', () => {
     expect(r.review).toEqual(['הרצת ה-DDL נכשלה']);
   });
 
-  test('review.json classification reaches the DDL checks', () => {
-    expect(keys(results.get('failed')!)).toEqual(['DDL_ERRORS']);
+  test('review.json failedStatements reach the DDL checks', () => {
+    const r = results.get('failed')!;
+    expect(keys(r)).toEqual(['DDL_ERRORS']);
+    expect(r.flags[0].detail).toBe('פקודה 1 (x): פסיק כפול');
   });
 
   test('no DDL but an unused .sql file → review naming it, not MISSING_DDL', () => {
@@ -410,4 +450,244 @@ test.describe('gradeEx1', () => {
     expect(r.flags).toEqual([]);
     expect(r.review.join('\n')).toContain('files/schema.sql');
   });
+});
+
+const FAKE_CLAUDE = path.join(ROOT, 'grader', 'ai', 'fake-claude.ts');
+const req = (...p: string[]) => `require(${JSON.stringify(path.join(ROOT, ...p))})`;
+
+/** What the fake AI extract answers: the DDL copied verbatim from page 3, the submitter, an approval to submit alone. */
+const extractAnswer = (name: string, ddl: string): FakeResponse => ({
+  output: {
+    submitters: [{ name }],
+    approval: { found: true, page: 1, quote: 'אישור להגיש לבד' },
+    sections: [{ kind: 'erd', pages: [2] }, { kind: 'ddl', pages: [3] }],
+    constraintsListed: 4,
+    answers: [{ key: 'ddl', sql: ddl, page: 3 }],
+  },
+});
+const reviewAnswer = (over: object = {}): FakeResponse => ({ output: { suggestions: [], tableMap: {}, failedStatements: [], reviewNotes: [], ...over } });
+const suggestion = (key: string, times?: number) => ({ key, ...(times ? { times } : {}), detail: `פירוט ${key}`, evidence: `עמ' 2: ראיה ל-${key}`, page: 2, reason: `נימוק ${key}` });
+
+/**
+ * A temp data root with Ex1 submissions as `prepare` leaves them (main.pdf, pages.json with the DDL on page 3, the
+ * manifest), a roster and a fake claude. DATA_ROOT is fixed at import time, so the code under test runs in children.
+ */
+function pipelineRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ex1-ai-'));
+  const bin = path.join(root, 'claude');
+  fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" --import "${pathToFileURL(require.resolve('tsx')).href}" "${FAKE_CLAUDE}" "$@"\n`, { mode: 0o755 });
+  const log = path.join(root, 'calls.jsonl');
+  const responses: Record<string, FakeResponse> = {};
+  const subs: Submission[] = [];
+  const roster: string[] = [];
+  const work = (...p: string[]) => path.join(root, '.work', 'ex1', ...p);
+  const env = { ...process.env, GRADER_DATA_ROOT: root, GRADER_CLAUDE_BIN: bin, FAKE_CLAUDE_RESPONSES: path.join(root, 'responses.json'), FAKE_CLAUDE_LOG: log };
+
+  /** A prepared submission whose DDL is `ddl`; the fake AI reviews it with `review`. */
+  const submission = (id: string, ddl: string, review: FakeResponse, o: { noPdf?: boolean } = {}) => {
+    const name = `סטודנט ${String.fromCharCode(0x5d0 + subs.length)}`;
+    fs.mkdirSync(work(id), { recursive: true });
+    if (!o.noPdf) fs.writeFileSync(work(id, 'main.pdf'), `%PDF-1.4 synthetic ${id}`);
+    const pages = [
+      { page: 1, text: `עמוד שער\n${name}`, source: 'text' },
+      { page: 2, text: 'תרשים ERD', source: 'text' },
+      { page: 3, text: ddl, source: 'text' },
+    ];
+    fs.writeFileSync(work(id, 'pages.json'), JSON.stringify(pages));
+    subs.push({ id, source: 'moodle', dept: 'מחלקה', rootDir: work(id), mainPdf: 'main.pdf', files: [], uploaders: [id] });
+    roster.push(`Participant ${id},${name},Submitted for grading`);
+    responses[`extract:${id}`] = extractAnswer(name, ddl);
+    responses[`review:${id}`] = review;
+  };
+  const save = () => {
+    fs.writeFileSync(work('manifest.json'), JSON.stringify(subs));
+    fs.writeFileSync(path.join(root, 'responses.json'), JSON.stringify(responses));
+    const moodle = path.join(root, 'exercises', 'ex1', 'moodle');
+    fs.mkdirSync(moodle, { recursive: true });
+    fs.writeFileSync(path.join(moodle, 'מחלקה.csv'), ['Identifier,Full name,Status', ...roster].join('\n') + '\n');
+  };
+  const node = (code: string) => execFileSync(process.execPath, ['--import', 'tsx', '-e', `(async()=>{${code}})().catch((e)=>{console.error(e);process.exit(1)})`], { env, encoding: 'utf8' });
+  /** What `npm run grade` runs after prepare: extract, members, the SQL run of each submission, the review. */
+  const stages = (opts: { skipAi?: boolean } = {}) => {
+    save();
+    node(
+      `const subs=${req('grader/manifest.ts')}.loadManifest('ex1');await ${req('grader/ai/extract.ts')}.extractAll('ex1',subs,${JSON.stringify(opts)});` +
+        `const resolved=${req('grader/moodle/members.ts')}.resolveMembers('ex1',subs);` +
+        `for(const s of resolved)await ${req('exercises/pipelines.ts')}.pipelines.ex1.runSql(s);` +
+        `await ${req('grader/ai/review.ts')}.reviewAll('ex1',resolved,${JSON.stringify(opts)});`,
+    );
+  };
+  const reviewAgain = () => node(`await ${req('grader/ai/review.ts')}.reviewAll('ex1',${req('grader/manifest.ts')}.loadManifest('ex1'),{});`);
+  const calls = (): { event: string; task: string; sub: string; args: string[] }[] =>
+    fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+  const starts = (task: string, sub?: string) => calls().filter((c) => c.event === 'start' && c.task === task && (!sub || c.sub === sub));
+  const cleanup = () => fs.rmSync(root, { recursive: true, force: true });
+  return { root, env, work, submission, save, stages, reviewAgain, starts, cleanup };
+}
+
+test.describe('AI review through the pipeline (fake claude)', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  const SUGGESTS = '900201';
+  const BAD_KEY = '900202';
+  const FAILED = '900203';
+  const MISSING = '900204';
+  const MISSING_NO_AI = '900205';
+  const BAD_MAP = '900206';
+  const THROWS = '900207';
+
+  /** The missing tblSensor next to a lookup table (tblDistrict) whose name matches no entity. */
+  const missingWithLookup = () =>
+    mutate(
+      [statement('tblSensor'), ''],
+      ['create table tblVehicleFleet(', 'create table tblDistrict(\ndistrictCode char(1) primary key)\n\ncreate table tblVehicleFleet('],
+      ["district char(1) not null check (district in ('N', 'H', 'T', 'C', 'J', 'S', 'Y'))", 'district char(1) not null foreign key references tblDistrict(districtCode)'],
+    );
+  const sensorIndex = () => splitStatements(broken()).statements.findIndex((s) => /create table tblSensor\(/.test(s));
+  /** The grader accepted all four suggestions of SUGGESTS (by comment number). */
+  const accepted: GradeEdits = { version: 1, groups: { [SUGGESTS]: { suggestions: { 1: 'accepted', 2: 'accepted', 4: 'accepted', 11: 'accepted' } } } };
+
+  let s: ReturnType<typeof pipelineRoot>;
+  let results: Map<string, StudentResult>;
+  test.beforeAll(() => {
+    test.setTimeout(300_000);
+    s = pipelineRoot();
+    s.submission(
+      SUGGESTS,
+      SCHEMA,
+      reviewAnswer({
+        // The same key twice: one comment, its items added up (2 + 2 missing entities).
+        suggestions: [suggestion('ERD_MISSING_ENTITY', 2), suggestion('ERD_MISSING_ENTITY', 2), suggestion('ERD_MISSING_RELATIONSHIP', 4), suggestion('ERD_ISA'), suggestion('NF_KEYS_NOT_MARKED')],
+        reviewNotes: ['הערה לבודק'],
+      }),
+    );
+    // An automatic check's key: not in the review schema's enum.
+    s.submission(BAD_KEY, SCHEMA, reviewAnswer({ suggestions: [suggestion('MISSING_TABLE')] }));
+    s.submission(FAILED, broken(), reviewAnswer({ failedStatements: [{ index: sensorIndex(), cause: 'student-error', note: 'חסר פסיק לפני installationDate' }] }));
+    s.submission(MISSING, missingWithLookup(), reviewAnswer());
+    s.submission(MISSING_NO_AI, missingWithLookup(), { error: 'fake: overloaded' });
+    s.submission(BAD_MAP, mutate(['create table tblSensor(', 'create table tblDevice(']), reviewAnswer({ tableMap: { Sensor: 'tblDevice', Spaceship: 'tblVehicle', Road: 'tblNowhere' } }));
+    // main.pdf is gone: the extract and the review throw for this submission only.
+    s.submission(THROWS, SCHEMA, reviewAnswer(), { noPdf: true });
+    s.stages();
+    const edits = path.join(s.root, 'manual-submissions', 'ex1', 'grade-edits.json');
+    fs.mkdirSync(path.dirname(edits), { recursive: true });
+    fs.writeFileSync(edits, JSON.stringify(accepted));
+    results = gradeIn(s.root, 7);
+  });
+  test.afterAll(() => s?.cleanup());
+
+  test('AI suggestions arrive pending and do not change the grade', () => {
+    const r = results.get(SUGGESTS)!;
+    expect(r.flags).toEqual([]);
+    expect(r.suggestions?.map((x) => [x.key, x.points])).toEqual([
+      ['ERD_MISSING_ENTITY', 16],
+      ['ERD_MISSING_RELATIONSHIP', 12],
+      ['ERD_ISA', 4],
+      ['NF_KEYS_NOT_MARKED', 5],
+    ]);
+    expect(r.suggestions!.every((x) => x.status === undefined && x.evidence.startsWith("עמ' 2") && x.reason && x.page === 2)).toBe(true);
+    expect(gradeOf(r)).toBe(100);
+    expect(r.review).toEqual(['הערה לבודק']);
+  });
+
+  test('accepted via grade-edits.json they count, capped by section', () => {
+    // ERD: 16 + 12 + 4 = 32, capped at 30; 3NF: 5.
+    const [edited] = applyEdits([results.get(SUGGESTS)!], exercises.ex1.comments, accepted).results;
+    expect(gradeOf(edited)).toBe(65);
+    expect(fs.readFileSync(path.join(s.root, 'results', 'ex1', 'feedback', `${SUGGESTS}.txt`), 'utf8')).toContain('ציון: 65');
+  });
+
+  test('unknown key from AI is rejected by schema → retry → review', () => {
+    expect(s.starts('review', BAD_KEY)).toHaveLength(2);
+    const r = results.get(BAD_KEY)!;
+    expect(r.suggestions).toBeUndefined();
+    expect(r.flags).toEqual([]);
+    expect(r.review).toContain(AI_REVIEW_UNAVAILABLE);
+    expect(r.review.join('\n')).toContain('אינו תואם לסכמה');
+  });
+
+  test('failedStatements classification drives DDL_ERRORS', () => {
+    const r = results.get(FAILED)!;
+    expect(keys(r)).toEqual(['DDL_ERRORS']);
+    expect(r.flags[0].detail).toBe(`פקודה ${sensorIndex() + 1} (tblSensor): חסר פסיק לפני installationDate`);
+  });
+
+  test('with the AI table map, a missing table next to a lookup table is MISSING_TABLE; without the AI, a review', () => {
+    const r = results.get(MISSING)!;
+    expect(keys(r)).toEqual(['MISSING_TABLE']);
+    expect(r.flags[0].detail).toBe('חיישן');
+    const noAi = results.get(MISSING_NO_AI)!;
+    expect(noAi.flags).toEqual([]);
+    expect(noAi.review.join('\n')).toContain('tblDistrict');
+    expect(noAi.review).toContain(AI_REVIEW_UNAVAILABLE);
+  });
+
+  test('table map entries for an unknown entity or table are ignored with a review', () => {
+    const r = results.get(BAD_MAP)!;
+    expect(r.flags).toEqual([]);
+    expect(r.review).toHaveLength(1);
+    expect(r.review[0]).toContain('Spaceship → tblVehicle');
+    expect(r.review[0]).toContain('Road → tblNowhere');
+    expect(r.review[0]).not.toContain('tblDevice');
+  });
+
+  test('a stage that throws for one submission is a review reason; the others still run', () => {
+    expect(results.size).toBe(7);
+    const r = results.get(THROWS)!;
+    expect(r.graded).toBe(true);
+    expect(r.flags).toEqual([]);
+    expect(r.review.join('\n')).toContain('חילוץ ההגשה נכשל');
+    expect(r.review.join('\n')).toContain('סקירת ה-AI נכשלה');
+    expect(r.review).toContain(AI_REVIEW_UNAVAILABLE);
+  });
+
+  test('the review reads only the work dir and a reference folder with the brief and the schema', () => {
+    const [call] = s.starts('review', FAILED);
+    const dirs = call.args.slice(call.args.indexOf('--add-dir') + 1, call.args.indexOf('--no-session-persistence'));
+    const reference = path.join(s.root, '.cache', 'ai', 'ex1', 'reference');
+    expect(dirs).toEqual([s.work(FAILED), reference]);
+    expect(fs.readdirSync(reference)).toContain('schema.sql');
+    expect(fs.readdirSync(reference).every((f) => ['brief.pdf', 'schema.sql'].includes(f))).toBe(true);
+    expect(fs.readFileSync(path.join(reference, 'schema.sql'), 'utf8')).toBe(SCHEMA);
+    // The prompt holds the allowed keys and the failed statement with its error, not the keys of the automatic checks.
+    const prompt = call.args[call.args.indexOf('-p') + 1];
+    const run = JSON.parse(fs.readFileSync(s.work(FAILED, 'ddl-run.json'), 'utf8')) as DdlRunFile;
+    expect(prompt).toContain('ERD_MISSING_ENTITY');
+    expect(prompt).toContain(`index ${sensorIndex()}`);
+    expect(prompt).toContain(run.statements[sensorIndex()].error!.message);
+    expect(prompt).toContain(reference);
+  });
+
+  test('the review is cached until one of its inputs changes', () => {
+    s.reviewAgain();
+    expect(s.starts('review', SUGGESTS)).toHaveLength(1);
+    expect(s.starts('review', FAILED)).toHaveLength(1);
+    fs.appendFileSync(s.work(SUGGESTS, 'ddl-run.json'), '\n');
+    s.reviewAgain();
+    expect(s.starts('review', SUGGESTS)).toHaveLength(2);
+    expect(s.starts('review', FAILED)).toHaveLength(1);
+  });
+});
+
+test('--skip-ai grades DDL and adds the AI-unavailable review', () => {
+  test.setTimeout(180_000);
+  const s = pipelineRoot();
+  try {
+    const id = '900301';
+    s.submission(id, mutate(['roadNo int primary key,', 'roadNo int not null unique,']), reviewAnswer());
+    s.save();
+    // No submissions folder: the CLI must not run prepare, since the student's work folder exists.
+    const cli = spawnSync(process.execPath, ['--import', 'tsx', path.join(ROOT, 'grader', 'cli.ts'), 'ex1', '--student', id, '--skip-ai'], { cwd: ROOT, encoding: 'utf8', env: s.env });
+    expect(cli.status, cli.stderr).toBe(0);
+    expect(cli.stdout).toContain('Grading ex1: 1 submission(s)');
+    expect(s.starts('extract')).toEqual([]);
+    expect(s.starts('review')).toEqual([]);
+    const r = JSON.parse(fs.readFileSync(path.join(s.root, 'results', 'ex1', 'results.json'), 'utf8'))[0] as StudentResult;
+    expect(r.id).toBe(id);
+    expect(keys(r)).toEqual(['NO_PK']);
+    expect(r.review).toContain(AI_REVIEW_UNAVAILABLE);
+  } finally {
+    s.cleanup();
+  }
 });

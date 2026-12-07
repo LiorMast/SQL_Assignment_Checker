@@ -36,7 +36,7 @@ A student's table matches an entity when its normalised name equals one of the e
 - remove `_` and spaces
 - strip one trailing `s`
 
-For example, `tblVehicles`, `T_Vehicle` and `vehicle` all become `vehicle`. For the entities that no alias matched, the AI review's table map (entity → table, added in Task 11) names their tables. It also names the tables of failed CREATE TABLE statements.
+For example, `tblVehicles`, `T_Vehicle` and `vehicle` all become `vehicle`. For the entities that no alias matched, the AI review's table map (entity → table, added in Task 11) names their tables. It also names the tables of failed CREATE TABLE statements. A map entry for an entity the model doesn't have, or for a table the DDL doesn't have, is ignored, with a review reason.
 
 | Entity | Hebrew (shown in details) | Aliases |
 |---|---|---|
@@ -104,9 +104,9 @@ How the values are compared:
 
 ### Failed statements, missing input and OCR (how the DDL checks treat them)
 
-- **Failed statement.** A statement that failed costs points (DDL_ERRORS) only when the AI review (Task 11) classifies it as the student's own error. A failure that is unclassified, a PDF artifact or another dialect costs nothing. It becomes a review reason.
-- **Table touched by a failed statement.** Its keys and constraints are not checked. This applies to the table a failed CREATE or ALTER TABLE names, so one error is never deducted twice. A review reason names those tables.
-- **Missing tables after a failed CREATE TABLE.** Sometimes a CREATE TABLE fails under a name that neither the aliases nor the AI map knows, and some entities then have no table. You get a review reason instead of MISSING_TABLE.
+- **Failed statement.** A statement that failed costs points (DDL_ERRORS) only when the AI review (Task 11) classifies it as the student's own error. The AI's one-sentence note on what is wrong goes into the comment's detail, so the student sees it. A failure that is unclassified, a PDF artifact or another dialect costs nothing. It becomes a review reason. A statement that failed only because another one failed (its foreign key points at a table that was not created) is left unclassified, so one mistake is deducted once and the grader looks at the rest.
+- **Table touched by a failed statement.** Its keys and constraints are not checked. This applies to every table a failed CREATE or ALTER TABLE names (a statement taken out of a PDF may hold several), so one error is never deducted twice. A review reason names those tables.
+- **Missing tables after a failed statement.** Sometimes a CREATE TABLE fails under a name that neither the aliases nor the AI map knows, or a statement that is not the student's own error fails (a PDF artifact, another dialect, unclassified, OCR), and some entities then have no table. You get a review reason instead of MISSING_TABLE: the garbled text may hide those tables. MISSING_TABLE is deducted when every failure is the student's own error.
 - **Unrecognised table names.** Some entities have no table, some tables match no alias, and no AI map was supplied. You get a review reason that names both, instead of MISSING_TABLE. When the AI map was supplied, the entities it leaves without a table get MISSING_TABLE.
 - **Statement over 10 seconds.** It is stopped. You get a review reason, and no points are taken.
 - **Another dialect.** A statement that ran only after it was translated from another dialect gets OTHER_DIALECT (0 points). That covers MySQL, PostgreSQL, Oracle and SQLite. A failed statement never gets OTHER_DIALECT.

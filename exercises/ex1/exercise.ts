@@ -1,35 +1,39 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { loadExtract } from '../../grader/ai/extract';
+import { loadReview, type ReviewFile } from '../../grader/ai/review';
+import type { Comment } from '../../grader/comments';
 import type { Grader } from '../../grader/grader';
-import { workDir } from '../../grader/paths';
 import type { Submission } from '../../grader/types';
-import { loadDdlRun } from './pipeline';
 import { C } from './comments';
-import { checkDdl, type FailureCause } from './ddl-checks';
+import { checkDdl, type DdlRun } from './ddl-checks';
+import { loadDdlRun } from './pipeline';
 import { model } from './reference/model';
 import { SECTIONS } from './sections';
 
 /** The brief: "הגדירו לפחות 4 אילוצים שלא ניתן לפתור ברמת הטבלה". */
 const MIN_CONSTRAINTS = 4;
 
-/** .work/ex1/<id>/review.json, written by the AI review (Task 11); the DDL checks read its classification of failed statements. */
-interface ReviewFile {
-  classification?: Record<number, FailureCause>;
-}
+/** When the AI review is unavailable or was skipped: its part is left to the grader. */
+export const AI_REVIEW_UNAVAILABLE = 'בדיקת AI לא זמינה – יש לבדוק ידנית את ה-ERD, הנרמול והאילוצים';
 
-function loadReview(id: string): ReviewFile | undefined {
-  const file = path.join(workDir('ex1'), id, 'review.json');
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
+/** The AI review's table map and classification of the failed statements; none without the AI (the DDL checks then
+ *  send what they can't decide to manual review). */
+function fromReview(review: ReviewFile | undefined): Pick<DdlRun, 'tableMap' | 'classification'> {
+  if (!review?.ai) return {};
+  return {
+    tableMap: review.tableMap,
+    classification: Object.fromEntries(review.failedStatements.map(({ index, cause, note }) => [index, { cause, note }])),
+  };
 }
 
 /**
  * Grades one Ex1 submission from the artifacts of the pipeline (extract.json, ddl-run.json, review.json). A missing
- * or failed artifact is a review reason, never a deduction.
+ * or failed artifact is a review reason, never a deduction; the AI review's suggestions cost nothing until accepted.
  */
 export async function gradeEx1(s: Submission, g: Grader): Promise<void> {
   const extract = loadExtract('ex1', s.id);
+  const review = loadReview('ex1', s.id);
   for (const reason of extract?.reviews ?? []) g.review(reason);
+  for (const reason of (review?.ai === false && review.reviews) || []) g.review(reason);
 
   await g.section(SECTIONS.ddl.title, async () => {
     await g.check('הרצת ה-DDL ובדיקת הטבלאות', async () => {
@@ -49,7 +53,7 @@ export async function gradeEx1(s: Submission, g: Grader): Promise<void> {
         g.review(`לא נמצא DDL להרצה, אך בהגשה יש קובץ SQL שלא הורץ (${unusedSql.join(', ')}) – יש לבדוק ידנית`);
         return;
       }
-      checkDdl({ ...ddl, classification: loadReview(s.id)?.classification }, model, g);
+      checkDdl({ ...ddl, ...fromReview(review) }, model, g);
     });
   });
 
@@ -64,5 +68,15 @@ export async function gradeEx1(s: Submission, g: Grader): Promise<void> {
     });
   });
 
-  // The AI review's suggestions (ERD, 3NF, constraints) are added here, from review.json (Task 11).
+  if (!review?.ai) {
+    g.review(AI_REVIEW_UNAVAILABLE);
+    return;
+  }
+  for (const note of review.reviewNotes) g.review(note);
+  const comments: Record<string, Comment> = C;
+  for (const { key, ...suggestion } of review.suggestions) {
+    // review.json may come from another version of the comments table.
+    if (comments[key]?.by === 'ai') g.suggest(comments[key], suggestion);
+    else g.review(`הצעת AI להערה שאינה בטבלה (${key}) לא נלקחה בחשבון`);
+  }
 }

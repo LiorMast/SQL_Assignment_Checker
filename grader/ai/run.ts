@@ -9,6 +9,9 @@ import { callClaude } from './claude-code';
 /** Most `claude` processes in flight at once, across every task (subscription limits). */
 export const AI_CONCURRENCY = 2;
 
+/** `claude` processes this process started (cached answers don't count); the CLI prints it. */
+export const aiStats = { calls: 0 };
+
 export interface AiTask<T> {
   ex: string;
   subId: string;
@@ -68,9 +71,10 @@ export async function runAi<T>(task: AiTask<T>): Promise<AiResult<T>> {
   }
   let reason = '';
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const reply = await limited(() =>
-      callClaude({ prompt: task.prompt, systemPromptFile: task.promptFile, jsonSchema, dirs: task.dirs, cwd: path.join(workDir(task.ex), task.subId) }),
-    );
+    const reply = await limited(() => {
+      aiStats.calls++;
+      return callClaude({ prompt: task.prompt, systemPromptFile: task.promptFile, jsonSchema, dirs: task.dirs, cwd: path.join(workDir(task.ex), task.subId) });
+    });
     if (!reply.ok) {
       if (!reply.retry) return { ok: false, reason: reply.reason };
       reason = reply.reason;

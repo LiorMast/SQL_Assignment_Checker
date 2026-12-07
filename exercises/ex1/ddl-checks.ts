@@ -1,4 +1,5 @@
 import type { SqlSource } from '../../grader/ai/extract';
+import type { FailureCause } from '../../grader/ai/review';
 import type { Grader } from '../../grader/grader';
 import type { Catalog, Column, Table } from '../../grader/sql/catalog';
 import type { SandboxRun } from '../../grader/sql/sandbox';
@@ -7,16 +8,13 @@ import { C } from './comments';
 import type { Entity, Model, Rule } from './reference/model';
 import { TYPE_RULES } from './type-rules';
 
-/** How the AI review explains a statement that failed. */
-export type FailureCause = 'student-error' | 'pdf-artifact' | 'other-dialect';
-
 /** The student's DDL as it ran in the sandbox (ddl-run.json), with the AI review's classification of its failures. */
 export interface DdlRun {
   statements: SandboxRun[];
   catalog: Catalog;
   sqlSource?: SqlSource;
-  /** By statement index. */
-  classification?: Record<number, FailureCause>;
+  /** By statement index: why it failed, and what is wrong in it (Hebrew, shown to the student when it is their error). */
+  classification?: Record<number, { cause: FailureCause; note: string }>;
   /** The AI review's table for each entity (entity → table name), for names no alias matches. */
   tableMap?: Record<string, string>;
 }
@@ -60,17 +58,21 @@ export function mapTables(catalog: Catalog, model: Model, aiMap: Record<string, 
 }
 
 const NAME = '(?:\\[[^\\]]+\\]|"[^"]+"|`[^`]+`|[\\p{L}\\p{N}_#@$]+)';
-const TARGET = new RegExp(`\\b(?:create|alter)\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:${NAME}\\s*\\.\\s*)*(${NAME})`, 'iu');
+const TARGET = new RegExp(`\\b(?:create|alter)\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:${NAME}\\s*\\.\\s*)*(${NAME})`, 'giu');
 
-/** The table a CREATE / ALTER TABLE statement is about, without its schema or quotes. */
-function targetTable(sql: string): string | undefined {
+/**
+ * The tables a CREATE / ALTER TABLE statement is about, without their schema or quotes. Usually one; a statement the
+ * splitter kept together (text taken out of a PDF, statements on one line) may hold several, and failing, it fails
+ * for all of them.
+ */
+function targetTables(sql: string): string[] {
   const code = sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
-  return TARGET.exec(code)?.[1].replace(/^[[`"]|[\]`"]$/g, '');
+  return [...code.matchAll(TARGET)].map((m) => m[1].replace(/^[[`"]|[\]`"]$/g, ''));
 }
 
 /** "פקודה 5 (tblSensor)": statements are numbered from 1 for the grader and the student. */
 function label(s: SandboxRun): string {
-  const table = targetTable(s.sql);
+  const [table] = targetTables(s.sql);
   return `פקודה ${s.index + 1}${table ? ` (${table})` : ''}`;
 }
 
@@ -97,10 +99,11 @@ export function checkDdl(run: DdlRun, model: Model, g: Grader): void {
 function checkStatements(run: DdlRun, g: Grader): void {
   const ocr = run.sqlSource === 'ocr';
   const failed = run.statements.filter((s) => !s.ok);
-  const cause = (s: SandboxRun) => run.classification?.[s.index];
+  const cause = (s: SandboxRun) => run.classification?.[s.index]?.cause;
+  const withNote = (s: SandboxRun) => [label(s), run.classification?.[s.index]?.note].filter(Boolean).join(': ');
 
   const errors = ocr ? [] : failed.filter((s) => !s.timedOut && cause(s) === 'student-error');
-  if (errors.length) g.flag(C.DDL_ERRORS, list(errors.map(label)), { times: errors.length });
+  if (errors.length) g.flag(C.DDL_ERRORS, errors.map(withNote).join('; '), { times: errors.length });
   const timedOut = failed.filter((s) => s.timedOut);
   if (timedOut.length) g.review(`פקודות שלא הסתיימו תוך 10 שניות ונעצרו (לא ירדו נקודות): ${list(timedOut.map(label))}`);
   const unexplained = failed.filter((s) => !s.timedOut && (ocr || !cause(s)));
@@ -113,8 +116,25 @@ function checkStatements(run: DdlRun, g: Grader): void {
   if (dialects.length) g.flag(C.OTHER_DIALECT, list(dialects));
 }
 
+/**
+ * The AI review's table map without the entries that name an entity the model doesn't have, or a table the DDL
+ * doesn't have (neither in the catalog nor named by a failed statement); those are ignored with a review reason.
+ */
+function knownMap(run: DdlRun, model: Model, failedTables: string[], g: Grader): Record<string, string> | undefined {
+  if (!run.tableMap) return undefined;
+  const names = [...run.catalog.tables.map((t) => t.name), ...failedTables];
+  const entries = Object.entries(run.tableMap);
+  const known = entries.filter(([entity, table]) => model.entities.some((e) => e.name === entity) && names.some((name) => same(name, table)));
+  const ignored = entries.filter((e) => !known.includes(e));
+  if (ignored.length) g.review(`מיפוי טבלאות של ה-AI שאינו תואם למודל או ל-DDL ולא נלקח בחשבון: ${ignored.map(([e, t]) => `${e} → ${t}`).join(', ')}`);
+  return Object.fromEntries(known);
+}
+
 function checkTables(run: DdlRun, model: Model, g: Grader): void {
-  const { catalog, tableMap } = run;
+  const { catalog } = run;
+  // A table that a failed statement is about was not created, or lacks what the statement added: its checks are skipped.
+  const failedTables = run.statements.filter((s) => !s.ok).flatMap((s) => targetTables(s.sql));
+  const tableMap = knownMap(run, model, failedTables, g);
   const tables = mapTables(catalog, model, tableMap);
   /** The entity a table name means: by alias, else by the AI review's map. */
   const entityNamed = (name: string) =>
@@ -126,8 +146,6 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
   };
   const tableOf = new Map(model.entities.map((e) => [e.name, tables.get(e.name) ?? mergedInto(e)]));
 
-  // A table that a failed statement is about was not created, or lacks what the statement added: its checks are skipped.
-  const failedTables = run.statements.filter((s) => !s.ok).flatMap((s) => targetTable(s.sql) ?? []);
   if (failedTables.length) g.review(`טבלאות שפקודה עליהן נכשלה – המפתחות והאילוצים שלהן לא נבדקו אוטומטית: ${list(failedTables)}`);
   const incomplete = (t: Table) => failedTables.some((name) => same(name, t.name));
   const checked = (entity: string) => {
@@ -141,14 +159,17 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
   const missing = model.entities.filter(
     (e) => !tableOf.get(e.name) && !splitIntoSubtypes(e) && !failedTables.some((name) => entityNamed(name) === e),
   );
-  // A failed CREATE TABLE whose name matches no entity may be one of the missing tables.
+  // A failed CREATE TABLE whose name matches no entity may be one of the missing tables; so may any failed statement
+  // that is not the student's own error (text garbled on its way out of the PDF hides the table and its name).
   const unknownFailed = failedTables.filter((name) => !entityNamed(name) && !catalog.tables.some((t) => same(t.name, name)));
+  const notTheirs = run.statements.filter((s) => !s.ok && (run.sqlSource === 'ocr' || run.classification?.[s.index]?.cause !== 'student-error'));
+  const unsure = [...unknownFailed, ...notTheirs.map(label)];
   // Without the AI's map, a table whose name matches no alias may be one of them too.
   const mapped = new Set(tables.values());
   const unmatched = tableMap ? [] : catalog.tables.filter((t) => !mapped.has(t)).map((t) => t.name);
   const missingTitles = list(missing.map((e) => e.title));
-  if (missing.length && unknownFailed.length) {
-    g.review(`לא נמצאו טבלאות עבור: ${missingTitles}; ייתכן שהן בין הטבלאות שיצירתן נכשלה (${list(unknownFailed)}) – יש לבדוק ידנית`);
+  if (missing.length && unsure.length) {
+    g.review(`לא נמצאו טבלאות עבור: ${missingTitles}; ייתכן שהן בפקודות שנכשלו (${list(unsure)}) – יש לבדוק ידנית`);
   } else if (missing.length && unmatched.length) {
     g.review(`לא נמצאו טבלאות עבור: ${missingTitles}; ייתכן שהן בין הטבלאות ששמן לא זוהה (${list(unmatched)}) – יש לבדוק ידנית`);
   } else if (missing.length) {
