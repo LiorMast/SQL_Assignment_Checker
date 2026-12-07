@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { splitStatements } from '../sql/split';
 import { israeliIdValid } from '../text';
 import type { Submission } from '../types';
 import type { FakeResponse } from './fake-claude';
@@ -207,6 +208,46 @@ test('a statement not found verbatim still runs as the AI copied it: unverified 
     expect(file.sqlSource).toEqual({ ddl: 'file' });
     expect(file.unverified).toBeUndefined();
     expect(file.reviews).toBeUndefined();
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('headings between the statements: the AI is told to copy SQL only, and a copy without them runs verified', () => {
+  const s = scenario();
+  try {
+    s.roster([['900001', DANA], ['900002', YOAV]]);
+    // A DDL page as pdftotext gives it: a numbered table heading (Hebrew reversed) above each statement.
+    const [first, second] = DDL_TEXT.split('\n\n');
+    const page = `תורדגה\n\nםיטנמלא תלבט .1\n${first}\n\nםיקלח תלבט .2\n${second}`;
+    s.submission('900001', { pages: pagesWith('עמוד שער', page) });
+    s.submission('900002', { pages: pagesWith('עמוד שער', page) });
+    s.responses['extract:900001'] = answer([{ name: DANA }], { approval: true });
+    // The AI kept a heading anyway: it becomes a statement of its own, which is not found verbatim (pdftotext reversed it).
+    s.responses['extract:900002'] = answer([{ name: YOAV }], { approval: true, sql: DDL_AI.replace('\n', '\n2. טבלת חלקים\n') });
+    s.run();
+
+    // What the AI is asked: SQL only, the headings and other prose between statements left out.
+    const prompts = s.starts().map((c) => fs.readFileSync(c.args[c.args.indexOf('--system-prompt-file') + 1], 'utf8'));
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) {
+      expect(prompt).toContain('**SQL only**');
+      expect(prompt).toMatch(/Leave out the document's own text between and around the statements\*\*: headings/);
+    }
+
+    const e = s.extract('900001');
+    expect(e.verified).toEqual({ ddl: true });
+    expect(e.sqlSource).toEqual({ ddl: 'ai' });
+    expect(e.reviews).toBeUndefined();
+    const { statements } = splitStatements(e.answers[0].sql);
+    expect(statements).toHaveLength(2);
+    for (const statement of statements) expect(statement).toMatch(/^CREATE TABLE [^א-ת]*$/);
+
+    const kept = s.extract('900002');
+    expect(splitStatements(kept.answers[0].sql).statements[1]).toBe('2. טבלת חלקים');
+    expect(kept.verified).toEqual({ ddl: false });
+    expect(kept.unverified).toEqual({ ddl: [1] });
+    expect(kept.reviews).toEqual([expect.stringMatching(/: פקודה 2$/)]);
   } finally {
     s.cleanup();
   }

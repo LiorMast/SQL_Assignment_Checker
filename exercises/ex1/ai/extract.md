@@ -31,9 +31,10 @@ Your answer is checked by a program, so it must be exact. You report what the do
 **constraintsListed** – how many distinct constraints the constraints section lists. Count its items (numbered or bulleted lines, or rows of a table of constraints). 0 when there is no such section.
 
 **answers** – exactly one entry with `key: "ddl"` when the document contains DDL; an empty list when it has none.
-- `sql`: the whole DDL, **copied character for character** as it appears in the document, from the first character of the first statement to the last character of the last statement, as one continuous span. Keep everything in between exactly as written: comments, `GO` lines, `CREATE DATABASE` / `USE` lines, `INSERT` statements, headings or remarks between the statements.
+- `sql`: **SQL only**: every SQL statement of the DDL part, in the document's order, each **copied character for character** as it appears in the document. That includes `CREATE TABLE` / `ALTER TABLE` statements, `GO` lines, `CREATE DATABASE` / `USE` lines, `INSERT` statements and any other SQL there, and the SQL comments (`-- …`, `/* … */`) written in the code.
+- **Leave out the document's own text between and around the statements**: headings (for example a numbered table title such as "2. טבלת נהגים" above a statement), explanations, remarks and captions. They are prose, not SQL, even when they sit between two statements, and the program would run them as SQL. Where you leave such text out, put a line break instead. A remark the student wrote as an SQL comment is SQL: keep it.
 - **Never fix the SQL.** Keep typos, missing or extra commas and parentheses, wrong keywords, wrong data types, odd capitalisation and the student's line breaks. Do not complete, reorder, reformat, translate or improve anything. A wrong answer here is worse than an ugly one: the program runs the SQL exactly as the student wrote it.
-- Leave out only what the PDF itself adds between pages: page numbers, running headers and footers.
+- Also leave out what the PDF itself adds between pages: page numbers, running headers and footers.
 - When the DDL is a picture (a screenshot), copy what the picture shows, with the same rules.
 - `page`: the page of `main.pdf` where the DDL starts.
 
