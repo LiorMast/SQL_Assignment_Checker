@@ -12,7 +12,7 @@ import { gradeOf } from '../grader/grade';
 import { GRADES_HASH_FILE, writeGradesWorkbook, writeWorkbook } from '../grader/output';
 import { changesToEdits, isEmptyChanges } from '../grader/sheet-changes';
 import type { StudentResult } from '../grader/types';
-import { ex1Results, SUB_ID } from './test-fixtures';
+import { ex1Results, flag, SUB_ID } from './test-fixtures';
 
 const ex = exercises.ex1;
 const no = (key: keyof typeof C) => C[key].no;
@@ -108,6 +108,29 @@ test.describe('excel import', () => {
     expect(changes.groups).toEqual([{ name: SUB_ID, removed: [no('ERD_ISA')], added: [] }]);
     const applied = applyEdits(results(), ex.comments, changesToEdits(changes, edits, results()));
     expect(applied.results[0].flags.map((f) => f.no)).toEqual([no('DDL_ERRORS')]);
+  });
+
+  test('a typed grade is compared with the capped grade: the cap-bound grade follows the comments, another value is typed', async () => {
+    // THIRD has ERD 16 + 12 = 28 (grade 72). Adding ERD_ISA (4) in Excel asks 32 but counts 30 (the section's cap): grade 70, not 68.
+    const automatic = results();
+    automatic[2].flags = [flag('ERD_MISSING_ENTITY', 16), flag('ERD_MISSING_RELATIONSHIP', 12)];
+    const numbers = `${no('ERD_MISSING_ENTITY')},${no('ERD_MISSING_RELATIONSHIP')},${no('ERD_ISA')}`;
+    const file = async (name: string, grade: number) => {
+      const f = path.join(test.info().outputPath(), name);
+      await writeWorkbook(f, ex, automatic);
+      await editInExcel(f, (sheet) => {
+        setCell(sheet, THIRD, 3, numbers);
+        setCell(sheet, THIRD, 2, grade);
+      });
+      return f;
+    };
+    const capped = await readExcelChanges(await file('capped.xlsx', 70), ex, automatic);
+    expect(capped.groups).toEqual([{ name: THIRD, removed: [], added: [no('ERD_ISA')] }]); // no typed grade
+    const typed = await readExcelChanges(await file('typed.xlsx', 65), ex, automatic);
+    expect(typed.groups).toEqual([{ name: THIRD, removed: [], added: [no('ERD_ISA')], grade: 65 }]);
+    // The edits give the grade the sheet shows.
+    const applied = applyEdits(automatic, ex.comments, changesToEdits(capped, undefined, automatic));
+    expect(gradeOf(applied.results[2])).toBe(70);
   });
 
   test('unknown comment numbers are warnings', async () => {

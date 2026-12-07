@@ -1,7 +1,7 @@
 import type { ExerciseInfo } from '../exercises/registry';
 import { applyEdits, autoFlagsOf, editsProblem, FIRST_MANUAL_NO, type GradeEdits } from './apply-edits';
 import type { Comment } from './comments';
-import { gradeOf } from './grade';
+import { computedGradeOf, gradeOf } from './grade';
 import type { StudentResult } from './types';
 
 /**
@@ -182,8 +182,14 @@ export function compareSheet(
     }
     const change: SheetGroupChange = { name, removed, added };
     // The grade those changes give; a typed grade is one that differs from both it and the current grade.
-    const points = [...r.flags.filter((f) => !removed.includes(f.no)).map((f) => pointsAfter(f.no, f.points)), ...added.map((n) => pointsAfter(n, pointsOf(n)!))];
-    const computed = Math.max(0, 100 - points.reduce((sum, p) => sum + p, 0));
+    // The capped grade (as gradeOf counts it), with the sheet's flags and points.
+    const sectionOf = (n: number) => ({ section: table.get(n)?.section, sectionPoints: table.get(n)?.sectionPoints });
+    const computed = computedGradeOf({
+      flags: [
+        ...r.flags.filter((f) => !removed.includes(f.no)).map((f) => ({ ...f, points: pointsAfter(f.no, f.points) })),
+        ...added.map((n) => ({ key: '', no: n, text: '', points: pointsAfter(n, pointsOf(n)!), ...sectionOf(n) })),
+      ],
+    });
     const grade = sheetRow.grade;
     const typed = grade !== computed && grade !== gradeOf(r);
     if (grade !== undefined && (!r.graded || typed)) {
