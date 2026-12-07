@@ -22,5 +22,9 @@ export function loadRoster(ex: string): Roster {
   return { students, byParticipant: new Map(students.map((s) => [s.participantId, s])) };
 }
 
+/** What a page may see of a roster student: the worksheet's other fields (email, status…) stay on the server. */
+export type RosterName = Pick<RosterStudent, 'participantId' | 'name' | 'dept'>;
+export const rosterName = ({ participantId, name, dept }: RosterStudent): RosterName => ({ participantId, name, dept });
+
 /** True only when Moodle's status reports a late submission (not a not-submitted row that is overdue). */
 export const isLate = (r: RosterStudent): boolean => /מאוחר|\blate\b/i.test(r.status ?? '');

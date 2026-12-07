@@ -4,7 +4,7 @@ import { api, ApiError } from '../api';
 import { copyText, el, loading, toast } from '../dom';
 import { onEvent } from '../events';
 
-export const NOTIFY_BANNER = 'לפני השמירה במודל: בתחתית טבלת הציונים יש לבחור "Notify students: No" (הודעה לסטודנטים: לא). אין להשתמש ב"העלאת גיליון ציונים" – היא שולחת הודעות לסטודנטים.';
+const NOTIFY_BANNER = 'לפני השמירה במודל: בתחתית טבלת הציונים יש לבחור "Notify students: No" (הודעה לסטודנטים: לא). אין להשתמש ב"העלאת גיליון ציונים" – היא שולחת הודעות לסטודנטים.';
 
 const STATUS_LABEL = { graded: '', review: 'לבדיקה', ungraded: 'לא נבדק' } as const;
 
@@ -17,7 +17,13 @@ function rowEl(r: MoodleRow): HTMLElement {
   return el(
     'tr',
     { 'data-k': 'moodle-row', 'data-status': r.status, 'data-id': r.participantId, class: r.status === 'graded' ? '' : `moodle-${r.status}` },
-    el('td', { dir: 'auto' }, r.name, STATUS_LABEL[r.status] ? el('span', { class: 'mark' }, STATUS_LABEL[r.status]) : null),
+    el(
+      'td',
+      { dir: 'auto' },
+      r.name,
+      STATUS_LABEL[r.status] ? el('span', { class: 'mark' }, STATUS_LABEL[r.status]) : null,
+      r.reason ? el('div', { class: 'reason', 'data-k': 'reason' }, r.reason) : null,
+    ),
     el('td', { class: 'num' }, r.participantId),
     el('td', { class: 'num', 'data-k': 'grade' }, grade, grade ? copyButton('העתקה', 'copy-grade', grade, 'הציון הועתק') : null),
     el('td', { class: 'moodle-feedback', 'data-k': 'feedback' }, r.feedback, r.feedback ? copyButton('העתקה', 'copy-feedback', r.feedback, 'המשוב הועתק') : null),

@@ -7,8 +7,9 @@ import type { GradeEdits } from '../apply-edits';
 import type { StudentResult, Submission } from '../types';
 import type { MoodleEntries } from './entries';
 
-// Synthetic people only. 123456782 is a valid ID number (check digit computed), used to prove it never reaches the feedback.
+// Synthetic people only. 123456782 and 987654324 are valid ID numbers (check digit computed), used to prove they never reach the feedback.
 const ID_NUMBER = '123456782';
+const OTHER_ID = '987654324';
 const NAMES = { a1: 'דנה לוי', a2: 'רון שמיר', a3: 'נועה בר', b1: 'אמיר כץ', b2: 'יעל אור' };
 
 const sheet = (rows: [string, string][]) => `Identifier,Full name,Status\n${rows.map(([id, name]) => `${id},${name},Submitted`).join('\n')}\n`;
@@ -23,9 +24,9 @@ function makeRoot(dir: string, edits?: GradeEdits, results?: StudentResult[]): s
   write('exercises/ex1/moodle/A.csv', sheet([['1001', NAMES.a1], ['1002', NAMES.a2], ['1003', NAMES.a3]]));
   write('exercises/ex1/moodle/B.csv', sheet([['2001', NAMES.b1], ['2002', NAMES.b2]]));
   const subs: Submission[] = [
-    { id: '111111', source: 's1', members: [member('1001', NAMES.a1, 'A'), member('2001', NAMES.b1, 'B'), { name: 'Unlisted', idNumber: ID_NUMBER, matched: false }] },
-    { id: '222222', source: 's2', members: [member('1002', NAMES.a2, 'A')] },
-    { id: '333333', source: 's3', members: [member('2002', NAMES.b2, 'B')] },
+    { id: '111111', source: 's1', uploaders: ['1001'], members: [member('1001', NAMES.a1, 'A'), member('2001', NAMES.b1, 'B'), { name: 'Unlisted', idNumber: ID_NUMBER, matched: false }] },
+    { id: '222222', source: 's2', uploaders: ['1002'], members: [member('1002', NAMES.a2, 'A')] },
+    { id: '333333', source: 's3', uploaders: ['2002'], members: [member('2002', NAMES.b2, 'B')] },
   ];
   write('.work/ex1/manifest.json', JSON.stringify(subs));
   const base: StudentResult[] = results ?? [
@@ -38,12 +39,17 @@ function makeRoot(dir: string, edits?: GradeEdits, results?: StudentResult[]): s
   return dir;
 }
 
-/** DATA_ROOT is fixed at import time, so moodleEntries runs in a child process with GRADER_DATA_ROOT set. */
-function entriesIn(root: string): MoodleEntries {
-  const code = `const { moodleEntries } = require('./grader/moodle/entries'); console.log(JSON.stringify(moodleEntries('ex1')));`;
-  const out = execFileSync(process.execPath, ['--import', 'tsx', '-e', code], { env: { ...process.env, GRADER_DATA_ROOT: root }, encoding: 'utf8' });
+/** DATA_ROOT is fixed at import time, so the code runs in a child process with GRADER_DATA_ROOT set; it prints `print`'s value as JSON. */
+function inRoot<T>(root: string, code: string, print: string): T {
+  const out = execFileSync(process.execPath, ['--import', 'tsx', '-e', `${code}; console.log(JSON.stringify(${print}));`], { env: { ...process.env, GRADER_DATA_ROOT: root }, encoding: 'utf8' });
   return JSON.parse(out);
 }
+const ENTRIES = `require('./grader/moodle/entries').moodleEntries('ex1')`;
+const entriesIn = (root: string, before = '') => inRoot<MoodleEntries>(root, before, ENTRIES);
+const writePairs = (root: string, pairs: Record<string, string[]>) => {
+  fs.mkdirSync(path.join(root, 'manual-submissions/ex1'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'manual-submissions/ex1/pairs.json'), JSON.stringify(pairs));
+};
 const rowOf = (e: MoodleEntries, id: string) => e.courses.flatMap((c) => c.rows).find((r) => r.participantId === id)!;
 
 test.describe('moodle entries', () => {
@@ -63,8 +69,8 @@ test.describe('moodle entries', () => {
 
   test('student without submission listed under noSubmission', ({}, info) => {
     const e = entriesIn(makeRoot(info.outputPath('data')));
-    expect(e.noSubmission.map((s) => s.participantId)).toEqual(['1003']);
-    expect(e.noSubmission[0]).toMatchObject({ name: NAMES.a3, dept: 'A' });
+    // Only what the page shows: the worksheet's other fields (status, email…) stay on the server.
+    expect(e.noSubmission).toEqual([{ participantId: '1003', name: NAMES.a3, dept: 'A' }]);
   });
 
   test('pending suggestion marks row review, ungraded has no grade, a decided suggestion clears it', ({}, info) => {
@@ -95,6 +101,29 @@ test.describe('moodle entries', () => {
     expect(rowOf(e, '1001').feedback).toContain('ציון:');
   });
 
+  test('after a pairs.json override the feedback still names nobody: no ID number, no roster name, other numbers whole', ({}, info) => {
+    // SQL Server's duplicate-key text quotes the student's own INSERT: an ID number, a name of someone in the roster.
+    const detail = `Violation of PRIMARY KEY constraint. The duplicate key value is (${OTHER_ID}). ${NAMES.a3}, 87654321, 1234567890, 10010`;
+    const root = makeRoot(info.outputPath('data'), undefined, [{ id: '111111', graded: true, flags: [flag('DDL_ERRORS', undefined, detail)], review: [] }]);
+    // The members now come from the roster (no ID numbers): the scrub must not depend on them.
+    writePairs(root, { '111111': ['1001', '2001'] });
+    const e = entriesIn(root, `require('./grader/moodle/members').resolveMembers('ex1', require('./grader/manifest').loadManifest('ex1'))`);
+    const feedback = rowOf(e, '1001').feedback;
+    expect(feedback).not.toContain(OTHER_ID);
+    expect(feedback).not.toContain('87654321');
+    expect(feedback).not.toContain(NAMES.a3);
+    // A number of another length stays, and a participant ID (1001) is not cut out of a longer number.
+    expect(feedback).toContain('1234567890');
+    expect(feedback).toContain('10010');
+    expect(feedback).toContain('The duplicate key value is');
+  });
+
+  test('a damaged results.json is an error, not a list of ungraded students', ({}, info) => {
+    const root = makeRoot(info.outputPath('data'));
+    fs.writeFileSync(path.join(root, 'results/ex1/results.json'), '[{"id": "111111", ');
+    expect(() => entriesIn(root)).toThrow();
+  });
+
   test('a member outside the roster is listed as unmatched, and a student in two groups is flagged, not picked', ({}, info) => {
     const root = makeRoot(info.outputPath('data'));
     const file = path.join(root, '.work/ex1/manifest.json');
@@ -108,5 +137,25 @@ test.describe('moodle entries', () => {
     const rows = e.courses.flatMap((c) => c.rows).filter((r) => r.participantId === '1001');
     expect(rows.map((r) => r.submissionId).sort()).toEqual(['111111', '222222']);
     expect(rows.every((r) => r.status === 'review')).toBe(true);
+  });
+});
+
+test.describe('set members', () => {
+  test('patches only the member fields of results.json: other rows and fields stay as they were', ({}, info) => {
+    const root = makeRoot(info.outputPath('data'));
+    const file = path.join(root, 'results/ex1/results.json');
+    const before = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // A row without flags and with a field of its own, and a damaged row: neither is filled in nor dropped.
+    delete before[1].flags;
+    before[1].kept = 'as is';
+    before.push('not a result');
+    fs.writeFileSync(file, JSON.stringify(before));
+    const out = inRoot<{ stale: string[] }>(root, `const out = require('./grader/moodle/set-members').setMembers('ex1', '222222', ['1002', '1003'])`, 'out');
+    expect(out).toEqual({ stale: [] });
+    const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(after).toHaveLength(before.length);
+    expect(after[1]).toEqual({ ...before[1], group: '222222', students: ['1002', '1003'], memberNames: [NAMES.a2, NAMES.a3] });
+    expect(after[3]).toBe('not a result');
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'manual-submissions/ex1/pairs.json'), 'utf8'))).toEqual({ '222222': ['1002', '1003'] });
   });
 });

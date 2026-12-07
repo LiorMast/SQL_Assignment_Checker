@@ -6,8 +6,13 @@ import { C } from '../exercises/ex1/comments';
 import { exercises } from '../exercises/registry';
 import type { GradeEdits } from '../grader/apply-edits';
 import type { SubmissionDetails } from './shared/submission';
-import { DDL_RUN, makeDataRoot, reviewFor, SUB_ID } from './test-fixtures';
+import { PROCEDURE_C } from '../grader/procedure-comments';
+import { DDL_RUN, ex1Results, makeDataRoot, reviewFor, SUB_ID } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
+
+// The exact Hebrew texts the grader sees (written out here, not imported, so a changed text fails the test).
+const NO_IDS = 'לא נמצאו מזהי משתתפים להגשה – יש להשלים ידנית ב-grades.xlsx';
+const MEMBERS_CHANGED = 'חברי הקבוצה שונו – יש להריץ בדיקה מחדש לעדכון הערות הנוהל';
 
 /** The routes of the grades tab, against a real server on a temp data root. One server per file: the tests run in order. */
 test.describe.configure({ mode: 'serial' });
@@ -226,7 +231,7 @@ test.describe('members route', () => {
     const flagsBefore = readJson('results/ex1/results.json')[0].flags;
     const res = await put(['654321', '777001', '777001']);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ regrade: false });
+    expect(await res.json()).toEqual({ stale: [] });
     expect(readJson('manual-submissions/ex1/pairs.json')).toEqual({ [SUB_ID]: ['654321', '777001'] });
     const manifest = readJson('.work/ex1/manifest.json');
     expect(manifest[0].members.map((m: { participantId: string }) => m.participantId)).toEqual(['654321', '777001']);
@@ -242,11 +247,49 @@ test.describe('members route', () => {
     expect(moodle.courses.flatMap((c) => c.rows.map((r) => r.participantId)).sort()).toEqual(['654321', '777001']);
   });
 
-  test('says a re-grade is needed when the procedure notes change', async () => {
-    // The PDF lists three names and no approval: three members is not a pair, so GROUP_SIZE appears (not recomputed in results.json).
-    const dir = path.join(root, '.work/ex1', SUB_ID);
-    fs.writeFileSync(path.join(dir, 'extract.json'), JSON.stringify({ ai: true, submitters: [{ name: 'Test Student' }, { name: 'Partner One' }, { name: 'Partner Two' }], approval: { found: false } }));
-    const res = await put(['654321', '777001', '777002']);
-    expect(await res.json()).toEqual({ regrade: true });
+  test('fixing the members of a group that had no IDs removes the NO_IDS reason', async () => {
+    const manifestFile = path.join(root, '.work/ex1/manifest.json');
+    const subs = readJson('.work/ex1/manifest.json');
+    subs[0].members = [{ name: 'Unlisted Partner', matched: false }];
+    fs.writeFileSync(manifestFile, JSON.stringify(subs));
+    const [graded] = ex1Results();
+    fs.writeFileSync(path.join(root, 'results/ex1/results.json'), JSON.stringify([{ ...graded, group: SUB_ID, students: [], memberNames: ['Unlisted Partner'], review: [...graded.review, NO_IDS] }]));
+    expect((await put(['654321'])).status).toBe(200);
+    const [result] = readJson('results/ex1/results.json');
+    expect(result.students).toEqual(['654321']);
+    expect(result.review).toEqual(graded.review);
+  });
+
+  test('a group whose members changed stays marked for a re-grade, across reloads and saves, until the next grade run', async () => {
+    // The PDF lists two people and no approval of another group size.
+    fs.writeFileSync(path.join(root, '.work/ex1', SUB_ID, 'extract.json'), JSON.stringify({ ai: true, submitters: [{ name: 'Test Student' }, { name: 'Partner One' }], approval: { found: false } }));
+    const results = path.join(root, 'results/ex1/results.json');
+    fs.writeFileSync(results, JSON.stringify(ex1Results()));
+    expect(await (await put(['654321', '777001'])).json()).toEqual({ stale: [] });
+
+    // A partner removed: a group of one gets the GROUP_SIZE note (102), which the graded result does not have.
+    expect(await (await put(['654321'])).json()).toEqual({ stale: [SUB_ID] });
+    const marked = async (yes: boolean) => {
+      const moodle = await getJson<{ courses: { rows: { participantId: string; status: string; reason?: string }[] }[] }>('/api/exercises/ex1/moodle');
+      const row = moodle.courses.flatMap((c) => c.rows).find((r) => r.participantId === '654321')!;
+      if (yes) expect(row).toMatchObject({ status: 'review', reason: MEMBERS_CHANGED });
+      else expect(row.reason).toBeUndefined();
+      expect((await getJson<{ base: { stale: string[] } }>('/api/exercises/ex1/grades')).base.stale).toEqual(yes ? [SUB_ID] : []);
+    };
+    await marked(true);
+    // Nothing stored that a reload or the next save could lose.
+    expect((await send('POST', '/api/exercises/ex1/rebuild', {})).status).toBe(200);
+    await marked(true);
+
+    // The next grade run gives the result the note: the two agree.
+    const regraded = readJson('results/ex1/results.json');
+    regraded[0].flags.push({ key: 'GROUP_SIZE', no: PROCEDURE_C.GROUP_SIZE.no, text: PROCEDURE_C.GROUP_SIZE.text, points: 0 });
+    regraded[0].review.push(PROCEDURE_C.GROUP_SIZE.text);
+    fs.writeFileSync(results, JSON.stringify(regraded));
+    await marked(false);
+
+    // A partner added back: the result still has note 102, which the pair no longer gets.
+    expect(await (await put(['654321', '777001'])).json()).toEqual({ stale: [SUB_ID] });
+    await marked(true);
   });
 });

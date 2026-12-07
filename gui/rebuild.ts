@@ -2,8 +2,8 @@ import { exercises } from '../exercises/registry';
 import { busyMessage, tryLock } from '../grader/lock';
 import { writeOutputs, type OutputReport } from '../grader/output';
 import { resultsDir } from '../grader/paths';
+import { readRawResults } from '../grader/results';
 import type { StudentResult } from '../grader/types';
-import { readRawResults } from './status';
 import type { EventHub } from './events';
 import { HttpError } from './http';
 

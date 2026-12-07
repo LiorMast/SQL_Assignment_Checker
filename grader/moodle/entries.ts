@@ -1,12 +1,11 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { exercises } from '../../exercises/registry';
-import { applyEdits, loadEdits } from '../edits';
+import { applyEdits, loadEdits, pendingSuggestions } from '../edits';
 import { gradeOf, moodleFeedback } from '../grade';
 import { loadManifest } from '../manifest';
-import { resultsDir } from '../paths';
-import type { Member, StudentResult, Submission } from '../types';
-import { loadRoster, type RosterStudent } from './roster';
+import { readRawResults } from '../results';
+import type { Submission } from '../types';
+import { MEMBERS_CHANGED, staleIds } from './result-members';
+import { loadRoster, rosterName, type RosterName } from './roster';
 
 export interface MoodleRow {
   participantId: string;
@@ -17,12 +16,14 @@ export interface MoodleRow {
   feedback: string;
   submissionId: string;
   status: 'graded' | 'review' | 'ungraded';
+  /** Why the row needs a look before it is entered, when the page should say it: the members changed after grading. */
+  reason?: string;
 }
 
 export interface MoodleEntries {
   courses: { dept: string; rows: MoodleRow[] }[];
   /** Roster students who are on no submission. */
-  noSubmission: RosterStudent[];
+  noSubmission: RosterName[];
   /** Members that cannot get a row in Moodle: not in the roster, or on more than one submission (`reason`). */
   unmatched: { submissionId: string; name: string; id?: string; reason?: string }[];
 }
@@ -30,22 +31,21 @@ export interface MoodleEntries {
 export const IN_TWO_GROUPS = 'מופיע/ה בשתי הגשות';
 export const NOT_IN_ROSTER = 'לא נמצא/ה ברשימת Moodle';
 
-/** results.json as the grader wrote it; none (or a damaged file) gives no results. */
-function readResults(ex: string): StudentResult[] {
-  try {
-    const data: unknown = JSON.parse(fs.readFileSync(path.join(resultsDir(ex), 'results.json'), 'utf8'));
-    return Array.isArray(data) ? (data as StudentResult[]).filter((r) => r && typeof r.id === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Longest first, so a longer name is removed whole rather than a shorter one inside it. */
+const alternatives = (list: string[]) => [...new Set(list)].sort((a, b) => b.length - a.length);
 
-/** The feedback goes to a group, so it names nobody: the members' names and numbers are removed if a comment's detail quotes them. */
-function redact(text: string, members: Member[]): string {
-  const secrets = members.flatMap((m) => [m.name, m.idNumber, m.participantId]).filter((s): s is string => !!s && s.length > 2);
-  return secrets.reduce((t, s) => t.replace(new RegExp(escape(s), 'g'), '…'), text);
+/**
+ * The feedback is pasted into Moodle as it is, and a comment's detail is free text (an SQL error quoting the student's
+ * INSERT, the AI, the grader), so nothing in it may identify anyone: every run of 8–9 digits (an ID number), the given
+ * participant IDs as whole numbers, and the given names as whole words are removed. It does not depend on who the
+ * group's members are now.
+ */
+function redactor(names: string[], participantIds: string[]): (text: string) => string {
+  const words = alternatives(names.map((n) => n.trim()).filter((n) => n.length > 2)).map((n) => n.split(/\s+/).map(escape).join('\\s+'));
+  const byName = words.length ? new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${words.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'giu') : undefined;
+  const byNumber = new RegExp(`(?<!\\d)(?:${['\\d{8,9}', ...alternatives(participantIds).map(escape)].join('|')})(?!\\d)`, 'g');
+  return (text) => (byName ? text.replace(byName, '…') : text).replace(byNumber, '…');
 }
 
 const hebrew = new Intl.Collator('he');
@@ -53,9 +53,15 @@ const hebrew = new Intl.Collator('he');
 /** What the grader types into Moodle's quick-grading table, per course: each member of each submission, with the group's grade and feedback. */
 export function moodleEntries(ex: string): MoodleEntries {
   const roster = loadRoster(ex);
-  const info = exercises[ex];
-  const results = new Map(applyEdits(readResults(ex), info.comments, loadEdits(ex)).results.map((r) => [r.id, r]));
   const subs: Submission[] = loadManifest(ex);
+  const raw = readRawResults(ex) ?? [];
+  const stale = new Set(staleIds(subs, raw));
+  const results = new Map(applyEdits(raw, exercises[ex].comments, loadEdits(ex)).results.map((r) => [r.id, r]));
+  const people = [...roster.students, ...subs.flatMap((s) => s.members ?? [])];
+  const redact = redactor(
+    people.map((p) => p.name),
+    people.flatMap((p) => (p.participantId ? [p.participantId] : [])),
+  );
 
   const groupsOf = new Map<string, number>();
   for (const s of subs) for (const m of new Set((s.members ?? []).map((x) => x.participantId))) if (m) groupsOf.set(m, (groupsOf.get(m) ?? 0) + 1);
@@ -66,7 +72,7 @@ export function moodleEntries(ex: string): MoodleEntries {
   for (const s of subs) {
     const r = results.get(s.id);
     const members = s.members ?? [];
-    const pending = (r?.suggestions ?? []).some((x) => x.status !== 'accepted' && x.status !== 'rejected');
+    const changed = stale.has(s.id);
     for (const m of members) {
       const student = m.participantId ? roster.byParticipant.get(m.participantId) : undefined;
       if (!student) {
@@ -76,15 +82,16 @@ export function moodleEntries(ex: string): MoodleEntries {
       placed.add(student.participantId);
       const twice = (groupsOf.get(student.participantId) ?? 0) > 1;
       if (twice) unmatched.push({ submissionId: s.id, name: student.name, reason: IN_TWO_GROUPS });
-      const status = !r?.graded ? 'ungraded' : r.review.length || pending || twice ? 'review' : 'graded';
+      const status = !r?.graded ? 'ungraded' : r.review.length || pendingSuggestions(r) || twice || changed ? 'review' : 'graded';
       const grade = r ? gradeOf(r) : undefined;
       const row: MoodleRow = {
         participantId: student.participantId,
         name: student.name,
         ...(grade !== undefined ? { grade } : {}),
-        feedback: r?.graded ? redact(moodleFeedback(r), members) : '',
+        feedback: r?.graded ? redact(moodleFeedback(r)) : '',
         submissionId: s.id,
         status,
+        ...(changed ? { reason: MEMBERS_CHANGED } : {}),
       };
       byDept.set(student.dept, [...(byDept.get(student.dept) ?? []), row]);
     }
@@ -92,6 +99,9 @@ export function moodleEntries(ex: string): MoodleEntries {
   const courses = [...byDept.entries()]
     .sort(([a], [b]) => hebrew.compare(a, b))
     .map(([dept, rows]) => ({ dept, rows: rows.sort((a, b) => hebrew.compare(a.name, b.name)) }));
-  const noSubmission = roster.students.filter((s) => !placed.has(s.participantId)).sort((a, b) => hebrew.compare(a.name, b.name));
+  const noSubmission = roster.students
+    .filter((s) => !placed.has(s.participantId))
+    .sort((a, b) => hebrew.compare(a.name, b.name))
+    .map(rosterName);
   return { courses, noSubmission, unmatched };
 }

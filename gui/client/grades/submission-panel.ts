@@ -1,5 +1,6 @@
 // The collapsible "ההגשה" panel of a group: the PDF, its ERD images, the members, the student's files and how the SQL ran.
 // Loaded when it is first opened. Everything from the student or the AI (SQL, errors, notes) is shown as text.
+import { MEMBERS_CHANGED } from '../../../grader/moodle/result-members';
 import type { SubmissionDetails, SubmissionSql } from '../../shared/submission';
 import { api, ApiError } from '../api';
 import { el, loading, toast, type Child } from '../dom';
@@ -56,12 +57,10 @@ function sqlSection(sql: SubmissionSql): HTMLElement {
   );
 }
 
-
-const REGRADE_HINT = 'החברים עודכנו. הערות הנוהל שתלויות בהרכב ההגשה (למשל גודל הקבוצה) ובדיקות השותפים יתעדכנו רק אחרי בדיקה מחדש.';
 const messageOf = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
 
 /** The members of the group as chips (✕ removes one) and an input offering the roster's names; each change saves the whole list (pairs.json replaces the members). */
-function membersEditor(exercise: string, id: string, members: SubmissionDetails['members'], reload: (note?: string) => void, note?: string): HTMLElement {
+function membersEditor(exercise: string, id: string, members: SubmissionDetails['members'], reload: () => void): HTMLElement {
   const url = `/api/exercises/${encodeURIComponent(exercise)}`;
   const current = members.flatMap((m) => (m.participantId ? [m.participantId] : []));
   let roster: Promise<{ participantId: string; name: string; dept: string }[]> | undefined;
@@ -80,9 +79,10 @@ function membersEditor(exercise: string, id: string, members: SubmissionDetails[
     ));
   const save = async (ids: string[]): Promise<void> => {
     try {
-      const { regrade } = await api<{ regrade: boolean }>('PUT', `${url}/submissions/${encodeURIComponent(id)}/members`, { participantIds: ids });
-      toast('חברי ההגשה נשמרו');
-      reload(regrade ? REGRADE_HINT : undefined);
+      const { stale } = await api<{ stale: string[] }>('PUT', `${url}/submissions/${encodeURIComponent(id)}/members`, { participantIds: ids });
+      // The lasting mark is on the group and in the Moodle list (derived until the next grade run).
+      toast(stale.includes(id) ? `חברי ההגשה נשמרו. ${MEMBERS_CHANGED}` : 'חברי ההגשה נשמרו');
+      reload();
     } catch (error) {
       toast(messageOf(error, 'שמירת החברים נכשלה'));
     }
@@ -140,11 +140,10 @@ function membersEditor(exercise: string, id: string, members: SubmissionDetails[
       : el('p', { class: 'label' }, 'אין חברים ידועים'),
     el('div', { class: 'member-add' }, input, datalist, el('button', { class: 'btn small', type: 'button', 'data-k': 'member-add', onclick: () => void add() }, 'הוספה')),
     el('p', { class: 'label' }, 'השמירה מחליפה את כל חברי ההגשה ברשימה שמוצגת (שותפים שלא נמצאו ברשימת Moodle לא נשמרים).'),
-    note ? el('p', { class: 'warning', role: 'status', 'data-k': 'regrade-note' }, note) : null,
   );
 }
 
-function content(exercise: string, id: string, d: SubmissionDetails, reload: (note?: string) => void, note?: string): Child[] {
+function content(exercise: string, id: string, d: SubmissionDetails, reload: () => void): Child[] {
   const pdf = d.pdf
     ? el('a', { class: 'btn small', href: fileUrl(exercise, id, 'main.pdf'), target: '_blank', rel: 'noopener', 'data-k': 'open-pdf' }, 'פתיחת ה-PDF')
     : el('span', { class: 'label' }, 'אין קובץ PDF');
@@ -162,7 +161,7 @@ function content(exercise: string, id: string, d: SubmissionDetails, reload: (no
           }),
         )
       : null,
-    membersEditor(exercise, id, d.members, reload, note),
+    membersEditor(exercise, id, d.members, reload),
     d.files.length
       ? el('div', { class: 'sub-files' }, el('h4', {}, 'קבצי הסטודנט'), el('ul', {}, d.files.map((f) => el('li', {}, el('a', { href: fileUrl(exercise, id, f), target: '_blank', rel: 'noopener', dir: 'auto' }, f)))))
       : null,
@@ -175,9 +174,9 @@ export function submissionPanel(exercise: string, id: string): HTMLElement {
   const body = el('div', { class: 'sub-body' });
   let started = false;
   const panel = el('details', { class: 'submission', 'data-k': 'submission' }, el('summary', {}, 'ההגשה'), body);
-  const load = (note?: string) =>
+  const load = () =>
     api<SubmissionDetails>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(id)}`).then(
-      (d) => body.replaceChildren(el('div', { class: 'sub-content' }, content(exercise, id, d, load, note))),
+      (d) => body.replaceChildren(el('div', { class: 'sub-content' }, content(exercise, id, d, load))),
       (error: unknown) => {
         started = false; // closing and opening it again tries again
         body.replaceChildren(el('p', { class: 'error', role: 'alert' }, messageOf(error, 'טעינת פרטי ההגשה נכשלה')));

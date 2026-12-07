@@ -6,6 +6,7 @@ import { firstLine } from './grader';
 import { gradeOf, printSummary, writeOutputs } from './output';
 import { resultsDir } from './paths';
 import { loadManifest } from './manifest';
+import { applyMembers } from './moodle/result-members';
 import type { StudentResult } from './types';
 
 /**
@@ -56,18 +57,12 @@ export default class GradeReporter implements Reporter {
     // The grade goes to every member of the submission in grades.xlsx.
     for (const s of loadManifest(this.exercise)) {
       const r = merged.get(s.id);
-      if (!r) continue;
-      const members = s.members ?? [];
-      const students = members.map((m) => m.participantId).filter((id): id is string => !!id);
-      Object.assign(r, { group: s.id, students, memberNames: members.map((m) => m.name) });
-      if (!students.length && r.graded && !r.review.includes(NO_IDS)) r.review.push(NO_IDS);
+      if (r) applyMembers(r, s);
     }
     const all = [...merged.values()].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
     printSummary(dir, await writeOutputs(dir, exercise, all));
   }
 }
-
-const NO_IDS = 'לא נמצאו מזהי משתתפים להגשה – יש להשלים ידנית ב-grades.xlsx';
 
 function progressLine(r: StudentResult): string {
   const grade = gradeOf(r);

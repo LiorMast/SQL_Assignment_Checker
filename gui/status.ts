@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { exercises } from '../exercises/registry';
-import { applyEdits, loadEdits } from '../grader/edits';
+import { applyEdits, loadEdits, pendingSuggestions } from '../grader/edits';
 import { loadManifest } from '../grader/manifest';
 import { resultsDir } from '../grader/paths';
-import type { StudentResult } from '../grader/types';
+import { readRawResults } from '../grader/results';
 
 /** What the overview card of an exercise shows. */
 export interface ExerciseStatus {
@@ -34,31 +34,19 @@ const EMPTY: ExerciseStatus = { submissions: 0, graded: 0, review: 0, checked: 0
 /** The exercise keys the GUI lists. */
 export const exerciseKeys = (): string[] => Object.keys(exercises);
 
-/** results.json as `grade` wrote it, a damaged row dropped; undefined when there is none. Throws on a file that isn't JSON. */
-export function readRawResults(exercise: string): StudentResult[] | undefined {
-  const file = path.join(resultsDir(exercise), 'results.json');
-  if (!fs.existsSync(file)) return undefined;
-  const data: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!Array.isArray(data)) return undefined;
-  return data
-    .filter((r): r is StudentResult => !!r && typeof r === 'object' && typeof r.id === 'string')
-    .map((r) => ({ ...r, flags: Array.isArray(r.flags) ? r.flags : [], review: Array.isArray(r.review) ? r.review : [], graded: r.graded === true }));
-}
-
 /** Counts for the exercise's card, from the manifest, results.json and the grader's edits. */
 export function exerciseStatus(exercise: string): ExerciseStatus {
   const submissions = loadManifest(exercise).length;
   const raw = readRawResults(exercise);
   if (!raw) return { ...EMPTY, submissions };
   const results = applyEdits(raw, exercises[exercise].comments, loadEdits(exercise)).results;
-  const pending = (r: StudentResult) => (r.suggestions ?? []).filter((s) => s.status !== 'accepted' && s.status !== 'rejected').length;
   return {
     submissions,
     graded: results.filter((r) => r.graded).length,
     review: results.filter((r) => !r.checked && (!r.graded || r.review.length > 0)).length,
     checked: results.filter((r) => r.checked).length,
     gradedAt: fs.statSync(path.join(resultsDir(exercise), 'results.json')).mtime.toISOString(),
-    aiPending: results.reduce((n, r) => n + pending(r), 0),
+    aiPending: results.reduce((n, r) => n + pendingSuggestions(r), 0),
   };
 }
 

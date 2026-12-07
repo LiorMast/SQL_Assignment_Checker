@@ -5,15 +5,11 @@ import { loadManifest, writeManifest } from '../manifest';
 import { pairsFile } from '../paths';
 import { israeliIdValid, normalizeName, sameName } from '../text';
 import type { Member, Submission } from '../types';
+import { MEMBER_REVIEWS } from './result-members';
 import { loadRoster, type RosterStudent } from './roster';
 
 // Review reasons written here; each run removes its own earlier ones first (the GUI re-runs resolveMembers).
-const UNMATCHED = 'שותף/ה לא זוהה/תה ברשימת המודל: ';
-const FUZZY = 'שם שותף/ה זוהה בהתאמה חלקית: ';
-const AMBIGUOUS = 'שותף/ה תואם/ת לכמה סטודנטים במודל: ';
-const NO_NAMES = 'לא נמצאו במסמך שמות המגישים';
-const PAIRS_UNKNOWN = 'משתתף מ-pairs.json לא נמצא בגיליונות Moodle: ';
-const SHARED = 'הסטודנט/ית מופיע/ה בשתי הגשות: ';
+const { UNMATCHED, FUZZY, AMBIGUOUS, NO_NAMES, PAIRS_UNKNOWN, SHARED } = MEMBER_REVIEWS;
 const OWN = [UNMATCHED, FUZZY, AMBIGUOUS, NO_NAMES, PAIRS_UNKNOWN];
 
 const Pairs = z.record(z.string(), z.array(z.string()));
@@ -89,16 +85,6 @@ function resolveOne(ex: string, sub: Submission, byParticipant: Map<string, Rost
   if (notes.length) out.notes = notes;
   if (reviews.length) out.reviews = reviews;
   return out;
-}
-
-/** results.json keeps its own copy of the members (the grades page and grades.xlsx read it): a row per student of the group. */
-export function applyMembersToResults<R extends { id: string }>(results: R[], subs: Submission[]): void {
-  for (const s of subs) {
-    const r = results.find((x) => x.id === s.id);
-    if (!r) continue;
-    const members = s.members ?? [];
-    Object.assign(r, { group: s.id, students: members.map((m) => m.participantId).filter((id): id is string => !!id), memberNames: members.map((m) => m.name) });
-  }
 }
 
 /** Each participant in more than one submission gets a review reason on every one of them; nothing is merged. */

@@ -1,17 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipelines } from '../../exercises/pipelines';
-import { writeFileAtomic } from '../../grader/files';
 import { lockedBy, tryLock } from '../../grader/lock';
 import { loadManifest } from '../../grader/manifest';
-import { applyMembersToResults, loadPairs, resolveMembers } from '../../grader/moodle/members';
 import { loadRoster } from '../../grader/moodle/roster';
-import { pairsFile, resultsDir, workDir } from '../../grader/paths';
+import { setMembers } from '../../grader/moodle/set-members';
+import { workDir } from '../../grader/paths';
 import { PROCEDURE_C } from '../../grader/procedure-comments';
 import type { SubmissionDetails } from '../shared/submission';
 import { SUBMISSION_ID } from '../files';
 import { EXERCISE_BUSY, exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
-import { readRawResults } from '../status';
 import type { Rebuilder } from '../rebuild';
 
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
@@ -55,9 +53,9 @@ export function registerSubmissionsApi(router: Router, rebuilder: Rebuilder): vo
     sendJson(res, 200, details);
   });
   /**
-   * The grader fixes a group's members (partners found in the PDF): pairs.json replaces them, the manifest and results.json
-   * get the new members, and the reports are rebuilt. Nothing is re-graded, so procedure notes that depend on the group
-   * (its size) and review reasons about partners keep their old text: `regrade` tells the page to say so.
+   * The grader fixes a group's members (partners found in the PDF) with `setMembers`, then the reports are rebuilt.
+   * Nothing is re-graded: `stale` lists the submissions whose procedure notes are now older than their members (the
+   * grades tab and the Moodle list keep marking them until the next grade run).
    * The list can't be empty: a submission without members has no row in Moodle and no ID in grades.xlsx.
    */
   router.add('PUT', '/api/exercises/:ex/submissions/:id/members', async (req, res, params) => {
@@ -73,23 +71,14 @@ export function registerSubmissionsApi(router: Router, rebuilder: Rebuilder): vo
     if (lockedBy(ex)) throw EXERCISE_BUSY;
     const lock = tryLock(ex, 'members');
     if ('heldBy' in lock) throw EXERCISE_BUSY;
-    let regrade: boolean;
+    let stale: string[];
     try {
-      const before = loadManifest(ex);
-      if (!(SUBMISSION_ID.test(params.id) && before.some((s) => s.id === params.id))) throw new HttpError(404, 'אין הגשה כזו');
-      writeFileAtomic(pairsFile(ex), JSON.stringify({ ...loadPairs(ex), [params.id]: ids }, null, 2));
-      const after = resolveMembers(ex, before);
-      const results = readRawResults(ex);
-      if (results) {
-        applyMembersToResults(results, after);
-        writeFileAtomic(path.join(resultsDir(ex), 'results.json'), JSON.stringify(results, null, 2));
-      }
-      const texts = (s: { notes?: string[]; reviews?: string[] }) => JSON.stringify([s.notes ?? [], s.reviews ?? []]);
-      regrade = after.some((s) => texts(s) !== texts(before.find((b) => b.id === s.id) ?? {}));
+      if (!(SUBMISSION_ID.test(params.id) && loadManifest(ex).some((s) => s.id === params.id))) throw new HttpError(404, 'אין הגשה כזו');
+      ({ stale } = setMembers(ex, params.id, ids));
     } finally {
       lock.release();
     }
     if ((await rebuilder.runNow(ex)) === 'busy') rebuilder.schedule(ex);
-    sendJson(res, 200, { regrade });
+    sendJson(res, 200, { stale });
   });
 }

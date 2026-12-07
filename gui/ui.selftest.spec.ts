@@ -7,12 +7,14 @@ import { exercises } from '../exercises/registry';
 import { applyEdits, type GradeEdits } from '../grader/apply-edits';
 import { gradeOf } from '../grader/grade';
 import { writeWorkbook } from '../grader/output';
+import { PROCEDURE_C } from '../grader/procedure-comments';
 import type { StudentResult } from '../grader/types';
-import { NOTIFY_BANNER } from './client/pages/moodle';
 import { ex1Results, flag, makeDataRoot, SUB_ID } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
 
 const ex = exercises.ex1;
+/** Written out, not imported: a changed text fails the test. */
+const MEMBERS_CHANGED = 'חברי הקבוצה שונו – יש להריץ בדיקה מחדש לעדכון הערות הנוהל';
 const no = (key: keyof typeof C) => C[key].no;
 const fmt = (n: number | undefined) => (n === undefined ? '–' : String(Math.round(n * 100) / 100));
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -637,7 +639,9 @@ test.describe('moodle tab and members editor', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(`${server.url}/#/ex/ex1/moodle`);
-    await expect(page.locator('[data-k="notify-banner"]')).toHaveText(NOTIFY_BANNER);
+    await expect(page.locator('[data-k="notify-banner"]')).toHaveText(
+      'לפני השמירה במודל: בתחתית טבלת הציונים יש לבחור "Notify students: No" (הודעה לסטודנטים: לא). אין להשתמש ב"העלאת גיליון ציונים" – היא שולחת הודעות לסטודנטים.',
+    );
     const row = page.locator('[data-k="moodle-row"][data-id="654321"]');
     // The fixture result has pending suggestions and a review reason: highlighted.
     await expect(row).toHaveAttribute('data-status', 'review');
@@ -685,5 +689,47 @@ test.describe('moodle tab and members editor', () => {
     await expect(field(SUB_ID, 'members').locator('li.chip')).toHaveCount(1);
     expect(JSON.parse(fs.readFileSync(path.join(root, 'manual-submissions/ex1/pairs.json'), 'utf8'))).toEqual({ [SUB_ID]: ['654321'] });
     expect(errors).toEqual([]);
+  });
+
+  test('a group whose members changed since grading is marked in the grades tab and the moodle list', async ({ page }, info) => {
+    const { root, server } = await start(info);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    // Graded as a group of one: the GROUP_SIZE note (102) is in the manifest and in the result.
+    const manifest = path.join(root, '.work/ex1/manifest.json');
+    const subs = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    subs[0].notes = ['LATE', 'GROUP_SIZE'];
+    fs.writeFileSync(manifest, JSON.stringify(subs));
+    const results = ex1Results();
+    results[0].flags.push({ key: 'GROUP_SIZE', no: PROCEDURE_C.GROUP_SIZE.no, text: PROCEDURE_C.GROUP_SIZE.text, points: 0 });
+    writeResults(root, results);
+    const { field } = gradesTab(page);
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    await expect(field(SUB_ID, 'head')).toBeVisible();
+    await expect(field(SUB_ID, 'stale')).toHaveCount(0);
+    // A partner found in the PDF: now a pair, but the result still has note 102.
+    const members = field(SUB_ID, 'members');
+    await field(SUB_ID, 'submission').locator('summary').click();
+    await members.locator('[data-k="member-input"]').fill('Partner One');
+    await members.locator('[data-k="member-add"]').click();
+    await expect(members.locator('li.chip')).toHaveCount(2);
+    await page.reload();
+    await expect(field(SUB_ID, 'stale')).toBeVisible();
+    await expect(page.locator('.item').filter({ hasText: SUB_ID }).locator('.reviews')).toContainText(MEMBERS_CHANGED);
+    await page.goto(`${server.url}/#/ex/ex1/moodle`);
+    for (const id of ['654321', '777001']) {
+      const row = page.locator(`[data-k="moodle-row"][data-id="${id}"]`);
+      await expect(row).toHaveAttribute('data-status', 'review');
+      await expect(row.locator('[data-k="reason"]')).toHaveText(MEMBERS_CHANGED);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('the moodle page says so when results.json is damaged, instead of listing everyone as ungraded', async ({ page }, info) => {
+    const { root, server } = await start(info);
+    fs.writeFileSync(path.join(root, 'results/ex1/results.json'), '[{"id": ');
+    await page.goto(`${server.url}/#/ex/ex1/moodle`);
+    await expect(page.locator('.moodle-page [role="alert"]')).toContainText('פגומים');
+    await expect(page.locator('[data-k="moodle-row"]')).toHaveCount(0);
   });
 });

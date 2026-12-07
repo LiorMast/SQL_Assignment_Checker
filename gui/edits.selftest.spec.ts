@@ -53,6 +53,7 @@ test.describe('grades model', () => {
     meta: { exercise: 'ex1', title: 't', sheetName: 's', gradeHeader: 'h', commentsVersion: 'v' },
     comments: exercises.ex1.comments,
     results: ex1Results(),
+    stale: [],
   });
   const grade = (m: GradesModel) => m.view.byName.get(SUB_ID)!.grade;
 

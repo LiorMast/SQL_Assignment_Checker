@@ -3,6 +3,7 @@
 // change is saved by GradesSync about 800 ms later and the server rebuilds the reports.
 import type { SheetChanges, SheetCommentChange, SheetGroupChange } from '../../../grader/sheet-changes';
 import { feedbackText } from '../../../grader/grade';
+import { MEMBERS_CHANGED } from '../../../grader/moodle/result-members';
 import type { GuiEvent } from '../../events';
 import { api, ApiError } from '../api';
 import { copyText, el, fmt, icon, loading as loadingLine, num, numberValue, plural, scheduleRender, setBusy, swap, toast, type Child } from '../dom';
@@ -321,6 +322,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
           el('span', { dir: 'auto' }, g.name),
           g.checked ? el('span', { class: 'tag done' }, 'נבדק') : null,
           g.needsReview ? el('span', { class: 'tag' }, REVIEW) : null,
+          g.stale ? el('span', { class: 'tag', 'data-k': 'stale', title: MEMBERS_CHANGED }, 'נדרשת בדיקה מחדש') : null,
           g.edited ? el('span', { class: 'tag edit' }, 'נערך') : null,
         ),
         g.students.length ? el('span', { class: 'ids num' }, g.students.join(' · ')) : null,
@@ -442,16 +444,18 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     const notes = g.ge?.notes ?? [];
     const open = automatic.filter((r) => !dismissed.includes(r));
     const ungraded = !g.r.graded;
-    if (!automatic.length && !notes.length && !ungraded) {
+    if (!automatic.length && !notes.length && !ungraded && !g.stale) {
       return el('details', { class: 'reviews quiet' }, el('summary', {}, 'הוספת הערה לבודק'), noteRow(g));
     }
     return el(
       'div',
       { class: 'reviews' },
-      el('strong', {}, ungraded ? 'לא נוצר ציון אוטומטי' : open.length || notes.length ? REVIEW : 'הבדיקה הידנית הושלמה'),
+      el('strong', {}, ungraded ? 'לא נוצר ציון אוטומטי' : open.length || notes.length || g.stale ? REVIEW : 'הבדיקה הידנית הושלמה'),
       el(
         'ul',
         {},
+        // Derived, so it can't be marked as handled: it goes away when a grade run makes the result agree with the members.
+        g.stale ? el('li', {}, el('span', { dir: 'auto' }, MEMBERS_CHANGED)) : null,
         automatic.map((reason, i) => {
           const done = dismissed.includes(reason);
           return el(

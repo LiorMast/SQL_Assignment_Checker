@@ -481,6 +481,7 @@ main > h1:first-child { margin-bottom: 16px; }
 .moodle-table td .btn { margin-inline-start: 8px; }
 .moodle-table tr.moodle-review td, .moodle-table tr.moodle-ungraded td { background: var(--warn-soft); }
 .moodle-table .mark { font-size: 12px; font-weight: 600; margin-inline-start: 8px; color: var(--warn); }
+.moodle-table .reason { font-size: 12px; color: var(--warn); margin-top: 2px; }
 .moodle-page section { margin-top: 20px; }
 .moodle-page h3 { margin: 0 0 6px; font-size: 16px; }
 

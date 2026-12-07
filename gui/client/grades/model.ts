@@ -11,6 +11,8 @@ export interface GradesBase {
   /** The exercise's comments table (key -> comment), as in the exercise registry. */
   comments: Record<string, Comment>;
   results: StudentResult[];
+  /** Submissions whose results are older than their members (derived on the server until the next grade run). */
+  stale: string[];
 }
 
 export interface GroupView {
@@ -30,6 +32,8 @@ export interface GroupView {
   /** The grade the comments give, whatever was typed: what "follow the deductions" means. */
   computed: number;
   grade: number | undefined;
+  /** The members changed after grading: a re-grade updates the procedure notes. */
+  stale: boolean;
   needsReview: boolean;
   edited: boolean;
   checked: boolean;
@@ -94,10 +98,12 @@ export function buildView(base: GradesBase, edits: GradeEdits): GradesView {
     const suggestions = (r.suggestions ?? []).map((s) => ({ ...s, status: s.status ?? 'pending' }));
     const students = r.group ? (r.students ?? []) : [r.id];
     const deducted = deductionsOf(r);
+    const stale = base.stale.includes(r.id);
     return {
       name, r, auto, ge, autoFlags, removed, suggestions, aiPending: suggestions.filter((s) => s.status === 'pending').length, students, deducted, computed: computedGradeOf(r),
       grade: gradeOf(r),
-      needsReview: !r.graded || r.review.length > 0,
+      stale,
+      needsReview: !r.graded || r.review.length > 0 || stale,
       edited: !!r.edited,
       checked: !!r.checked,
       haystack: [name, ...students, ...r.flags.flatMap((f) => [f.text, f.detail ?? '']), ...r.review].join('\n').toLowerCase(),
