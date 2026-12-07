@@ -63,6 +63,23 @@ test('a quote or N moved next to a Hebrew literal verifies', () => {
   expect(unverified(COPY, COPY.replace("N'מרכז'", "N''זכרמ"))).toEqual([]);
 });
 
+test('a parenthesis moved to the other side of a Hebrew run verifies, as pdftotext moves it with the run', () => {
+  // As pdftotext gives a Hebrew literal closing an IN list: the closing parentheses sit between the N' and the letters.
+  expect(unverified(COPY, COPY.replace("N'מרכז')),", "N'))'זכרמ,"))).toEqual([]);
+  expect(unverified(COPY, COPY.replace("IN (N'צפון'", "IN N'ןופצ'("))).toEqual([]);
+});
+
+test('a parenthesis at a Hebrew run\'s edge still counts: one added, dropped or turned around is caught', () => {
+  const page = COPY.replace("N'מרכז')),", "N'))'זכרמ,");
+  const changed = (from: string, to: string) => {
+    expect(COPY).toContain(from);
+    return unverified(COPY.replace(from, to), page);
+  };
+  expect(changed("N'מרכז')),", "N'מרכז'))),")).toEqual([0]);
+  expect(changed("N'מרכז')),", "N'מרכז'),")).toEqual([0]);
+  expect(changed("N'מרכז')),", "N'מרכז')(,")).toEqual([0]);
+});
+
 test('each change of the copy is caught, in its own statement only', () => {
   const changed = (from: string, to: string) => {
     expect(COPY).toContain(from);
