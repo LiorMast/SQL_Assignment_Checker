@@ -114,6 +114,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   const undoButton = el('button', { class: 'icon-btn', type: 'button', id: 'undo', title: 'ביטול (Ctrl+Z)', 'aria-label': 'ביטול', onclick: () => undo() }, icon('undo'));
   const redoButton = el('button', { class: 'icon-btn', type: 'button', id: 'redo', title: 'חזרה (Ctrl+Y)', 'aria-label': 'חזרה', onclick: () => redo() }, icon('redo'));
   const gradesLink = el('a', { class: 'btn', id: 'download', href: `${apiBase}/grades.xlsx`, download: 'grades.xlsx', title: 'הורדת grades.xlsx עם העריכות הידניות' }, icon('download'), 'grades.xlsx');
+  gradesLink.addEventListener('click', (e) => void download(e, gradesLink));
   const status = el('p', { class: 'status', id: 'status', 'aria-live': 'polite', hidden: true });
   const resultsBanner = el(
     'div',
@@ -574,7 +575,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     const options = el('ul', { class: 'options', role: 'listbox', hidden: true });
     let choices: Option[] = [];
     let active = 0;
-    const have = new Set(g.r.flags.map((f) => f.no));
+    // A comment the AI suggested and the grader has not decided on is accepted from the suggestions, not added here.
+    const have = new Set([...g.r.flags.map((f) => f.no), ...g.suggestions.filter((s) => s.status === 'pending').map((s) => s.no)]);
 
     const showNewForm = (text: string) => {
       const textInput = el('input', { class: 'field', value: text, required: true, 'data-k': 'new-text', 'aria-label': 'תוכן ההערה' });
@@ -669,7 +671,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
 
   function gradeLine(g: GroupView): HTMLElement {
     const manual = g.r.manualGrade !== undefined;
-    const computed = Math.max(0, 100 - g.deducted);
+    const { computed } = g;
     const input = el('input', {
       class: `field num ${manual ? 'manual' : ''}`.trim(),
       type: 'number',

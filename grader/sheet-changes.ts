@@ -1,5 +1,5 @@
 import type { ExerciseInfo } from '../exercises/registry';
-import { applyEdits, editsProblem, FIRST_MANUAL_NO, type GradeEdits } from './apply-edits';
+import { applyEdits, autoFlagsOf, editsProblem, FIRST_MANUAL_NO, type GradeEdits } from './apply-edits';
 import type { Comment } from './comments';
 import { gradeOf } from './grade';
 import type { StudentResult } from './types';
@@ -222,8 +222,7 @@ export function compareSheet(
  */
 export function changesToEdits(changes: SheetChanges, edits: GradeEdits | undefined, automatic: StudentResult[]): GradeEdits {
   const result: GradeEdits = structuredClone(edits ?? { version: 1 });
-  const accepted = (r: StudentResult) => (r.suggestions ?? []).filter((s) => result.groups?.[r.group ?? r.id]?.suggestions?.[s.no] === 'accepted');
-  const byName = new Map(automatic.map((r) => [r.group ?? r.id, new Set([...r.flags, ...accepted(r)].map((f) => f.no))]));
+  const byName = new Map(automatic.map((r) => [r.group ?? r.id, new Set(autoFlagsOf(r, result.groups?.[r.group ?? r.id]?.suggestions).map((f) => f.no))]));
   for (const change of changes.comments) {
     const edit = ((result.comments ??= {})[change.no] ??= {});
     if (change.text !== undefined) edit.text = change.text;

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { C } from '../exercises/ex1/comments';
+import type { Comment } from '../grader/comments';
 import { sha256 } from '../grader/files';
 import { ROOT } from '../grader/paths';
 import type { StudentResult, Submission } from '../grader/types';
@@ -8,8 +9,19 @@ import type { StudentResult, Submission } from '../grader/types';
 /** The synthetic submission every GUI test uses. */
 export const SUB_ID = '123456';
 
-const flag = (key: keyof typeof C, points?: number, detail?: string) =>
-  ({ key, no: C[key].no, text: C[key].text, points: points ?? C[key].points, ...(detail ? { detail } : {}) }) as StudentResult['flags'][number];
+/** A flag of the comment `key`, with its section and the section's cap as the grader writes them. */
+export const flag = (key: keyof typeof C, points?: number, detail?: string) => {
+  const c: Comment = C[key];
+  return {
+    key,
+    no: c.no,
+    text: c.text,
+    points: points ?? c.points,
+    ...(detail ? { detail } : {}),
+    ...(c.section ? { section: c.section } : {}),
+    ...(c.sectionPoints !== undefined ? { sectionPoints: c.sectionPoints } : {}),
+  } as StudentResult['flags'][number];
+};
 
 /** One graded ex1 result with a deduction and two pending AI suggestions (each costs its comment's points). A fresh copy on each call. */
 export function ex1Results(): StudentResult[] {

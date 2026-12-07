@@ -3,7 +3,8 @@ import { diffEdits, mergeEditsPatch } from './shared/edits-patch';
 import type { GradeEdits } from '../grader/apply-edits';
 import { exercises } from '../exercises/registry';
 import { C } from '../exercises/ex1/comments';
-import { ex1Results, SUB_ID } from './test-fixtures';
+import { gradeOf } from '../grader/grade';
+import { ex1Results, flag, SUB_ID } from './test-fixtures';
 import { GradesModel, type GradesBase } from './client/grades/model';
 
 test.describe('edits patch', () => {
@@ -189,5 +190,62 @@ test.describe('grades model', () => {
     m.ops.setCommentText(isa, 'נוסח חדש');
     const flag = m.view.byName.get(SUB_ID)!.r.flags.find((f) => f.no === isa)!;
     expect([flag.text, flag.points]).toEqual(['נוסח חדש', 1]);
+  });
+  test('a hand-added flag of a suggested comment survives reject and reset, and keeps its values on accept', () => {
+    const isa = no('ERD_ISA');
+    const m = new GradesModel(base(), { version: 1 });
+    m.ops.add(SUB_ID, isa);
+    expect(grade(m)).toBe(100 - C.DDL_ERRORS.points - C.ERD_ISA.points);
+    m.ops.rejectSuggestion(SUB_ID, isa);
+    expect(m.edits.groups![SUB_ID].flags).toEqual({ [isa]: {} });
+    expect(grade(m)).toBe(100 - C.DDL_ERRORS.points - C.ERD_ISA.points);
+    m.ops.resetSuggestion(SUB_ID, isa);
+    expect(m.view.byName.get(SUB_ID)!.r.flags.map((f) => f.no)).toContain(isa);
+
+    // The grader's own detail and points stay when the suggestion is accepted.
+    m.ops.setDetail(SUB_ID, isa, 'פירוט שלי');
+    m.ops.setPoints(SUB_ID, isa, 1);
+    m.ops.acceptSuggestion(SUB_ID, isa);
+    const flag = m.view.byName.get(SUB_ID)!.r.flags.find((f) => f.no === isa)!;
+    expect([flag.points, flag.detail]).toEqual([1, 'פירוט שלי']);
+    expect(m.view.byName.get(SUB_ID)!.r.flags.filter((f) => f.no === isa)).toHaveLength(1);
+  });
+
+  test('a flag switched off before the suggestion was accepted does not remove the accepted one', () => {
+    const isa = no('ERD_ISA');
+    const m = new GradesModel(base(), { version: 1 });
+    m.edits.groups = { [SUB_ID]: { flags: { [isa]: null } } };
+    m.replaceBase(base());
+    m.ops.acceptSuggestion(SUB_ID, isa);
+    expect(m.view.byName.get(SUB_ID)!.r.flags.map((f) => f.no)).toContain(isa);
+  });
+
+  test('deductions, the computed grade and the grade agree when a section cap binds', () => {
+    // ERD: 16 + 12 + 4 = 32 asked, 30 count.
+    const results = ex1Results();
+    results[0].suggestions = [
+      { ...flag('ERD_MISSING_ENTITY', 16), evidence: 'e', reason: 'r' },
+      { ...flag('ERD_MISSING_RELATIONSHIP', 12), evidence: 'e', reason: 'r' },
+      { ...flag('ERD_ISA', 4), evidence: 'e', reason: 'r' },
+    ];
+    const m = new GradesModel({ ...base(), results }, { version: 1 });
+    m.ops.acceptAllSuggestions(SUB_ID);
+    const g = m.view.byName.get(SUB_ID)!;
+    expect(g.deducted).toBe(C.DDL_ERRORS.points + 30);
+    expect(g.computed).toBe(100 - g.deducted);
+    expect(g.grade).toBe(g.computed);
+    expect(g.grade).toBe(gradeOf(g.r));
+  });
+
+  test('a suggestion shows the comments table text and points that accepting gives', () => {
+    const isa = no('ERD_ISA');
+    const m = new GradesModel(base(), { version: 1 });
+    m.ops.setCommentText(isa, 'נוסח חדש');
+    m.ops.setCommentPoints(isa, 1);
+    const s = m.view.byName.get(SUB_ID)!.suggestions.find((x) => x.no === isa)!;
+    expect([s.text, s.points]).toEqual(['נוסח חדש', 1]);
+    m.ops.acceptSuggestion(SUB_ID, isa);
+    const f = m.view.byName.get(SUB_ID)!.r.flags.find((x) => x.no === isa)!;
+    expect([f.text, f.points]).toEqual([s.text, s.points]);
   });
 });

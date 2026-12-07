@@ -8,7 +8,7 @@ import { applyEdits, type GradeEdits } from '../grader/apply-edits';
 import { gradeOf } from '../grader/grade';
 import { writeWorkbook } from '../grader/output';
 import type { StudentResult } from '../grader/types';
-import { ex1Results, makeDataRoot, SUB_ID } from './test-fixtures';
+import { ex1Results, flag, makeDataRoot, SUB_ID } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
 
 const ex = exercises.ex1;
@@ -249,6 +249,63 @@ test.describe('grades tab', () => {
     await page.locator('[data-filter="ai"]').click();
     await expect(page.locator('.item')).toHaveCount(0);
     await expect(page.locator('.empty')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('with a section cap binding, the formula, the total and the typed-grade rule agree with the grade', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    // ERD asks 16 + 12 + 4 = 32 but counts 30 (the section's cap); DDL 2: the grade is 68, not the naive 66.
+    const results = twoResults();
+    results[0].suggestions = [
+      { ...flag('ERD_MISSING_ENTITY', 16), evidence: 'e', reason: 'r' },
+      { ...flag('ERD_MISSING_RELATIONSHIP', 12), evidence: 'e', reason: 'r' },
+      { ...flag('ERD_ISA', 4), evidence: 'e', reason: 'r' },
+    ];
+    writeResults(root, results);
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    const { item, field, change } = gradesTab(page);
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    await field(SUB_ID, 'sug-accept-all').click();
+    await expect(item(SUB_ID).locator('.grade')).toHaveText('68');
+    await expect(item(SUB_ID).locator('.total')).toContainText('סך ההורדות: 32');
+    await expect(item(SUB_ID).locator('.formula')).toHaveText('100 − 32 =');
+    // Typing the grade the comments give is "follow the deductions", not a hand grade.
+    await change(SUB_ID, 'grade', '68');
+    await expect(item(SUB_ID).locator('.tag.edit', { hasText: 'ציון ידני' })).toHaveCount(0);
+    await change(SUB_ID, 'grade', '90');
+    await expect(field(SUB_ID, 'grade-auto')).toHaveText('חזרה לחישוב (68)');
+    await field(SUB_ID, 'grade-auto').click();
+    await expect(item(SUB_ID).locator('.grade')).toHaveText('68');
+    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.grade, { timeout: 15_000 }).toBeUndefined();
+    await expect.poll(() => Object.keys(readEdits(root)?.groups?.[SUB_ID]?.suggestions ?? {}).length, { timeout: 15_000 }).toBe(3);
+    expect(errors).toEqual([]);
+  });
+
+  test('a comment with a pending suggestion is not offered by the adder', async ({ page }, info) => {
+    const { field, errors } = await open(page, info);
+    await field(SUB_ID, 'add').fill(String(no('ERD_ISA')));
+    await expect(page.locator('.options .o-none')).toBeVisible();
+    await field(SUB_ID, `sug-reject-${no('ERD_ISA')}`).click();
+    await field(SUB_ID, 'add').fill(String(no('ERD_ISA')));
+    await expect(page.locator('.options button', { hasText: C.ERD_ISA.text })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('downloading grades.xlsx saves the pending change and rebuilds the file first', async ({ page }, info) => {
+    const { root, errors, field } = await open(page, info);
+    expect(fs.existsSync(path.join(root, 'results', 'ex1', 'grades.xlsx'))).toBe(false);
+    await field(SUB_ID, `sug-accept-${no('ERD_ISA')}`).click();
+    // At once: the 800 ms save has not gone out and the reports are not rebuilt.
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(await download.path());
+    const sheet = workbook.getWorksheet(ex.sheetName)!;
+    let numbers = '';
+    for (let i = 3; i <= sheet.rowCount; i++) if (String(sheet.getRow(i).getCell(1).value ?? '') === SUB_ID) numbers = String(sheet.getRow(i).getCell(3).value);
+    expect(numbers.split(',').map(Number)).toContain(no('ERD_ISA'));
+    expect(readEdits(root)?.groups?.[SUB_ID]?.suggestions).toEqual({ [no('ERD_ISA')]: 'accepted' });
     expect(errors).toEqual([]);
   });
 

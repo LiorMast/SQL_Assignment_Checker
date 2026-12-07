@@ -1,9 +1,7 @@
 import type { StudentResult } from './types';
 
-/** 100 minus the deductions, each section capped at its points (or the grader's hand grade); undefined when the submission could not be graded. */
-export function gradeOf(result: StudentResult): number | undefined {
-  if (!result.graded) return undefined;
-  if (result.manualGrade !== undefined) return result.manualGrade;
+/** The deductions that count: each section's sum capped at the section's points, the rest added as they are. */
+export function deductionsOf(result: Pick<StudentResult, 'flags'>): number {
   const sections = new Map<string, { sum: number; cap?: number }>();
   let total = 0;
   for (const f of result.flags) {
@@ -17,7 +15,17 @@ export function gradeOf(result: StudentResult): number | undefined {
     sections.set(f.section, s);
   }
   for (const s of sections.values()) total += s.cap === undefined ? s.sum : Math.min(s.sum, s.cap);
-  return Math.max(0, 100 - total);
+  return total;
+}
+
+/** 100 minus the counted deductions: the grade the comments give, whatever the grader typed. */
+export const computedGradeOf = (result: Pick<StudentResult, 'flags'>): number => Math.max(0, 100 - deductionsOf(result));
+
+/** 100 minus the deductions, each section capped at its points (or the grader's hand grade); undefined when the submission could not be graded. */
+export function gradeOf(result: StudentResult): number | undefined {
+  if (!result.graded) return undefined;
+  if (result.manualGrade !== undefined) return result.manualGrade;
+  return computedGradeOf(result);
 }
 
 /** Feedback text for the student. Manual-review reasons are for the grader and are left out. */

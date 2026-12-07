@@ -1,8 +1,8 @@
 // The grades editor's state and operations (no DOM, no node: imports: bundled for the browser and tested in Node).
 // Ported from the standalone grades viewer; the rules for applying edits are the shared applyEdits / gradeOf.
-import { applyEdits, FIRST_MANUAL_NO, type GradeEdits, type GroupEdits } from '../../../grader/apply-edits';
+import { applyEdits, autoFlagsOf, FIRST_MANUAL_NO, type GradeEdits, type GroupEdits } from '../../../grader/apply-edits';
 import type { Comment } from '../../../grader/comments';
-import { gradeOf } from '../../../grader/grade';
+import { computedGradeOf, deductionsOf, gradeOf } from '../../../grader/grade';
 import type { Flag, StudentResult, Suggestion } from '../../../grader/types';
 import type { EditsPatch } from '../../shared/edits-patch';
 
@@ -25,7 +25,10 @@ export interface GroupView {
   suggestions: (Suggestion & { status: 'pending' | 'accepted' | 'rejected' })[];
   aiPending: number;
   students: string[];
+  /** The deductions that count (each section capped), as `gradeOf` takes them. */
   deducted: number;
+  /** The grade the comments give, whatever was typed: what "follow the deductions" means. */
+  computed: number;
   grade: number | undefined;
   needsReview: boolean;
   edited: boolean;
@@ -47,12 +50,11 @@ const nameOf = (r: StudentResult) => r.group ?? r.id;
 const automaticOf = (base: GradesBase, name: string) => base.results.find((r) => nameOf(r) === name);
 
 /** The group's automatic flags and its accepted suggestions: a suggestion becomes a flag like an automatic one. */
-function autoFlagsOf(base: GradesBase, edits: GradeEdits, name: string): Flag[] {
+const autoFlagsOfGroup = (base: GradesBase, edits: GradeEdits, name: string): Flag[] => {
   const auto = automaticOf(base, name);
-  const accepted = (auto?.suggestions ?? []).filter((s) => edits.groups?.[name]?.suggestions?.[s.no] === 'accepted' && !auto!.flags.some((f) => f.no === s.no));
-  return [...(auto?.flags ?? []), ...accepted];
-}
-const isAutomatic = (base: GradesBase, edits: GradeEdits, name: string, no: number) => autoFlagsOf(base, edits, name).some((f) => f.no === no);
+  return auto ? autoFlagsOf(auto, edits.groups?.[name]?.suggestions) : [];
+};
+const isAutomatic = (base: GradesBase, edits: GradeEdits, name: string, no: number) => autoFlagsOfGroup(base, edits, name).some((f) => f.no === no);
 
 /** Drops empty objects, so the file only holds real edits. Changes and returns `edits`. */
 export function prune(edits: GradeEdits, base: GradesBase): GradeEdits {
@@ -87,13 +89,13 @@ export function buildView(base: GradesBase, edits: GradeEdits): GradesView {
     const name = nameOf(r);
     const auto = automaticOf(base, name)!;
     const ge = edits.groups?.[name];
-    const autoFlags = autoFlagsOf(base, edits, name);
+    const autoFlags = autoFlagsOfGroup(base, edits, name);
     const removed = autoFlags.filter((f) => ge?.flags?.[f.no] === null);
     const suggestions = (r.suggestions ?? []).map((s) => ({ ...s, status: s.status ?? 'pending' }));
     const students = r.group ? (r.students ?? []) : [r.id];
-    const deducted = r.flags.reduce((sum, f) => sum + f.points, 0);
+    const deducted = deductionsOf(r);
     return {
-      name, r, auto, ge, autoFlags, removed, suggestions, aiPending: suggestions.filter((s) => s.status === 'pending').length, students, deducted,
+      name, r, auto, ge, autoFlags, removed, suggestions, aiPending: suggestions.filter((s) => s.status === 'pending').length, students, deducted, computed: computedGradeOf(r),
       grade: gradeOf(r),
       needsReview: !r.graded || r.review.length > 0,
       edited: !!r.edited,
@@ -182,7 +184,7 @@ export class GradesModel {
 
   /** The value a comment of a group has without an own hand value. */
   private flagDefault(name: string, no: number): { points: number; detail: string } {
-    const auto = autoFlagsOf(this.base, this.edits, name).find((f) => f.no === no);
+    const auto = autoFlagsOfGroup(this.base, this.edits, name).find((f) => f.no === no);
     const comment = this.view.comments.find((c) => c.no === no);
     if (auto) {
       const tablePoints = comment && !comment.perUnit ? this.edits.comments?.[no]?.points : undefined;
@@ -199,8 +201,12 @@ export class GradesModel {
     return this.commit((e) => {
       const g = groupEdits(e, name);
       for (const no of nos) {
-        // The flag a suggestion made has its own hand values: they go with the decision, so a later accept starts clean.
-        delete g.flags?.[no];
+        const was = g.suggestions?.[no];
+        // A flag entry of the same comment is the grader's own (hand-added, or from Excel): it stays on reject and reset,
+        // and on accept it keeps its points and detail. Only the values given to an accepted suggestion's flag go with it.
+        if (status === 'accepted') {
+          if (g.flags?.[no] === null) delete g.flags[no];
+        } else if (was === 'accepted') delete g.flags?.[no];
         if (status) (g.suggestions ??= {})[no] = status;
         else delete g.suggestions?.[no];
       }
@@ -240,7 +246,7 @@ export class GradesModel {
         (e.comments ??= {})[no] = { text, points };
         (groupEdits(e, name).flags ??= {})[no] = {};
       }),
-    /** The grader's decision on an AI suggestion. Any hand values of the flag it made are dropped with it. */
+    /** The grader's decision on an AI suggestion. Values typed for the flag an accepted suggestion made go with it when it is undone; the grader's own flag of the same comment stays. */
     acceptSuggestion: (name: string, no: number): boolean => this.decide(name, [no], 'accepted'),
     rejectSuggestion: (name: string, no: number): boolean => this.decide(name, [no], 'rejected'),
     /** Back to pending. */

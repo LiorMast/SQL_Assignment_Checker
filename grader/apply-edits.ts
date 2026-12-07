@@ -123,6 +123,24 @@ function editedComments(comments: Record<string, Comment>, edits: GradeEdits, wa
 
 const sectionOf = (c: Comment) => ({ ...(c.section ? { section: c.section } : {}), ...(c.sectionPoints !== undefined ? { sectionPoints: c.sectionPoints } : {}) });
 
+/**
+ * The flags an edit starts from: the automatic ones plus the AI suggestions the grader accepted (`decisions` is the
+ * group's `suggestions` of the edits). An accepted suggestion is a flag like an automatic one.
+ */
+export function autoFlagsOf(r: Pick<StudentResult, 'flags' | 'suggestions'>, decisions: GroupEdits['suggestions']): Flag[] {
+  const accepted = (r.suggestions ?? [])
+    .filter((s) => decisions?.[s.no] === 'accepted' && !r.flags.some((f) => f.no === s.no))
+    .map(({ evidence, page, reason, status, ...flag }): Flag => flag);
+  return [...r.flags, ...accepted];
+}
+
+/** A flag as the comments table and the group's own edit give it: the table's text; points from the own edit, else a table-wide change (never of a per-unit comment), else its own. */
+export function appliedFlag(flag: Flag, comment: Comment | undefined, edits: GradeEdits, own?: FlagEdit | null): Flag {
+  const tablePoints = comment && !comment.perUnit ? edits.comments?.[flag.no]?.points : undefined;
+  const detail = own?.detail ?? flag.detail;
+  return { ...flag, text: comment?.text ?? flag.text, points: own?.points ?? tablePoints ?? flag.points, detail: detail || undefined };
+}
+
 /** Applies the grader's hand edits to the automatic results. Pure: nothing is read or changed. */
 export function applyEdits(results: StudentResult[], comments: Record<string, Comment>, edits?: GradeEdits): AppliedEdits {
   if (!edits) return { results, comments, warnings: [] };
@@ -137,21 +155,17 @@ export function applyEdits(results: StudentResult[], comments: Record<string, Co
   const edited = results.map((r): StudentResult => {
     const name = r.group ?? r.id;
     const g = edits.groups?.[name];
-    const suggestions: Suggestion[] | undefined = r.suggestions?.map((s) => ({ ...s, status: g?.suggestions?.[s.no] ?? 'pending' }));
-    // An accepted suggestion is a flag like an automatic one (the same text and points rules, the same hand edits).
-    const accepted = (suggestions ?? [])
-      .filter((s) => s.status === 'accepted' && !r.flags.some((f) => f.no === s.no))
-      .map(({ evidence, page, reason, status, ...flag }): Flag => flag);
-    const automaticFlags = [...r.flags, ...accepted];
+    // Every suggestion shows what accepting it gives: the table's text and points, and the group's own values once accepted.
+    const suggestions: Suggestion[] | undefined = r.suggestions?.map((s) => {
+      const status = g?.suggestions?.[s.no] ?? 'pending';
+      return { ...s, ...appliedFlag(s, byNo.get(s.no), edits, status === 'accepted' ? g?.flags?.[s.no] : undefined), status };
+    });
+    const automaticFlags = autoFlagsOf(r, g?.suggestions);
     const flags: Flag[] = [];
     for (const flag of automaticFlags) {
       const edit = g?.flags?.[flag.no];
       if (edit === null) continue;
-      const comment = byNo.get(flag.no);
-      // A table-wide points change reaches every group that has no own value (never per-unit comments).
-      const tablePoints = comment && !comment.perUnit ? edits.comments?.[flag.no]?.points : undefined;
-      const detail = edit?.detail ?? flag.detail;
-      flags.push({ ...flag, text: comment?.text ?? flag.text, points: edit?.points ?? tablePoints ?? flag.points, detail: detail || undefined });
+      flags.push(appliedFlag(flag, byNo.get(flag.no), edits, edit));
     }
     const automatic = new Set(automaticFlags.map((f) => f.no));
     const added = Object.keys(g?.flags ?? {}).map(Number).filter((no) => g!.flags![no] !== null && !automatic.has(no));
