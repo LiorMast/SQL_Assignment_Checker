@@ -22,7 +22,7 @@ export interface DdlRun {
   tableMap?: Record<string, string>;
 }
 
-const DIALECT_NAMES: Record<string, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', oracle: 'Oracle', sqlite: 'SQLite' };
+export const DIALECT_NAMES: Record<string, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', oracle: 'Oracle', sqlite: 'SQLite' };
 
 /** SQL Server compares names case-insensitively. */
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

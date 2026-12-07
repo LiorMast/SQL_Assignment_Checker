@@ -137,8 +137,14 @@ export function applyEdits(results: StudentResult[], comments: Record<string, Co
   const edited = results.map((r): StudentResult => {
     const name = r.group ?? r.id;
     const g = edits.groups?.[name];
+    const suggestions: Suggestion[] | undefined = r.suggestions?.map((s) => ({ ...s, status: g?.suggestions?.[s.no] ?? 'pending' }));
+    // An accepted suggestion is a flag like an automatic one (the same text and points rules, the same hand edits).
+    const accepted = (suggestions ?? [])
+      .filter((s) => s.status === 'accepted' && !r.flags.some((f) => f.no === s.no))
+      .map(({ evidence, page, reason, status, ...flag }): Flag => flag);
+    const automaticFlags = [...r.flags, ...accepted];
     const flags: Flag[] = [];
-    for (const flag of r.flags) {
+    for (const flag of automaticFlags) {
       const edit = g?.flags?.[flag.no];
       if (edit === null) continue;
       const comment = byNo.get(flag.no);
@@ -147,7 +153,7 @@ export function applyEdits(results: StudentResult[], comments: Record<string, Co
       const detail = edit?.detail ?? flag.detail;
       flags.push({ ...flag, text: comment?.text ?? flag.text, points: edit?.points ?? tablePoints ?? flag.points, detail: detail || undefined });
     }
-    const automatic = new Set(r.flags.map((f) => f.no));
+    const automatic = new Set(automaticFlags.map((f) => f.no));
     const added = Object.keys(g?.flags ?? {}).map(Number).filter((no) => g!.flags![no] !== null && !automatic.has(no));
     for (const no of added.sort((a, b) => a - b)) {
       const comment = byNo.get(no);
@@ -157,12 +163,6 @@ export function applyEdits(results: StudentResult[], comments: Record<string, Co
         continue;
       }
       flags.push({ key: comment.key, no, text: comment.text, points: edit.points ?? comment.points, detail: edit.detail || undefined, ...sectionOf(comment) });
-    }
-    const suggestions: Suggestion[] | undefined = r.suggestions?.map((s) => ({ ...s, status: g?.suggestions?.[s.no] ?? 'pending' }));
-    for (const s of suggestions ?? []) {
-      if (s.status !== 'accepted' || flags.some((f) => f.no === s.no)) continue;
-      const { evidence, page, reason, status, ...flag } = s;
-      flags.push({ ...flag, detail: s.detail || undefined });
     }
     flags.sort((a, b) => a.no - b.no);
     const review = [...r.review.filter((reason) => !g?.dismissed?.includes(reason)), ...(g?.notes ?? [])];

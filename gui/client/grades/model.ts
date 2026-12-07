@@ -1,0 +1,319 @@
+// The grades editor's state and operations (no DOM, no node: imports: bundled for the browser and tested in Node).
+// Ported from the standalone grades viewer; the rules for applying edits are the shared applyEdits / gradeOf.
+import { applyEdits, FIRST_MANUAL_NO, type GradeEdits, type GroupEdits } from '../../../grader/apply-edits';
+import type { Comment } from '../../../grader/comments';
+import { gradeOf } from '../../../grader/grade';
+import type { Flag, StudentResult, Suggestion } from '../../../grader/types';
+import type { EditsPatch } from '../../shared/edits-patch';
+
+export interface GradesBase {
+  meta: { exercise: string; title: string; sheetName: string; gradeHeader: string; commentsVersion: string };
+  /** The exercise's comments table (key -> comment), as in the exercise registry. */
+  comments: Record<string, Comment>;
+  results: StudentResult[];
+}
+
+export interface GroupView {
+  name: string;
+  r: StudentResult;
+  auto: StudentResult;
+  ge: GroupEdits | undefined;
+  /** The automatic flags and the accepted suggestions: what the hand edits start from. */
+  autoFlags: Flag[];
+  removed: StudentResult['flags'];
+  /** The AI's suggestions with the grader's decision (the file's `status`, pending when none). */
+  suggestions: (Suggestion & { status: 'pending' | 'accepted' | 'rejected' })[];
+  aiPending: number;
+  students: string[];
+  deducted: number;
+  grade: number | undefined;
+  needsReview: boolean;
+  edited: boolean;
+  checked: boolean;
+  haystack: string;
+}
+
+export interface GradesView {
+  groups: GroupView[];
+  comments: Comment[];
+  uses: Map<number, number>;
+  byName: Map<string, GroupView>;
+}
+
+
+const MAX_UNDO = 300;
+const nameOf = (r: StudentResult) => r.group ?? r.id;
+
+const automaticOf = (base: GradesBase, name: string) => base.results.find((r) => nameOf(r) === name);
+
+/** The group's automatic flags and its accepted suggestions: a suggestion becomes a flag like an automatic one. */
+function autoFlagsOf(base: GradesBase, edits: GradeEdits, name: string): Flag[] {
+  const auto = automaticOf(base, name);
+  const accepted = (auto?.suggestions ?? []).filter((s) => edits.groups?.[name]?.suggestions?.[s.no] === 'accepted' && !auto!.flags.some((f) => f.no === s.no));
+  return [...(auto?.flags ?? []), ...accepted];
+}
+const isAutomatic = (base: GradesBase, edits: GradeEdits, name: string, no: number) => autoFlagsOf(base, edits, name).some((f) => f.no === no);
+
+/** Drops empty objects, so the file only holds real edits. Changes and returns `edits`. */
+export function prune(edits: GradeEdits, base: GradesBase): GradeEdits {
+  for (const [no, c] of Object.entries(edits.comments ?? {})) {
+    if (c.text === undefined && c.points === undefined) delete edits.comments![no];
+  }
+  for (const [name, g] of Object.entries(edits.groups ?? {})) {
+    for (const [no, f] of Object.entries(g.flags ?? {})) {
+      if (f && f.points === undefined && f.detail === undefined && isAutomatic(base, edits, name, Number(no))) delete g.flags![no];
+    }
+    if (g.flags && !Object.keys(g.flags).length) delete g.flags;
+    if (g.suggestions && !Object.keys(g.suggestions).length) delete g.suggestions;
+    if (g.dismissed && !g.dismissed.length) delete g.dismissed;
+    if (g.notes && !g.notes.length) delete g.notes;
+    if (!g.graded) delete g.graded;
+    if (!g.checked) delete g.checked;
+    if (!Object.keys(g).length) delete edits.groups![name];
+  }
+  if (edits.comments && !Object.keys(edits.comments).length) delete edits.comments;
+  if (edits.groups && !Object.keys(edits.groups).length) delete edits.groups;
+  return edits;
+}
+
+export function nextManualNo(base: GradesBase, edits: GradeEdits): number {
+  const used = [...Object.values(base.comments).map((c) => c.no), ...Object.keys(edits.comments ?? {}).map(Number)];
+  return Math.max(FIRST_MANUAL_NO - 1, ...used.filter((n) => n >= FIRST_MANUAL_NO)) + 1;
+}
+
+export function buildView(base: GradesBase, edits: GradeEdits): GradesView {
+  const applied = applyEdits(base.results, base.comments, edits);
+  const groups = applied.results.map((r): GroupView => {
+    const name = nameOf(r);
+    const auto = automaticOf(base, name)!;
+    const ge = edits.groups?.[name];
+    const autoFlags = autoFlagsOf(base, edits, name);
+    const removed = autoFlags.filter((f) => ge?.flags?.[f.no] === null);
+    const suggestions = (r.suggestions ?? []).map((s) => ({ ...s, status: s.status ?? 'pending' }));
+    const students = r.group ? (r.students ?? []) : [r.id];
+    const deducted = r.flags.reduce((sum, f) => sum + f.points, 0);
+    return {
+      name, r, auto, ge, autoFlags, removed, suggestions, aiPending: suggestions.filter((s) => s.status === 'pending').length, students, deducted,
+      grade: gradeOf(r),
+      needsReview: !r.graded || r.review.length > 0,
+      edited: !!r.edited,
+      checked: !!r.checked,
+      haystack: [name, ...students, ...r.flags.flatMap((f) => [f.text, f.detail ?? '']), ...r.review].join('\n').toLowerCase(),
+    };
+  });
+  const uses = new Map<number, number>();
+  for (const g of groups) for (const f of g.r.flags) uses.set(f.no, (uses.get(f.no) ?? 0) + 1);
+  return { groups, comments: Object.values(applied.comments), uses, byName: new Map(groups.map((g) => [g.name, g])) };
+}
+
+const groupEdits = (edits: GradeEdits, name: string): GroupEdits => ((edits.groups ??= {})[name] ??= {});
+const flagEdits = (edits: GradeEdits, name: string, no: number) => {
+  const g = groupEdits(edits, name);
+  g.flags ??= {};
+  return (g.flags[no] ??= {});
+};
+
+export class GradesModel {
+  view: GradesView;
+  undoStack: string[] = [];
+  redoStack: string[] = [];
+
+  constructor(public base: GradesBase, public edits: GradeEdits) {
+    this.view = buildView(base, edits);
+  }
+
+  /** The edits as the file holds them (pruned), for saving and comparing. */
+  editsJson(): string {
+    return JSON.stringify(prune(structuredClone(this.edits), this.base), null, 2) + '\n';
+  }
+
+  private rebuild(): void {
+    this.view = buildView(this.base, this.edits);
+  }
+
+  /** Every change goes through here: one undo step. Returns false when nothing changed. */
+  commit(change: (e: GradeEdits) => void): boolean {
+    const before = JSON.stringify(this.edits);
+    change(this.edits);
+    prune(this.edits, this.base);
+    if (JSON.stringify(this.edits) === before) return false;
+    this.undoStack.push(before);
+    if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+    this.redoStack = [];
+    this.rebuild();
+    return true;
+  }
+
+  undo(): boolean {
+    if (!this.undoStack.length) return false;
+    this.redoStack.push(JSON.stringify(this.edits));
+    this.edits = JSON.parse(this.undoStack.pop()!) as GradeEdits;
+    this.rebuild();
+    return true;
+  }
+
+  redo(): boolean {
+    if (!this.redoStack.length) return false;
+    this.undoStack.push(JSON.stringify(this.edits));
+    this.edits = JSON.parse(this.redoStack.pop()!) as GradeEdits;
+    this.rebuild();
+    return true;
+  }
+
+  /** Server values for some groups/comments (null = none), applied without an undo step. */
+  replaceKeys(patch: EditsPatch): void {
+    for (const section of ['groups', 'comments'] as const) {
+      const changes = patch[section] as Record<string, unknown> | undefined;
+      if (!changes) continue;
+      const target = ((this.edits as unknown as Record<string, Record<string, unknown>>)[section] ??= {});
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null) delete target[key];
+        else target[key] = structuredClone(value);
+      }
+    }
+    prune(this.edits, this.base);
+    this.rebuild();
+  }
+
+  replaceBase(base: GradesBase): void {
+    this.base = base;
+    this.rebuild();
+  }
+
+  /** The value a comment of a group has without an own hand value. */
+  private flagDefault(name: string, no: number): { points: number; detail: string } {
+    const auto = autoFlagsOf(this.base, this.edits, name).find((f) => f.no === no);
+    const comment = this.view.comments.find((c) => c.no === no);
+    if (auto) {
+      const tablePoints = comment && !comment.perUnit ? this.edits.comments?.[no]?.points : undefined;
+      return { points: tablePoints ?? auto.points, detail: auto.detail ?? '' };
+    }
+    return { points: comment?.points ?? 0, detail: '' };
+  }
+
+  private baseComment(no: number): Comment | undefined {
+    return Object.values(this.base.comments).find((c) => c.no === no);
+  }
+
+  private decide(name: string, nos: number[], status: 'accepted' | 'rejected' | undefined): boolean {
+    return this.commit((e) => {
+      const g = groupEdits(e, name);
+      for (const no of nos) {
+        // The flag a suggestion made has its own hand values: they go with the decision, so a later accept starts clean.
+        delete g.flags?.[no];
+        if (status) (g.suggestions ??= {})[no] = status;
+        else delete g.suggestions?.[no];
+      }
+    });
+  }
+
+  readonly ops = {
+    setPoints: (name: string, no: number, points: number): boolean =>
+      this.commit((e) => {
+        const f = flagEdits(e, name, no);
+        if (points === this.flagDefault(name, no).points) delete f.points;
+        else f.points = points;
+      }),
+    setDetail: (name: string, no: number, detail: string): boolean =>
+      this.commit((e) => {
+        const f = flagEdits(e, name, no);
+        if (detail === this.flagDefault(name, no).detail) delete f.detail;
+        else f.detail = detail;
+      }),
+    remove: (name: string, no: number): boolean =>
+      this.commit((e) => {
+        const g = groupEdits(e, name);
+        if (isAutomatic(this.base, e, name, no)) (g.flags ??= {})[no] = null;
+        else delete g.flags?.[no];
+      }),
+    restore: (name: string, no: number): boolean =>
+      this.commit((e) => { delete groupEdits(e, name).flags?.[no]; }),
+    add: (name: string, no: number): boolean =>
+      this.commit((e) => {
+        const g = groupEdits(e, name);
+        if (isAutomatic(this.base, e, name, no)) delete g.flags?.[no];
+        else (g.flags ??= {})[no] ??= {};
+      }),
+    addNew: (name: string, text: string, points: number): boolean =>
+      this.commit((e) => {
+        const no = nextManualNo(this.base, e);
+        (e.comments ??= {})[no] = { text, points };
+        (groupEdits(e, name).flags ??= {})[no] = {};
+      }),
+    /** The grader's decision on an AI suggestion. Any hand values of the flag it made are dropped with it. */
+    acceptSuggestion: (name: string, no: number): boolean => this.decide(name, [no], 'accepted'),
+    rejectSuggestion: (name: string, no: number): boolean => this.decide(name, [no], 'rejected'),
+    /** Back to pending. */
+    resetSuggestion: (name: string, no: number): boolean => this.decide(name, [no], undefined),
+    /** Accepts every suggestion still pending, as one step. */
+    acceptAllSuggestions: (name: string): boolean =>
+      this.decide(name, (this.view.byName.get(name)?.suggestions ?? []).filter((s) => s.status === 'pending').map((s) => s.no), 'accepted'),
+    setGrade: (name: string, grade: number | undefined): boolean =>
+      this.commit((e) => {
+        const g = groupEdits(e, name);
+        if (grade === undefined) delete g.grade;
+        else g.grade = grade;
+      }),
+    setGraded: (name: string): boolean =>
+      this.commit((e) => { groupEdits(e, name).graded = true; }),
+    dismiss: (name: string, reason: string, on: boolean): boolean =>
+      this.commit((e) => {
+        const g = groupEdits(e, name);
+        g.dismissed = (g.dismissed ?? []).filter((r) => r !== reason);
+        if (on) g.dismissed.push(reason);
+      }),
+    dismissAll: (name: string): boolean =>
+      this.commit((e) => {
+        const g = groupEdits(e, name);
+        g.dismissed = [...new Set([...(g.dismissed ?? []), ...(automaticOf(this.base, name)?.review ?? [])])];
+        delete g.notes;
+      }),
+    addNote: (name: string, note: string): boolean =>
+      this.commit((e) => { (groupEdits(e, name).notes ??= []).push(note); }),
+    removeNote: (name: string, index: number): boolean =>
+      this.commit((e) => { groupEdits(e, name).notes?.splice(index, 1); }),
+    resetGroup: (name: string): boolean =>
+      this.commit((e) => {
+        // The "checked" mark is a status, not an edit: it stays.
+        const checked = e.groups?.[name]?.checked;
+        delete e.groups?.[name];
+        if (checked) groupEdits(e, name).checked = true;
+      }),
+    setChecked: (name: string, on: boolean): boolean =>
+      this.commit((e) => {
+        const g = groupEdits(e, name);
+        if (on) g.checked = true;
+        else delete g.checked;
+      }),
+    setCommentText: (no: number, text: string): boolean =>
+      this.commit((e) => {
+        const base = this.baseComment(no);
+        const c = ((e.comments ??= {})[no] ??= {});
+        if (base && text === base.text) delete c.text;
+        else c.text = text;
+      }),
+    setCommentPoints: (no: number, points: number): boolean =>
+      this.commit((e) => {
+        const base = this.baseComment(no);
+        const c = ((e.comments ??= {})[no] ??= {});
+        if (base && points === base.points) delete c.points;
+        else c.points = points;
+      }),
+    resetComment: (no: number): boolean =>
+      this.commit((e) => { delete e.comments?.[no]; }),
+    /** Returns the new comment's number. */
+    addComment: (text: string, points: number): number => {
+      let no = 0;
+      this.commit((e) => {
+        no = nextManualNo(this.base, e);
+        (e.comments ??= {})[no] = { text, points };
+      });
+      return no;
+    },
+    deleteComment: (no: number): boolean =>
+      this.commit((e) => {
+        delete e.comments?.[no];
+        for (const g of Object.values(e.groups ?? {})) delete g.flags?.[no];
+      }),
+  };
+}

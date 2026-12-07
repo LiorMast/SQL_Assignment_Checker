@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadExtract, readSql } from '../../grader/ai/extract';
-import type { ReviewSpec } from '../../grader/ai/review';
+import { loadReview, readSameInputs, type ReviewFile, type ReviewSpec } from '../../grader/ai/review';
 import { writeFileAtomic } from '../../grader/files';
 import { firstLine } from '../../grader/grader';
 import { materialDir, workDir } from '../../grader/paths';
@@ -9,7 +9,8 @@ import { dialectFallback } from '../../grader/sql/dialects';
 import { runInSandbox, type SandboxRun } from '../../grader/sql/sandbox';
 import { isDml, splitStatements } from '../../grader/sql/split';
 import type { Submission } from '../../grader/types';
-import { mapTables, type DdlRun } from './ddl-checks';
+import { DIALECT_NAMES, mapTables, type DdlRun } from './ddl-checks';
+import type { SubmissionSql } from '../pipelines';
 import { model } from './reference/model';
 
 /** .work/ex1/<id>/ddl-run.json; the AI review's classification and table map are added when grading. */
@@ -102,3 +103,36 @@ export const review: ReviewSpec = {
   },
   context: reviewContext,
 };
+
+/** Whether the AI review classified the statements of the ddl-run.json there is now: its indexes are those of that run's
+ *  statements, so another run's get no classification (fromReview in exercise.ts, and the cause the grades tab shows). */
+export const readsThisRun = (id: string, review: { inputs?: Record<string, string> }): boolean => readSameInputs(review, [ddlRunFile(id)]);
+
+const SOURCES: Record<string, string> = { ai: 'הועתק מהמסמך על ידי AI', pages: 'טקסט המסמך', file: 'קובץ SQL מצורף', ocr: 'זיהוי טקסט מתמונה (OCR)' };
+const CAUSES: Record<string, string> = { 'student-error': 'שגיאת הסטודנט', 'pdf-artifact': 'פגם בהעתקה מה-PDF', 'other-dialect': 'תחביר של מערכת אחרת' };
+
+/** How the DDL ran (ddl-run.json), with the AI's cause per failed statement when its review is of this run. */
+export function submissionSql(id: string): SubmissionSql | undefined {
+  const run = loadDdlRun(id);
+  if (!run) return undefined;
+  const review: ReviewFile | undefined = loadReview('ex1', id);
+  const causes = new Map(review?.ai && readsThisRun(id, review) ? review.failedStatements.map((f) => [f.index, `${CAUSES[f.cause] ?? f.cause}${f.note ? `: ${f.note}` : ''}`]) : []);
+  return {
+    source: SOURCES[run.sqlSource ?? ''] ?? '',
+    removed: run.removed ?? [],
+    ...(run.error ? { error: run.error } : {}),
+    statements: run.statements.map((s) => ({
+      index: s.index,
+      sql: s.sql,
+      ok: s.ok,
+      ...(s.error ? { error: `${s.error.number}: ${s.error.message}` } : {}),
+      ...(s.dialect ? { dialect: DIALECT_NAMES[s.dialect] ?? s.dialect } : {}),
+      ...(s.transpiled ? { transpiled: s.transpiled } : {}),
+      ...(s.retried ? { retried: true } : {}),
+      ...(s.timedOut ? { timedOut: true } : {}),
+      ...(causes.has(s.index) ? { cause: causes.get(s.index) } : {}),
+      ...(run.unverified?.includes(s.index) ? { unverified: true } : {}),
+      ...(!s.ok && isDml(s.sql) ? { uncounted: true } : {}),
+    })),
+  };
+}

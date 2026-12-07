@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { C } from '../exercises/ex1/comments';
+import { sha256 } from '../grader/files';
 import { ROOT } from '../grader/paths';
 import type { StudentResult, Submission } from '../grader/types';
 
@@ -10,7 +11,7 @@ export const SUB_ID = '123456';
 const flag = (key: keyof typeof C, points?: number, detail?: string) =>
   ({ key, no: C[key].no, text: C[key].text, points: points ?? C[key].points, ...(detail ? { detail } : {}) }) as StudentResult['flags'][number];
 
-/** One graded ex1 result with a deduction and two pending AI suggestions. A fresh copy on each call. */
+/** One graded ex1 result with a deduction and two pending AI suggestions (each costs its comment's points). A fresh copy on each call. */
 export function ex1Results(): StudentResult[] {
   return [
     {
@@ -18,8 +19,8 @@ export function ex1Results(): StudentResult[] {
       graded: true,
       flags: [flag('DDL_ERRORS', undefined, 'CREATE TABLE Trip')],
       suggestions: [
-        { ...flag('ERD_ISA', 0), evidence: 'ISA arrow missing', reason: 'the ISA is not drawn', page: 1 },
-        { ...flag('ERD_MISSING_ENTITY', 0), evidence: 'no Truck box', reason: 'Truck is missing', page: 1 },
+        { ...flag('ERD_MISSING_ENTITY'), evidence: 'no Truck box', reason: 'Truck is missing', page: 1 },
+        { ...flag('ERD_ISA'), evidence: 'ISA arrow missing', reason: 'the ISA is not drawn', page: 1 },
       ],
       review: ['נראה כמו פתרון של השנה שעברה'],
     },
@@ -45,9 +46,40 @@ export function tinyPdf(): Uint8Array {
   return Buffer.from(body, 'latin1');
 }
 
+/** A 1x1 PNG. */
+export const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+/** The statements the fixture's ddl-run.json holds: ok, ok after a dialect change, failed in a dialect, failed INSERT, failed CREATE, timed out. */
+export const DDL_RUN = {
+  sqlSource: 'ai',
+  removed: ['USE trips'],
+  unverified: [3],
+  catalog: { tables: [] },
+  statements: [
+    { index: 0, sql: 'CREATE TABLE Truck (id INT PRIMARY KEY)', ok: true },
+    { index: 1, sql: 'CREATE TABLE Driver (id INT AUTO_INCREMENT PRIMARY KEY)', ok: true, dialect: 'mysql', transpiled: 'CREATE TABLE Driver (id INT IDENTITY PRIMARY KEY)' },
+    { index: 2, sql: 'CREATE TABLE Trip (id INT PRIMARY KEY\n  , truck INT', ok: false, error: { number: 102, message: 'Incorrect syntax near the end' }, dialect: 'oracle', transpiled: 'CREATE TABLE Trip (id INT' },
+    { index: 3, sql: "INSERT INTO Truck VALUES (1, '<b>x</b>')", ok: false, error: { number: 213, message: 'Column name or number of supplied values does not match' } },
+    { index: 4, sql: 'CREATE TABLE Slow (id INT)', ok: false, timedOut: true },
+  ],
+};
+
+/** Writes the AI review of the fixture's ddl-run.json (the hash of the file it read), or one that read another run. */
+export function reviewFor(ddlRunJson: string, same = true) {
+  return {
+    ai: true,
+    inputs: { 'ddl-run.json': same ? sha256(ddlRunJson) : sha256('another run') },
+    suggestions: [],
+    tableMap: {},
+    failedStatements: [{ index: 2, cause: 'student-error', note: 'חסר סוגר' }],
+    reviewNotes: '',
+  };
+}
+
 /**
  * Writes a small data root for the GUI tests (pass it as GRADER_DATA_ROOT): ex1's manifest with one
- * submission, its work folder (`main.pdf`, a student file under `files/`), results.json (`ex1Results()`),
+ * submission (two members, one unmatched; a LATE note), its work folder (`main.pdf`, a student file under `files/`, pages.json,
+ * an ERD image, ddl-run.json with a statement of every kind and a review.json that read it), results.json (`ex1Results()`),
  * a worksheet, and a secret file above the work folder that no route may serve.
  */
 export function makeDataRoot(dir: string): string {
@@ -58,10 +90,25 @@ export function makeDataRoot(dir: string): string {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, data);
   };
-  const submission: Submission = { id: SUB_ID, source: 'Test Student_654321_assignsubmission_file', dept: 'A', mainPdf: 'files/solution.pdf', files: ['files/solution.pdf'] };
+  const submission: Submission = {
+    id: SUB_ID,
+    source: 'Test Student_654321_assignsubmission_file',
+    dept: 'A',
+    mainPdf: 'files/solution.pdf',
+    files: ['files/solution.pdf'],
+    notes: ['LATE'],
+    members: [
+      { participantId: '654321', name: 'Test Student', matched: true },
+      { name: 'Unlisted Partner', matched: false },
+    ],
+  };
   write('.work/ex1/manifest.json', JSON.stringify([submission], null, 2));
   write(`.work/ex1/${SUB_ID}/main.pdf`, tinyPdf());
-  write(`.work/ex1/${SUB_ID}/pages.json`, '[{"page":1}]');
+  write(`.work/ex1/${SUB_ID}/pages.json`, JSON.stringify([{ page: 1, text: 'secret page text', source: 'text' }, { page: 2, text: '', source: 'ocr' }]));
+  write(`.work/ex1/${SUB_ID}/images/erd.png`, TINY_PNG);
+  const ddlRun = JSON.stringify(DDL_RUN, null, 2);
+  write(`.work/ex1/${SUB_ID}/ddl-run.json`, ddlRun);
+  write(`.work/ex1/${SUB_ID}/review.json`, JSON.stringify(reviewFor(ddlRun), null, 2));
   write(`.work/ex1/${SUB_ID}/files/solution.pdf`, tinyPdf());
   write(`.work/ex1/${SUB_ID}/files/page.html`, '<script>fetch("/api/overview")</script>');
   write('.work/ex1/secret.txt', 'not for the browser');

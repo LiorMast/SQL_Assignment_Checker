@@ -9,6 +9,7 @@ import { registerGradesApi } from './api/grades';
 import { registerJobsApi } from './api/jobs';
 import { registerOverviewApi } from './api/overview';
 import { registerSettingsApi } from './api/settings';
+import { registerSubmissionsApi } from './api/submissions';
 import { EventHub, watchFiles } from './events';
 import { registerFileRoutes, serveFile } from './files';
 import { checkRequest, HttpError, Router, sendJson } from './http';
@@ -103,6 +104,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerSettingsApi(router, { port: () => boundPort, local: opts.host === '127.0.0.1' });
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
+  registerSubmissionsApi(router);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);
 

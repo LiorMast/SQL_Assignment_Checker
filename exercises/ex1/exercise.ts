@@ -1,11 +1,11 @@
 import { loadExtract } from '../../grader/ai/extract';
-import { loadReview, readSameInputs, type ReviewFile } from '../../grader/ai/review';
+import { loadReview, type ReviewFile } from '../../grader/ai/review';
 import type { Comment } from '../../grader/comments';
 import type { Grader } from '../../grader/grader';
 import type { Submission } from '../../grader/types';
 import { C } from './comments';
 import { checkDdl, type DdlRun } from './ddl-checks';
-import { ddlRunFile, loadDdlRun } from './pipeline';
+import { loadDdlRun, readsThisRun } from './pipeline';
 import { model } from './reference/model';
 import { SECTIONS } from './sections';
 
@@ -24,7 +24,7 @@ export const AI_REVIEW_OUTDATED =
 function fromReview(id: string, review: ReviewFile | undefined, g: Grader): Pick<DdlRun, 'tableMap' | 'classification'> {
   if (!review?.ai) return {};
   // Its indexes are those of the statements it saw: another run's statements would get the wrong classification.
-  if (!readSameInputs(review, [ddlRunFile(id)])) {
+  if (!readsThisRun(id, review)) {
     g.review(AI_REVIEW_OUTDATED);
     return {};
   }

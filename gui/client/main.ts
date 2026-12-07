@@ -26,8 +26,8 @@ const notFound: Page = (main) => {
   main.append(el('h1', {}, 'הדף לא נמצא'), el('p', { class: 'placeholder' }, el('a', { href: '#/' }, 'חזרה לתרגילים')));
 };
 
-const exercisePage: Page = (main, { ex, tab }) => {
-  const result = renderExercise(main, ex, tab);
+const exercisePage: Page = (main, { ex, tab, group }) => {
+  const result = renderExercise(main, ex, tab, group);
   return result === false ? notFound(main, {}) : result;
 };
 
@@ -42,6 +42,7 @@ const ROUTES: Route[] = [
   { pattern: '/', section: 'semester', page: semesterPage },
   { pattern: '/ex/:ex', section: 'semester', page: (_main, { ex }) => location.replace(`#/ex/${encodeURIComponent(ex)}/steps`) },
   { pattern: '/ex/:ex/:tab', section: 'semester', page: exercisePage },
+  { pattern: '/ex/:ex/:tab/:group', section: 'semester', page: exercisePage },
   { pattern: '/settings', section: 'settings', page: settingsPage },
 ];
 

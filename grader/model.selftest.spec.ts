@@ -30,6 +30,24 @@ test('accepted suggestion counts, pending does not', () => {
   expect(out.suggestions!.map((s) => [s.no, s.status])).toEqual([[1, 'accepted'], [2, 'pending']]);
 });
 
+test('an accepted suggestion follows the same text and points rules as an automatic flag', () => {
+  const table = defineComments({ A: { text: 'a', points: 4 }, B: { text: 'b', points: 3 }, U: { text: 'u', points: 2, perUnit: true, max: 6 } });
+  const [a, b, u] = [table.A.no, table.B.no, table.U.no];
+  // An automatic flag (no. a) and an accepted suggestion (no. b) of the same table.
+  const r = result({ flags: [flag(a, 4)], suggestions: [suggestion(b, 3), suggestion(u, 4)] });
+  const accept = { suggestions: { [b]: 'accepted', [u]: 'accepted' } } as const;
+  const run = (edits: GradeEdits) => applyEdits([r], table, edits).results[0].flags.map((f) => [f.no, f.text, f.points]);
+
+  // A table-wide text and points change reaches both; a per-unit comment keeps its own points.
+  const tableEdits = { [a]: { text: 'new A', points: 1 }, [b]: { text: 'new B', points: 1 }, [u]: { text: 'new U', points: 1 } };
+  expect(run({ version: 1, comments: tableEdits, groups: { S1: accept } })).toEqual([[a, 'new A', 1], [b, 'new B', 1], [u, 'new U', 4]]);
+
+  // A value typed for this group wins over the table's, and so does removing the flag.
+  const own = { version: 1, comments: tableEdits, groups: { S1: { ...accept, flags: { [a]: { points: 7 }, [b]: { points: 5, detail: 'x' }, [u]: null } } } } as GradeEdits;
+  const out = applyEdits([r], table, own).results[0];
+  expect(out.flags.map((f) => [f.no, f.points, f.detail])).toEqual([[a, 7, undefined], [b, 5, 'x']]);
+});
+
 test('rejected suggestion stays rejected', () => {
   const r = result({ suggestions: [suggestion(1, 4)] });
   const edits: GradeEdits = { version: 1, groups: { S1: { suggestions: { '1': 'rejected' } } } };

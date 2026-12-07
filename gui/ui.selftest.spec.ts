@@ -1,0 +1,559 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import ExcelJS from 'exceljs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { C } from '../exercises/ex1/comments';
+import { exercises } from '../exercises/registry';
+import { applyEdits, type GradeEdits } from '../grader/apply-edits';
+import { gradeOf } from '../grader/grade';
+import { writeWorkbook } from '../grader/output';
+import type { StudentResult } from '../grader/types';
+import { ex1Results, makeDataRoot, SUB_ID } from './test-fixtures';
+import { startTestServer, type TestServer } from './test-server';
+
+const ex = exercises.ex1;
+const no = (key: keyof typeof C) => C[key].no;
+const fmt = (n: number | undefined) => (n === undefined ? '–' : String(Math.round(n * 100) / 100));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The fixture's group (it has the suggestions and the SQL run) and a plain second one. */
+const OTHER = '234561';
+const twoResults = (): StudentResult[] => [...ex1Results(), { id: OTHER, graded: true, flags: [], review: [] }];
+
+/** A group's row and a field in it, by data-k: the selectors of the standalone viewer's test, which this replaces. */
+function gradesTab(page: Page) {
+  const item = (name: string) => page.locator('.item').filter({ has: page.locator('.name', { hasText: name }) });
+  const field = (name: string, k: string) => item(name).locator(`[data-k="${k}"]`);
+  // The page redraws a tick after a change (scheduleRender). A person never types within that tick; the test
+  // waits for it, so a redraw never lands between filling a field and leaving it.
+  const settle = () => page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve)));
+  const fill = async (locator: Locator, value: string) => {
+    await settle();
+    await locator.fill(value);
+  };
+  const change = async (name: string, k: string, value: string) => {
+    await fill(field(name, k), value);
+    await field(name, k).press('Tab');
+  };
+  return { item, field, change, fill };
+}
+
+const editsFile = (root: string) => path.join(root, 'manual-submissions', 'ex1', 'grade-edits.json');
+function readEdits(root: string): GradeEdits | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(editsFile(root), 'utf8')) as GradeEdits;
+  } catch {
+    return undefined;
+  }
+}
+const writeResults = (root: string, results: StudentResult[]) => fs.writeFileSync(path.join(root, 'results', 'ex1', 'results.json'), JSON.stringify(results, null, 2));
+
+/** Another device's save: grade-edits.json written whole (temp file, then rename, as the server does). */
+function writeEdits(root: string, edits: GradeEdits): void {
+  const file = editsFile(root);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(edits, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+/** Records every toast the page shows (each disappears after 2.6 s); call before page.goto. */
+async function recordToasts(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const seen: string[] = ((window as unknown as { toasts: string[] }).toasts = []);
+    new MutationObserver((records) => {
+      for (const r of records) {
+        if ((r.target as Element).id === 'toast' && r.addedNodes.length) seen.push(r.addedNodes[0].textContent ?? '');
+      }
+    }).observe(document, { subtree: true, childList: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { toasts: string[] }).toasts);
+}
+const fromAnotherDevice = (toasts: string[]) => toasts.filter((t) => t.includes('במכשיר אחר'));
+
+test.describe('grades tab', () => {
+  // A test that times out never reaches its own `finally`: the servers it started are stopped here too.
+  const servers: TestServer[] = [];
+  const startServer = async (root: string) => {
+    const server = await startTestServer(root);
+    servers.push(server);
+    return server;
+  };
+  test.afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => s.stop()));
+  });
+
+  /** A data root with two groups, a page on the fixture's group (opened by its deep link) and the errors the page raises. */
+  async function open(page: Page, info: { outputPath(name: string): string }, group: string | undefined = SUB_ID) {
+    const root = makeDataRoot(info.outputPath('data'));
+    writeResults(root, twoResults());
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${server.url}/#/ex/ex1/grades${group ? `/${group}` : ''}`);
+    if (group) await expect(gradesTab(page).item(group)).toHaveClass(/open/);
+    return { root, server, errors, ...gradesTab(page) };
+  }
+  const gradeOfGroup = (item: Locator) => item.locator('.grade');
+  const base = 100 - C.DDL_ERRORS.points;
+
+  test('edits made in the page are saved and applied', async ({ page }, info) => {
+    const { root, errors, item, field, change, fill } = await open(page, info, OTHER);
+    page.on('dialog', (d) => void d.accept());
+    await expect(page.locator('#download')).toHaveAttribute('href', '/api/exercises/ex1/grades.xlsx');
+    // Nothing of the old online publishing is left on the page.
+    await expect(page.locator('#download-publish, #publish-online, #sync-online, #online')).toHaveCount(0);
+
+    await item(SUB_ID).locator('.head').click();
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${SUB_ID}$`));
+    await expect(page.locator('.item.open')).toHaveCount(1);
+    await change(SUB_ID, `pts-${no('DDL_ERRORS')}`, '1');
+    await change(SUB_ID, `detail-${no('DDL_ERRORS')}`, 'טבלת Trip');
+    await fill(field(SUB_ID, 'add'), String(no('DDL_TABLE_ORDER')));
+    await field(SUB_ID, 'add').press('Enter');
+    await expect(field(SUB_ID, `pts-${no('DDL_TABLE_ORDER')}`)).toBeVisible();
+    // Clicking a comment's text in a group opens the comments table on that comment alone: the edit applies to everyone.
+    await field(SUB_ID, `ce-${no('DDL_TABLE_ORDER')}`).click();
+    await expect(page.locator('#pool-rows tr')).toHaveCount(1);
+    await expect(page.locator(`#pool [data-k="ct-${no('DDL_TABLE_ORDER')}"]`)).toBeFocused();
+    await fill(page.locator(`#pool [data-k="ct-${no('DDL_TABLE_ORDER')}"]`), 'נוסח חדש');
+    await page.locator(`#pool [data-k="ct-${no('DDL_TABLE_ORDER')}"]`).press('Tab');
+    await page.click('#pool-close');
+    await expect(item(SUB_ID).getByText('נוסח חדש')).toBeVisible();
+
+    // Only one row is open at a time; "checked and next" opens the next unchecked group.
+    await field(SUB_ID, 'check-next').click();
+    await expect(item(SUB_ID)).not.toHaveClass(/open/);
+    await expect(item(OTHER)).toHaveClass(/open/);
+    await expect(field(SUB_ID, 'check')).toHaveAttribute('aria-pressed', 'true');
+    await change(OTHER, 'grade', '95');
+
+    await page.click('#open-pool');
+    await fill(page.locator('#pool-new-text'), 'הערה ידנית');
+    await fill(page.locator('#pool-new-points'), '3');
+    await page.click('#pool-add button[type=submit]');
+    await fill(page.locator(`#pool [data-k="cp-${no('DDL_TABLE_ORDER')}"]`), '6');
+    await page.locator(`#pool [data-k="cp-${no('DDL_TABLE_ORDER')}"]`).press('Tab');
+    // Sorting the comments table: by number descending puts the new comment (201) first.
+    await page.click('#pool th[data-sort=no] button');
+    await expect(page.locator('#pool-rows .c-no').first()).toHaveText('201');
+    // Several numbers, separated by commas: exactly those comments.
+    await fill(page.locator('#pool-search'), `${no('DDL_TABLE_ORDER')}, #201,`);
+    await expect(page.locator('#pool-rows tr')).toHaveCount(2);
+    await fill(page.locator('#pool-search'), '');
+    await page.click('#pool-close');
+    await fill(field(OTHER, 'add'), '201');
+    await field(OTHER, 'add').press('Enter');
+    await expect(field(OTHER, 'pts-201')).toBeVisible();
+
+    // Undo and redo the last step.
+    await page.click('#undo');
+    await expect(field(OTHER, 'pts-201')).toHaveCount(0);
+    await page.click('#redo');
+    await expect(field(OTHER, 'pts-201')).toBeVisible();
+
+    // Every change is saved by itself: the file ends up with all of them.
+    const expected: GradeEdits = {
+      version: 1,
+      groups: {
+        [SUB_ID]: { flags: { [no('DDL_ERRORS')]: { points: 1, detail: 'טבלת Trip' }, [no('DDL_TABLE_ORDER')]: {} }, checked: true },
+        [OTHER]: { grade: 95, flags: { 201: {} } },
+      },
+      comments: { [no('DDL_TABLE_ORDER')]: { text: 'נוסח חדש', points: 6 }, 201: { text: 'הערה ידנית', points: 3 } },
+    };
+    await expect.poll(() => readEdits(root), { timeout: 15_000 }).toEqual(expected);
+    await expect(page.locator('#status')).toContainText('נשמר');
+
+    // The page shows what the pipeline computes from the saved file.
+    const applied = applyEdits(twoResults(), ex.comments, readEdits(root)!);
+    expect(applied.results.map((r) => fmt(gradeOf(r)))).toEqual([100 - 1 - 6, 95].map(fmt));
+    const grades = Object.fromEntries(applied.results.map((r) => [r.group ?? r.id, fmt(gradeOf(r))]));
+    const shown = await page.locator('.item').evaluateAll((items) =>
+      Object.fromEntries(items.map((i) => [i.querySelector('.name > span')!.textContent, i.querySelector('.grade')!.textContent])),
+    );
+    expect(shown).toEqual(grades);
+    // The reports are rebuilt from the saved edits.
+    await expect(page.locator('#status')).toContainText('הדוחות עודכנו', { timeout: 15_000 });
+    expect(errors).toEqual([]);
+  });
+
+  test('accept suggestion lowers the grade and survives reload', async ({ page }, info) => {
+    const { root, errors, item, field } = await open(page, info);
+    const isa = no('ERD_ISA');
+    await expect(gradeOfGroup(item(SUB_ID))).toHaveText(fmt(base));
+    // The suggestion's row: the comment, its points, what the AI saw (with the page) and why.
+    const row = field(SUB_ID, `sug-${isa}`);
+    await expect(row).toContainText(C.ERD_ISA.text);
+    await expect(row).toContainText(`−${C.ERD_ISA.points}`);
+    await expect(row).toContainText('ISA arrow missing');
+    await expect(row).toContainText("עמ' 1");
+    await expect(row).toContainText('the ISA is not drawn');
+    await expect(field(SUB_ID, `pts-${isa}`)).toHaveCount(0); // pending: not a comment of the group yet
+
+    await field(SUB_ID, `sug-accept-${isa}`).click();
+    await expect(gradeOfGroup(item(SUB_ID))).toHaveText(fmt(base - C.ERD_ISA.points));
+    await expect(field(SUB_ID, `pts-${isa}`)).toHaveValue(String(C.ERD_ISA.points));
+    await expect(row).toHaveAttribute('data-status', 'accepted');
+    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.suggestions, { timeout: 15_000 }).toEqual({ [isa]: 'accepted' });
+
+    await page.reload();
+    await expect(item(SUB_ID)).toHaveClass(/open/);
+    await expect(gradeOfGroup(item(SUB_ID))).toHaveText(fmt(base - C.ERD_ISA.points));
+    await expect(field(SUB_ID, `sug-undo-${isa}`)).toBeVisible();
+    // The accepted comment is a comment like the others: removing it takes the points back.
+    await field(SUB_ID, `toggle-${isa}`).click();
+    await expect(gradeOfGroup(item(SUB_ID))).toHaveText(fmt(base));
+    expect(errors).toEqual([]);
+  });
+
+  test('reject hides it from the grade and shows under rejected', async ({ page }, info) => {
+    const { root, errors, item, field } = await open(page, info);
+    const entity = no('ERD_MISSING_ENTITY');
+    const rejected = item(SUB_ID).locator('[data-k="sug-rejected"]');
+    await expect(rejected).toHaveCount(0);
+    await field(SUB_ID, `sug-reject-${entity}`).click();
+    await expect(rejected).toContainText('נדחו (1)');
+    await expect(rejected.locator(`[data-k="sug-${entity}"]`)).toHaveAttribute('data-status', 'rejected');
+    await expect(gradeOfGroup(item(SUB_ID))).toHaveText(fmt(base));
+    await expect(field(SUB_ID, `pts-${entity}`)).toHaveCount(0);
+    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.suggestions, { timeout: 15_000 }).toEqual({ [entity]: 'rejected' });
+    // Undoing the decision (the row's "ביטול") puts it back among the pending ones.
+    await field(SUB_ID, `sug-undo-${entity}`).click();
+    await expect(rejected).toHaveCount(0);
+    await expect(field(SUB_ID, `sug-${entity}`)).toHaveAttribute('data-status', 'pending');
+    expect(errors).toEqual([]);
+  });
+
+  test('accept-all then undo restores pending', async ({ page }, info) => {
+    const { errors, item, field } = await open(page, info);
+    await field(SUB_ID, 'sug-accept-all').click();
+    await expect(gradeOfGroup(item(SUB_ID))).toHaveText(fmt(base - C.ERD_ISA.points - C.ERD_MISSING_ENTITY.points));
+    await expect(item(SUB_ID).locator('[data-k^="sug-"][data-status="accepted"]')).toHaveCount(2);
+    await expect(field(SUB_ID, 'sug-accept-all')).toHaveCount(0);
+    await page.click('#undo');
+    await expect(item(SUB_ID).locator('[data-k^="sug-"][data-status="pending"]')).toHaveCount(2);
+    await expect(gradeOfGroup(item(SUB_ID))).toHaveText(fmt(base));
+    await expect(field(SUB_ID, 'sug-accept-all')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('filter ai lists only groups with pending suggestions', async ({ page }, info) => {
+    const { root, server, errors } = await open(page, info, undefined);
+    await expect(page.locator('.item')).toHaveCount(2);
+    await page.locator('[data-filter="ai"]').click();
+    await expect(page.locator('.item')).toHaveCount(1);
+    await expect(page.locator('.item .name')).toContainText(SUB_ID);
+    await expect(page.locator('#count')).toContainText('מוצגות 1 מתוך 2');
+    // Every suggestion decided: no group is left in the filter.
+    writeEdits(root, { version: 1, groups: { [SUB_ID]: { suggestions: { [no('ERD_MISSING_ENTITY')]: 'rejected', [no('ERD_ISA')]: 'accepted' } } } });
+    await page.goto(`${server.url}/#/ex/ex1/grades`);
+    await page.reload();
+    await page.locator('[data-filter="ai"]').click();
+    await expect(page.locator('.item')).toHaveCount(0);
+    await expect(page.locator('.empty')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('submission panel shows SQL run rows and opens the PDF link', async ({ page }, info) => {
+    const { server, errors, field } = await open(page, info);
+    const panel = field(SUB_ID, 'submission');
+    await expect(panel).not.toHaveAttribute('open', '');
+    await panel.locator('summary').click();
+    const pdf = field(SUB_ID, 'open-pdf');
+    await expect(pdf).toHaveAttribute('href', `/files/work/ex1/${SUB_ID}/main.pdf`);
+    await expect(pdf).toHaveAttribute('target', '_blank');
+    expect((await page.request.get(`${server.url}/files/work/ex1/${SUB_ID}/main.pdf`)).headers()['content-type']).toBe('application/pdf');
+    await expect(panel).toContainText('2 עמודים (1 מזוהים מתמונה, OCR)');
+
+    // The ERD image links to the full file.
+    const thumb = panel.locator('[data-k="images"] a');
+    await expect(thumb).toHaveAttribute('href', `/files/work/ex1/${SUB_ID}/images/erd.png`);
+    await expect(thumb.locator('img')).toHaveAttribute('src', `/files/work/ex1/${SUB_ID}/images/erd.png`);
+    // The members: the one the worksheet doesn't know is marked.
+    await expect(panel.locator('[data-k="members"] li')).toHaveCount(2);
+    await expect(panel.locator('[data-k="members"] li[data-matched="false"]')).toContainText('Unlisted Partner');
+    await expect(panel.locator('[data-k="members"] li[data-matched="true"]')).not.toContainText('לא נמצא');
+
+    // The SQL run: ✓, ⟳ <dialect> (only for a statement that ran), ✗ with the AI's cause, DML, ⏱.
+    const status = (i: number) => panel.locator(`[data-k="stmt-${i}"] [data-role="status"]`);
+    await expect(panel.locator('[data-k^="stmt-"]')).toHaveCount(5);
+    await expect(status(0)).toHaveText('✓');
+    await expect(status(1)).toHaveText('⟳ MySQL');
+    await expect(status(2)).toHaveText('✗');
+    await expect(status(3)).toHaveText('✗');
+    await expect(status(4)).toHaveText('⏱');
+    const failed = panel.locator('[data-k="stmt-2"]');
+    await expect(failed.locator('.sql code')).toHaveText('CREATE TABLE Trip (id INT PRIMARY KEY'); // the first line only
+    await expect(failed.locator('.err')).toContainText('Incorrect syntax near the end');
+    await expect(failed.locator('.cause')).toHaveText('שגיאת הסטודנט: חסר סוגר');
+    await expect(failed).toContainText('ניסיון תרגום מ-Oracle (נכשל גם הוא)');
+    await expect(failed).not.toContainText('לא אומת');
+    const insert = panel.locator('[data-k="stmt-3"]');
+    await expect(insert).toContainText('לא אומת מול ה-PDF');
+    await expect(insert).toContainText('לא נספר (DML)');
+    await expect(insert.locator('.cause')).toHaveText('');
+    await expect(panel.locator('[data-k="stmt-4"]')).not.toContainText('לא נספר');
+    // Student text is text, never markup.
+    await expect(insert.locator('.sql code')).toHaveText("INSERT INTO Truck VALUES (1, '<b>x</b>')");
+    await expect(insert.locator('b')).toHaveCount(0);
+
+    // The panel stays open, with what it loaded, when the group is redrawn.
+    await field(SUB_ID, `sug-accept-all`).click();
+    await expect(field(SUB_ID, 'sug-accept-all')).toHaveCount(0);
+    await expect(panel).toHaveAttribute('open', '');
+    await expect(panel.locator('[data-k^="stmt-"]')).toHaveCount(5);
+    expect(errors).toEqual([]);
+  });
+
+  test("new results don't discard changes not yet saved", async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    writeResults(root, twoResults());
+    const server = await startServer(root);
+    let release = () => {};
+    try {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const { item, change } = gradesTab(page);
+      // The save is held on its way to the server.
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const bodies: { patch: GradeEdits }[] = [];
+      await page.route('**/api/exercises/ex1/edits', async (route) => {
+        bodies.push(route.request().postDataJSON());
+        await released;
+        await route.continue();
+      });
+
+      await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+      await change(SUB_ID, 'grade', '88');
+      await expect.poll(() => bodies.length).toBe(1);
+
+      // New automatic results: the other group now has a comment.
+      const results = twoResults();
+      results[1].flags.push({ key: 'DDL_TABLE_ORDER', no: no('DDL_TABLE_ORDER'), text: C.DDL_TABLE_ORDER.text, points: C.DDL_TABLE_ORDER.points });
+      writeResults(root, results);
+      await expect(page.locator('#results-banner')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('#results-banner')).toContainText('תוצאות בדיקה חדשות');
+      // Until the refresh, the page keeps the results it had, and the typed grade.
+      await expect(item(OTHER).locator('.grade')).toHaveText('100');
+      await expect(item(SUB_ID).locator('.grade')).toHaveText('88');
+
+      release();
+      expect(bodies[0].patch.groups?.[SUB_ID]?.grade).toBe(88);
+      await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.grade, { timeout: 10_000 }).toBe(88);
+      await page.locator('#results-banner').getByRole('button', { name: 'רענון' }).click();
+      await expect(page.locator('#results-banner')).toBeHidden();
+      await expect(item(OTHER).locator('.grade')).toHaveText(fmt(100 - C.DDL_TABLE_ORDER.points));
+      await expect(item(SUB_ID).locator('.grade')).toHaveText('88');
+
+      // Once the tab is left, its event listeners are gone: new results don't reach it.
+      await page.goto(`${server.url}/#/ex/ex1/steps`);
+      await expect(page.locator('[data-step=grade]')).toBeVisible();
+      const loads: string[] = [];
+      page.on('request', (r) => {
+        if (r.url().includes('/api/exercises/ex1/grades')) loads.push(r.url());
+      });
+      results[1].review.push('סיבה חדשה');
+      writeResults(root, results);
+      await sleep(3500);
+      expect(loads).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  /** grades.xlsx as the pipeline wrote it, then changed in Excel: the fixture group's DDL_ERRORS comment taken out. */
+  async function excelWithoutDdlErrors(root: string): Promise<void> {
+    const file = path.join(root, 'results', 'ex1', 'grades.xlsx');
+    await writeWorkbook(file, ex, twoResults());
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(file);
+    const sheet = workbook.getWorksheet(ex.sheetName)!;
+    for (let i = 3; i <= sheet.rowCount; i++) if (String(sheet.getRow(i).getCell(1).value ?? '') === SUB_ID) sheet.getRow(i).getCell(3).value = null;
+    await workbook.xlsx.writeFile(file);
+  }
+
+  test('Excel changes banner imports them', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    writeResults(root, twoResults());
+    await excelWithoutDdlErrors(root);
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('dialog', (d) => void d.accept());
+    const { field } = gradesTab(page);
+
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    const banner = page.locator('#excel');
+    await expect(banner).toContainText('בקובץ grades.xlsx יש שינויים שנעשו ב-Excel');
+    await expect(banner).toContainText(SUB_ID);
+    await expect(banner).toContainText(String(no('DDL_ERRORS')));
+    await expect(field(SUB_ID, `pts-${no('DDL_ERRORS')}`)).toBeVisible();
+
+    await banner.getByRole('button', { name: 'ייבוא השינויים' }).click();
+    await expect(banner).toBeHidden();
+    await expect(field(SUB_ID, `pts-${no('DDL_ERRORS')}`)).toHaveCount(0);
+    await expect(field(SUB_ID, `toggle-${no('DDL_ERRORS')}`)).toHaveText('החזרה');
+    expect(readEdits(root)?.groups?.[SUB_ID]?.flags?.[no('DDL_ERRORS')]).toBeNull();
+    expect(errors).toEqual([]);
+  });
+
+  test('while grades.xlsx is open in Excel, import and discard wait until it is closed', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    writeResults(root, twoResults());
+    await excelWithoutDdlErrors(root);
+    const lock = path.join(root, 'results', 'ex1', '~$grades.xlsx');
+    fs.writeFileSync(lock, '');
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${server.url}/#/ex/ex1/grades`);
+    const banner = page.locator('#excel');
+    await expect(banner).toContainText('פתוח ב-Excel');
+    const importButton = banner.getByRole('button', { name: 'ייבוא השינויים' });
+    const discardButton = banner.getByRole('button', { name: 'ביטול השינויים ב-Excel' });
+    await expect(importButton).toBeDisabled();
+    await expect(discardButton).toBeDisabled();
+    // Excel closed: the banner is read again and the buttons work.
+    fs.rmSync(lock);
+    await expect(banner).not.toContainText('פתוח ב-Excel', { timeout: 10_000 });
+    await expect(importButton).toBeEnabled();
+    await expect(discardButton).toBeEnabled();
+    await importButton.click();
+    await expect(banner).toBeHidden();
+    expect(readEdits(root)?.groups?.[SUB_ID]?.flags?.[no('DDL_ERRORS')]).toBeNull();
+    expect(errors).toEqual([]);
+  });
+
+  test('an edit saved on another device is loaded, and the undo history is cleared', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    writeResults(root, twoResults());
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    const toasts = await recordToasts(page);
+    const { item, change } = gradesTab(page);
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    await change(SUB_ID, 'grade', '88');
+    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.grade, { timeout: 10_000 }).toBe(88);
+    await expect(page.locator('#undo')).toBeEnabled();
+
+    // Another device gives the other group a grade; the file watcher reports it.
+    writeEdits(root, { ...readEdits(root)!, groups: { ...readEdits(root)!.groups, [OTHER]: { grade: 70 } } });
+    await expect(item(OTHER).locator('.grade')).toHaveText('70', { timeout: 10_000 });
+    await expect(item(SUB_ID).locator('.grade')).toHaveText('88');
+    // Undoing would put the value from before the load back: the history is gone, and the toast says so.
+    await expect(page.locator('#undo')).toBeDisabled();
+    expect(fromAnotherDevice(await toasts())).toEqual([`${OTHER} שונתה במכשיר אחר – נטענה מחדש · אי אפשר לבטל שינויים מלפני הטעינה`]);
+    expect(errors).toEqual([]);
+  });
+
+  test('a refused save: the server value wins for that group, the other changes are saved', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    writeResults(root, twoResults());
+    const server = await startServer(root);
+    let release = () => {};
+    try {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const toasts = await recordToasts(page);
+      const { item, change } = gradesTab(page);
+      // The first save is held on its way, so another device's save of the same group gets there first.
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const bodies: { patch: GradeEdits; base: GradeEdits }[] = [];
+      await page.route('**/api/exercises/ex1/edits', async (route) => {
+        bodies.push(route.request().postDataJSON());
+        if (bodies.length === 1) await released;
+        await route.continue();
+      });
+
+      await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+      await change(SUB_ID, 'grade', '88');
+      await expect.poll(() => bodies.length).toBe(1);
+      await item(OTHER).locator('.head').click();
+      await change(OTHER, 'grade', '77');
+      writeEdits(root, { version: 1, groups: { [SUB_ID]: { grade: 60 } } });
+      // The watcher reports the file while this page's save is pending: nothing is loaded over the change.
+      await sleep(3000);
+      await expect(item(SUB_ID).locator('.grade')).toHaveText('88');
+
+      release();
+      // The server refuses the patch (409): its value wins, and the other group is sent again and saved.
+      await expect(item(SUB_ID).locator('.grade')).toHaveText('60', { timeout: 10_000 });
+      await expect.poll(() => readEdits(root), { timeout: 10_000 }).toEqual({ version: 1, groups: { [SUB_ID]: { grade: 60 }, [OTHER]: { grade: 77 } } });
+      expect(bodies[0].patch.groups).toEqual({ [SUB_ID]: { grade: 88 } });
+      expect(bodies.at(-1)!.patch.groups).toEqual({ [OTHER]: { grade: 77 } });
+      await expect(item(OTHER).locator('.grade')).toHaveText('77');
+      await expect(page.locator('#undo')).toBeDisabled();
+      await expect(page.locator('#status')).toContainText('נשמר');
+      // The echoes that follow (the watcher, the reload after the save) bring no second notice.
+      await sleep(2500);
+      expect(fromAnotherDevice(await toasts())).toEqual([`${SUB_ID} שונתה במכשיר אחר – נטענה מחדש · אי אפשר לבטל שינויים מלפני הטעינה`]);
+      expect(errors).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  test("the echo of the page's own save is no change: undo still works", async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    writeResults(root, twoResults());
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    const toasts = await recordToasts(page);
+    const { item, change } = gradesTab(page);
+    // Every load gets the saved edits in another stored form with the same meaning: keys in reverse order,
+    // empty lists, and an entry for an automatic comment that changes nothing.
+    let loads = 0;
+    let reshaped = 0;
+    await page.route('**/api/exercises/ex1/grades', async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const group = body.edits.groups?.[SUB_ID];
+      if (group) {
+        body.edits.groups[SUB_ID] = Object.fromEntries(Object.entries({ ...group, dismissed: [], notes: [], flags: { ...group.flags, [no('DDL_ERRORS')]: {} } }).reverse());
+        reshaped++;
+      }
+      loads++;
+      await route.fulfill({ response, json: body });
+    });
+
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    const before = await item(SUB_ID).locator('.grade').textContent();
+    const loadsBefore = loads;
+    await change(SUB_ID, 'grade', '88');
+    await expect(page.locator('#status')).toContainText('נשמר');
+    // The echoes of the save: the server's own change event, then the file watcher's.
+    await expect.poll(() => loads - loadsBefore, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+    await sleep(500);
+    expect(reshaped).toBeGreaterThan(0);
+    await expect(item(SUB_ID).locator('.grade')).toHaveText('88');
+
+    await page.click('#undo');
+    await expect(item(SUB_ID).locator('.grade')).toHaveText(before!);
+    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID], { timeout: 10_000 }).toBeUndefined();
+    expect(fromAnotherDevice(await toasts())).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('a save that failed is retried', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    writeResults(root, twoResults());
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    const { change } = gradesTab(page);
+    let attempts = 0;
+    await page.route('**/api/exercises/ex1/edits', async (route) => {
+      if (attempts++ === 0) await route.abort('failed');
+      else await route.continue();
+    });
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    await change(SUB_ID, 'grade', '88');
+    await expect(page.locator('#status')).toContainText('ננסה שוב');
+    await expect(page.locator('#status')).toHaveClass(/error/);
+    await expect(page.locator('#status')).toContainText('נשמר', { timeout: 10_000 });
+    expect(readEdits(root)?.groups?.[SUB_ID]).toEqual({ grade: 88 });
+    expect(attempts).toBe(2);
+    expect(errors).toEqual([]);
+  });
+});

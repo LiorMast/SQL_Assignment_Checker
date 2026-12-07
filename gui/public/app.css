@@ -436,3 +436,42 @@ main > h1:first-child { margin-bottom: 16px; }
 .grade-cell.warn { background: var(--warn-soft); color: var(--warn); }
 .grade-cell.bad { background: var(--bad-soft); color: var(--bad); }
 .reports { list-style: none; padding: 0; display: grid; gap: 8px; }
+
+/* AI suggestions of a group */
+.suggestions { border: 1px solid var(--edit); background: var(--edit-soft); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.sug-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sug-head .label, .sub-body .label { color: var(--muted); font-size: 13px; }
+.sug-head .btn { margin-inline-start: auto; }
+.sug-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.suggestion { display: grid; grid-template-columns: 44px 1fr auto auto; gap: 10px; align-items: start; padding: 8px 10px; background: var(--surface); border-radius: 8px; }
+.suggestion p { margin: 2px 0 0; color: var(--muted); }
+.suggestion .sug-detail { color: var(--text); }
+.suggestion .mark { font-size: 12px; font-weight: 600; margin-inline-start: 6px; }
+.suggestion .mark.accepted { color: var(--good); }
+.suggestion .mark.rejected { color: var(--muted); }
+.suggestion.rejected { opacity: .7; }
+.suggestion.rejected .ctext-plain { text-decoration: line-through; }
+.sug-points { color: var(--bad); font-weight: 700; padding-top: 2px; }
+.sug-actions { display: flex; gap: 6px; }
+.sug-rejected { display: flex; flex-direction: column; gap: 6px; }
+
+/* The submission panel */
+.submission { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; }
+.submission > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.sub-content { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 6px; font-size: 14px; }
+.sub-content h4 { margin: 0 0 4px; font-size: 14px; }
+.sub-content ul { margin: 0; padding-inline-start: 18px; }
+.sub-top { display: flex; align-items: center; gap: 10px; }
+.thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
+.thumbs img { display: block; height: 96px; width: auto; max-width: 200px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.sub-members li.unmatched .mark { color: var(--warn); }
+.sub-members .mark, .sql-table .mark { font-size: 12px; font-weight: 600; margin-inline-start: 8px; color: var(--warn); white-space: nowrap; }
+.sql-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sql-table th { text-align: start; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.sql-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.sql-table td.sql code { display: inline-block; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.sql-table td.status { white-space: nowrap; font-weight: 700; }
+.sql-table tr.ok .status { color: var(--good); }
+.sql-table tr.fail .status { color: var(--bad); }
+.sql-table tr.dialect .status, .sql-table tr.timeout .status { color: var(--warn); }
+.sql-table pre { margin: 4px 0 0; white-space: pre-wrap; background: var(--sunken); padding: 6px; border-radius: 6px; }

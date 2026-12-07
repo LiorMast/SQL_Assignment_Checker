@@ -217,11 +217,13 @@ export function compareSheet(
 
 /**
  * The changes as hand edits on top of the current ones (which are not modified). `automatic` are the current
- * automatic results: a removed comment that is automatic now is switched off (null), a hand-added one is dropped.
+ * automatic results: a removed comment that is automatic now (or an accepted AI suggestion, which is a flag like an
+ * automatic one) is switched off (null), a hand-added one is dropped.
  */
 export function changesToEdits(changes: SheetChanges, edits: GradeEdits | undefined, automatic: StudentResult[]): GradeEdits {
   const result: GradeEdits = structuredClone(edits ?? { version: 1 });
-  const byName = new Map(automatic.map((r) => [r.group ?? r.id, new Set(r.flags.map((f) => f.no))]));
+  const accepted = (r: StudentResult) => (r.suggestions ?? []).filter((s) => result.groups?.[r.group ?? r.id]?.suggestions?.[s.no] === 'accepted');
+  const byName = new Map(automatic.map((r) => [r.group ?? r.id, new Set([...r.flags, ...accepted(r)].map((f) => f.no))]));
   for (const change of changes.comments) {
     const edit = ((result.comments ??= {})[change.no] ??= {});
     if (change.text !== undefined) edit.text = change.text;

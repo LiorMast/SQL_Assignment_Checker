@@ -1,5 +1,6 @@
 /** The exercise page: its title and the tabs; each tab's content is its own module. */
 import { el } from '../dom';
+import { renderGradesTab } from '../grades/page';
 import { reportsTab } from './reports';
 import { stepsPage } from './steps';
 
@@ -10,7 +11,7 @@ export const EXERCISE_TABS = [
   { key: 'reports', label: 'דוחות' },
 ];
 
-type TabPage = (panel: HTMLElement, ex: string) => void | (() => void) | Promise<void | (() => void)>;
+type TabPage = (panel: HTMLElement, ex: string, group?: string) => void | (() => void) | Promise<void | (() => void)>;
 
 /** Tabs that are not built yet show a line of text. */
 const pending =
@@ -22,13 +23,14 @@ const pending =
 
 const TAB_PAGES: Record<string, TabPage> = {
   steps: stepsPage,
-  grades: pending('ציונים'),
+  grades: renderGradesTab,
   moodle: pending('רשימה להזנה במודל'),
   reports: reportsTab,
 };
 
 /** Renders the tabs for `tab` and the tab's content; false when there is no such tab. */
-export function exercisePage(main: HTMLElement, ex: string, tab: string): ReturnType<TabPage> | false {
+/** `group` is the deep link of the grades tab (#/ex/<ex>/grades/<group>): that group opens. */
+export function exercisePage(main: HTMLElement, ex: string, tab: string, group?: string): ReturnType<TabPage> | false {
   const current = EXERCISE_TABS.find((t) => t.key === tab);
   if (!current) return false;
   document.title = `${ex} · ${current.label} · לוח בקרה`;
@@ -44,5 +46,5 @@ export function exercisePage(main: HTMLElement, ex: string, tab: string): Return
     ),
     panel,
   );
-  return TAB_PAGES[tab](panel, ex);
+  return TAB_PAGES[tab](panel, ex, group);
 }
