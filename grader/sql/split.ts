@@ -137,3 +137,28 @@ function endOfQuoted(text: string, from: number, close: string): number {
   }
   return text.length;
 }
+
+/** A statement without its comments. */
+const code = (sql: string) => sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
+
+const NAME = '(?:\\[[^\\]]+\\]|"[^"]+"|`[^`]+`|[\\p{L}\\p{N}_#@$]+)';
+const TARGET = new RegExp(`\\b(?:create|alter)\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:${NAME}\\s*\\.\\s*)*(${NAME})`, 'giu');
+
+/**
+ * The tables a CREATE / ALTER TABLE statement is about, without their schema or quotes. Usually one; a statement the
+ * splitter kept together (text taken out of a PDF, statements on one line) may hold several.
+ */
+export function targetTables(sql: string): string[] {
+  return [...code(sql).matchAll(TARGET)].map((m) => m[1].replace(/^[[`"]|[\]`"]$/g, ''));
+}
+
+/** "פקודה 5 (tblSensor)": statements are numbered from 1 for the grader and the student. */
+export function statementLabel(index: number, sql: string): string {
+  const [table] = targetTables(sql);
+  return `פקודה ${index + 1}${table ? ` (${table})` : ''}`;
+}
+
+/** A statement that reads or changes data (INSERT, UPDATE, DELETE, SELECT, EXEC, MERGE, a CTE) rather than the schema. */
+export function isDml(sql: string): boolean {
+  return /^\s*(?:insert|update|delete|select|exec|execute|merge|with)\b/i.test(code(sql));
+}

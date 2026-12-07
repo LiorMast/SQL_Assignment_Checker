@@ -6,9 +6,10 @@ import { firstLine } from '../grader';
 import { materialDir, workDir } from '../paths';
 import { runPool } from '../pool';
 import type { PageText } from '../prepare/pdf';
-import { normalizeSql } from '../text';
+import { splitStatements, statementLabel } from '../sql/split';
 import type { Submission } from '../types';
 import { AI_CONCURRENCY, runAi } from './run';
+import { PAGE_NUMBER, unverifiedStatements } from './verbatim';
 
 export const ExtractResult = z.object({
   submitters: z.array(z.object({ name: z.string(), id: z.string().optional() })),
@@ -19,16 +20,19 @@ export const ExtractResult = z.object({
 });
 export type ExtractResult = z.infer<typeof ExtractResult>;
 
-/** Where an answer's SQL comes from: the AI's verified copy, the page text, an attached .sql file, or OCR'd pages. */
+/** Where an answer's SQL comes from: the AI's copy, the page text, an attached .sql file, or OCR'd pages. */
 export type SqlSource = 'ai' | 'pages' | 'file' | 'ocr';
 
 /** .work/<ex>/<id>/extract.json */
 export type Extract = ExtractResult & {
   /** false when the AI extract failed or was skipped: names, approval and constraintsListed are then unknown. */
   ai: boolean;
-  /** Per answer key: the AI's SQL was found verbatim in the PDF text. */
+  /** Per answer key: the AI's SQL was found verbatim in the PDF text, every statement of it. */
   verified: Record<string, boolean>;
   sqlSource: Record<string, SqlSource>;
+  /** Per answer key whose AI copy runs: the statements (indexes into splitStatements(sql).statements) that were not
+   *  found verbatim in the PDF text. They run as the AI copied them, with a review reason naming them. */
+  unverified?: Record<string, number[]>;
   /** The attached .sql used for the `ddl` answer when sqlSource.ddl is 'file' (relative to the work dir). */
   sqlFile?: string;
   reviews?: string[];
@@ -53,13 +57,8 @@ export function readSql(file: string): string {
   return text.replace(/^\uFEFF/, '');
 }
 
-/** A line that is only a page number: "3", "- 3 -", "Page 3 of 8", "עמוד 3 מתוך 8". */
-const PAGE_NUMBER = /^\s*(?:-\s*)?(?:(?:page|עמוד)\s*)?\d{1,3}(?:\s*(?:of|מתוך|\/)\s*\d{1,3})?(?:\s*-)?\s*$/i;
-
-/**
- * The page's text without a page-number line at its top or bottom. pdftotext puts the footer between the SQL of
- * two pages, so the AI's verbatim copy would not be found and the fallback would hold the numbers.
- */
+/** The page's text without a page-number line at its top or bottom: pdftotext puts the footer between the SQL of
+ *  two pages, and the fallback to the page text would hold the numbers. */
 function pageBody(text: string): string {
   const lines = text.split('\n');
   const first = lines.findIndex((l) => l.trim() !== '');
@@ -94,10 +93,11 @@ function withoutAi(pages: PageText[]): ExtractResult {
 }
 
 /**
- * Checks each AI answer against the PDF text and picks the SQL to run: the AI's copy when it is found verbatim and
- * holds every CREATE/ALTER TABLE of its pages, else the text of its pages (+ a review reason); 'ocr' when those
- * pages were OCR'd; an attached .sql when its CREATE TABLE count equals the DDL's, or, when the document has no
- * DDL, the attached .sql with the most CREATE TABLE (+ a review reason).
+ * Checks each AI answer against the PDF text and picks the SQL to run: the AI's copy when it holds every CREATE/ALTER
+ * TABLE of its pages, else the text of its pages (+ a review reason); 'ocr' when those pages were OCR'd; an attached
+ * .sql when its CREATE TABLE count equals the DDL's, or, when the document has no DDL, the attached .sql with the most
+ * CREATE TABLE (+ a review reason). Each statement of the AI's copy is looked for in the PDF text (see comparable);
+ * the ones not found still run, and are listed in `unverified` and named in a review reason.
  */
 function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submission, dir: string, reviews: string[]): Extract {
   let answers = r.answers;
@@ -107,27 +107,30 @@ function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submissio
     answers = [...answers, ...fallback];
     reviews.push(`ה-AI לא החזיר DDL, אך בעמוד ${fallback[0].page} יש CREATE TABLE – נלקח טקסט העמודים`);
   }
-  const all = normalizeSql(pages.map((p) => p.text).join('\n'));
+  const all = pages.map((p) => p.text).join('\n');
   const out: Extract = { ...r, answers: [], ai, verified: {}, sqlSource: {} };
+  const unverified: { key: string; indexes: number[]; labels: string[] }[] = [];
   for (const a of answers) {
     const on = answerPages(r, a.key, a.page, pages);
     const fromAi = ai && r.answers.includes(a);
-    const verbatim = fromAi && normalizeSql(a.sql) !== '' && all.includes(normalizeSql(a.sql));
-    // A verbatim copy may still be cut short (a missed last page): it must hold every CREATE/ALTER TABLE of its pages.
+    const { statements } = splitStatements(a.sql);
+    // The copy may be cut short (a missed last page, a dropped statement): it must hold every CREATE/ALTER TABLE of its pages.
     const [have, want] = [countStatements(a.sql), countStatements(joinPages(pages, on))];
-    const verified = verbatim && have >= want;
+    const complete = statements.length > 0 && have >= want;
     let sql = a.sql;
-    if (fromAi && !verified) {
+    if (fromAi && !complete) {
       sql = joinPages(pages, on);
       const where = on.join(', ') || '(אין)';
       reviews.push(
-        verbatim
+        statements.length
           ? `ה-SQL שחולץ (${a.key}) חלקי: ${have} מתוך ${want} פקודות CREATE/ALTER TABLE שבעמודים ${where} – נלקח טקסט העמודים`
-          : `ה-SQL שחולץ (${a.key}) לא נמצא מילה במילה בטקסט ה-PDF – נלקח טקסט העמודים ${where}`,
+          : `ה-SQL שחולץ (${a.key}) ריק – נלקח טקסט העמודים ${where}`,
       );
     }
-    out.verified[a.key] = verified;
-    out.sqlSource[a.key] = pages.some((p) => on.includes(p.page) && p.source === 'ocr') ? 'ocr' : verified ? 'ai' : 'pages';
+    const missing = fromAi && complete ? unverifiedStatements(statements, all) : [];
+    if (missing.length) unverified.push({ key: a.key, indexes: missing, labels: missing.map((i) => statementLabel(i, statements[i])) });
+    out.verified[a.key] = fromAi && complete && !missing.length;
+    out.sqlSource[a.key] = pages.some((p) => on.includes(p.page) && p.source === 'ocr') ? 'ocr' : fromAi && complete ? 'ai' : 'pages';
     out.answers.push({ ...a, sql });
   }
   const sqlFiles = (sub.files ?? []).filter((f) => /\.sql$/i.test(f));
@@ -148,6 +151,11 @@ function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submissio
           : `קובץ SQL מצורף (${sqlFiles.join(', ')}) לא נבחר: אין בו CREATE TABLE`,
       );
     }
+  }
+  // The statements of an AI copy that runs (an attached file runs instead of it) and was not found verbatim.
+  for (const { key, indexes, labels } of unverified.filter((u) => out.sqlSource[u.key] !== 'file')) {
+    (out.unverified ??= {})[key] = indexes;
+    reviews.push(`פקודות ב-SQL שחולץ (${key}) שלא נמצאו מילה במילה בטקסט ה-PDF והורצו כפי שה-AI העתיק אותן – יש לבדוק ידנית: ${labels.join(', ')}`);
   }
   if (reviews.length) out.reviews = reviews;
   return out;

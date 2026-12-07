@@ -183,71 +183,86 @@ test('usage limit is not retried', () => {
   }
 });
 
-test('SQL not found verbatim → fallback to ddl pages + review', () => {
-  const s = scenario();
-  try {
-    s.roster([['900001', DANA]]);
-    const broken = 'CREATE TABLE tblWidget (\n    widgetId INT PRIMARY KEY\n    widgetName NVARCHAR(50)\n);';
-    s.submission('900001', { pages: pagesWith('עמוד שער', broken) });
-    // The AI "fixed" the missing comma.
-    s.responses.extract = answer([{ name: DANA }], { approval: true, sql: 'CREATE TABLE tblWidget ( widgetId INT PRIMARY KEY, widgetName NVARCHAR(50) );' });
-    s.run();
-    const e = s.extract('900001');
-    expect(e.verified).toEqual({ ddl: false });
-    expect(e.answers).toEqual([{ key: 'ddl', sql: broken, page: 3 }]);
-    expect(e.sqlSource).toEqual({ ddl: 'pages' });
-    expect(e.reviews.join('\n')).toContain('לא נמצא מילה במילה');
-    expect(e.ai).toBe(true);
-  } finally {
-    s.cleanup();
-  }
-});
-
-test('truncated AI copy (first statement only) is not verified → fallback to ddl pages + review', () => {
-  const s = scenario();
-  try {
-    s.roster([['900001', DANA]]);
-    s.submission('900001');
-    // Verbatim, but the AI stopped after the first statement: the second table would silently go missing.
-    s.responses.extract = answer([{ name: DANA }], { approval: true, sql: DDL_AI.split('\n')[0] });
-    s.run();
-    const e = s.extract('900001');
-    expect(e.verified).toEqual({ ddl: false });
-    expect(e.answers).toEqual([{ key: 'ddl', sql: DDL_TEXT, page: 3 }]);
-    expect(e.sqlSource).toEqual({ ddl: 'pages' });
-    expect(e.reviews).toHaveLength(1);
-    expect(e.reviews[0]).toContain('1 מתוך 2');
-  } finally {
-    s.cleanup();
-  }
-});
-
-test('page numbers between DDL pages do not break verification and stay out of the fallback', () => {
+test('a statement not found verbatim still runs as the AI copied it: unverified + a review naming it; not when a file runs', () => {
   const s = scenario();
   try {
     s.roster([['900001', DANA], ['900002', YOAV]]);
-    // pdftotext puts each page's footer number between the statements.
+    const broken = DDL_TEXT.replace('widgetId INT PRIMARY KEY,', 'widgetId INT PRIMARY KEY');
+    s.submission('900001', { pages: pagesWith('עמוד שער', broken) });
+    s.submission('900002', { pages: pagesWith('עמוד שער', broken), files: { 'files/script.sql': DDL_TEXT } });
+    // The AI "fixed" the missing comma in the first statement.
+    s.responses['extract:900001'] = answer([{ name: DANA }], { approval: true });
+    s.responses['extract:900002'] = answer([{ name: YOAV }], { approval: true });
+    s.run();
+    const e = s.extract('900001');
+    expect(e.answers).toEqual([{ key: 'ddl', sql: DDL_AI, page: 3 }]);
+    expect(e.sqlSource).toEqual({ ddl: 'ai' });
+    expect(e.verified).toEqual({ ddl: false });
+    expect(e.unverified).toEqual({ ddl: [0] });
+    expect(e.reviews).toEqual([expect.stringContaining('לא נמצאו מילה במילה')]);
+    expect(e.reviews[0]).toContain('פקודה 1 (tblWidget)');
+    expect(e.reviews[0]).not.toContain('tblPart');
+    // The attached file runs instead of the AI's copy: nothing to mark.
+    const file = s.extract('900002');
+    expect(file.sqlSource).toEqual({ ddl: 'file' });
+    expect(file.unverified).toBeUndefined();
+    expect(file.reviews).toBeUndefined();
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('an AI copy that dropped a statement is not used → fallback to ddl pages + review', () => {
+  const s = scenario();
+  try {
+    s.roster([['900001', DANA], ['900002', YOAV]]);
+    s.submission('900001');
+    s.submission('900002');
+    // Verbatim, but the AI stopped after the first statement, or skipped it: a table would silently go missing.
+    const [first, second] = DDL_AI.split('\n');
+    s.responses['extract:900001'] = answer([{ name: DANA }], { approval: true, sql: first });
+    s.responses['extract:900002'] = answer([{ name: YOAV }], { approval: true, sql: second });
+    s.run();
+    for (const id of ['900001', '900002']) {
+      const e = s.extract(id);
+      expect(e.verified).toEqual({ ddl: false });
+      expect(e.answers).toEqual([{ key: 'ddl', sql: DDL_TEXT, page: 3 }]);
+      expect(e.sqlSource).toEqual({ ddl: 'pages' });
+      expect(e.unverified).toBeUndefined();
+      expect(e.reviews).toHaveLength(1);
+      expect(e.reviews[0]).toContain('1 מתוך 2');
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('page numbers between and inside DDL pages do not break verification and stay out of the fallback', () => {
+  const s = scenario();
+  try {
+    s.roster([['900001', DANA], ['900002', YOAV]]);
+    // pdftotext puts each page's footer number between the statements, and sometimes inside the page's text.
     const [first, second] = DDL_TEXT.split('\n\n');
     const twoPages = (one: string, two: string): Page[] => [
       { page: 1, text: 'עמוד שער\n\n1', source: 'text' },
       { page: 2, text: `${one}\n\n                2\n`, source: 'text' },
       { page: 3, text: `- 3 -\n${two}\n\n                3`, source: 'text' },
     ];
-    s.submission('900001', { pages: twoPages(first, second) });
-    s.submission('900002', { pages: twoPages(first, second.replace('partId INT PRIMARY KEY,', 'partId INT PRIMARY KEY')) });
+    s.submission('900001', { pages: twoPages(first.replace('\n', '\nעמוד 2 מתוך 3\n'), second) });
+    s.submission('900002', { pages: twoPages(first, second) });
     const sections = (o: { output: object }) => ({ output: { ...o.output, sections: [{ kind: 'ddl', pages: [2, 3] }] } });
     s.responses['extract:900001'] = sections(answer([{ name: DANA }], { approval: true }));
-    s.responses['extract:900002'] = sections(answer([{ name: YOAV }], { approval: true }));
+    // The AI stopped after the first statement: the fallback is the page text, without the page numbers.
+    s.responses['extract:900002'] = sections(answer([{ name: YOAV }], { approval: true, sql: DDL_AI.split('\n')[0] }));
     s.run();
     const ok = s.extract('900001');
     expect(ok.verified).toEqual({ ddl: true });
     expect(ok.sqlSource).toEqual({ ddl: 'ai' });
     expect(ok.reviews).toBeUndefined();
-    // The AI "fixed" a missing comma: the fallback is the page text, without the page numbers.
-    const fixed = s.extract('900002');
-    expect(fixed.verified).toEqual({ ddl: false });
-    expect(fixed.answers[0].sql).not.toMatch(/^\s*-?\s*\d+\s*-?\s*$/m);
-    expect(fixed.answers[0].sql).toContain('partId INT PRIMARY KEY\n');
+    const cut = s.extract('900002');
+    expect(cut.sqlSource).toEqual({ ddl: 'pages' });
+    expect(cut.answers[0].sql).not.toMatch(/^\s*-?\s*\d+\s*-?\s*$/m);
+    expect(cut.answers[0].sql).toContain('partId INT PRIMARY KEY,');
   } finally {
     s.cleanup();
   }
@@ -268,7 +283,9 @@ test('sql source: matching .sql file → file, OCR ddl page → ocr', () => {
     expect(file.verified).toEqual({ ddl: true });
     const ocr = s.extract('900002');
     expect(ocr.sqlSource).toEqual({ ddl: 'ocr' });
-    expect(ocr.answers[0].sql).toBe('CREATE TABLE tblWidget (\n widgetld INT PRIMARY KEY,');
+    // The OCR misread a letter and lost the rest: the AI's copy runs, its statements marked as not found verbatim.
+    expect(ocr.answers[0].sql).toBe(DDL_AI);
+    expect(ocr.unverified).toEqual({ ddl: [0, 1] });
   } finally {
     s.cleanup();
   }

@@ -1,0 +1,92 @@
+import { expect, test } from '@playwright/test';
+import { splitStatements } from '../sql/split';
+import { unverifiedStatements } from './verbatim';
+
+/** The AI's copy: the SQL as the student wrote it (synthetic). */
+const COPY = [
+  'CREATE TABLE tblArea (',
+  '  areaId INT PRIMARY KEY,',
+  "  areaName NVARCHAR(20) NOT NULL CHECK (areaName IN (N'צפון', N'דרום', N'מרכז')),",
+  "  areaKind VARCHAR(10) CHECK (areaKind IN ('עיר גדולה', 'כפר'))",
+  ');',
+  '',
+  'CREATE TABLE tblSpot (',
+  '  spotId INT PRIMARY KEY,',
+  '  -- גובה במטרים',
+  '  areaId INT NOT NULL REFERENCES tblArea(areaId),',
+  '  height DECIMAL(5,2) CHECK (height BETWEEN 0 AND 120)',
+  ');',
+].join('\n');
+
+/** The same SQL as pdftotext gives it: Hebrew reversed, quotes and N moved, spacing changed, page numbers anywhere. */
+const PAGE = [
+  'CREATE TABLE tblArea(',
+  '  areaId INT PRIMARY KEY ,',
+  "  areaName NVARCHAR(20) NOT NULL CHECK (areaName IN ('ןופצ'N, N'םורד', N''זכרמ)),",
+  "  areaKind VARCHAR(10) CHECK (areaKind IN ('רפכ' ,'הלודג ריע'))",
+  ');',
+  '',
+  '                                        2',
+  'עמוד 2 מתוך 3',
+  'CREATE TABLE tblSpot (',
+  '  spotId INT PRIMARY KEY,',
+  '- 3 -',
+  '  -- םירטמב הבוג',
+  '  areaId INT NOT NULL REFERENCES tblArea(areaId),',
+  '  height DECIMAL(5,2) CHECK (height BETWEEN 0 AND 120)',
+  ');',
+  'Page 3 of 3',
+].join('\n');
+
+const unverified = (copy: string, page = PAGE) => unverifiedStatements(splitStatements(copy).statements, page);
+
+test('the copy of pdftotext text verifies: reversed Hebrew, moved quotes and N, spacing, page numbers between and inside statements', () => {
+  expect(splitStatements(COPY).statements).toHaveLength(2);
+  expect(unverified(COPY)).toEqual([]);
+  expect(unverified(COPY, COPY)).toEqual([]);
+});
+
+test('reversed Hebrew inside a CHECK literal verifies', () => {
+  const page = COPY.replace("N'דרום'", "N'םורד'").replace("('עיר גדולה', 'כפר')", "('רפכ' ,'הלודג ריע')");
+  expect(unverified(COPY, page)).toEqual([]);
+});
+
+test('page numbers between statements verify', () => {
+  const [first, second] = COPY.split('\n\n');
+  expect(unverified(COPY, `${first}\n\n17\n\n${second}`)).toEqual([]);
+  expect(unverified(COPY, `${first}\nPage 2 of 9\n${second}`)).toEqual([]);
+  expect(unverified(COPY, `${first}\n- 2 -\nעמוד 3\n${second}`)).toEqual([]);
+});
+
+test('a quote or N moved next to a Hebrew literal verifies', () => {
+  expect(unverified(COPY, COPY.replace("N'צפון'", "'ןופצ'N"))).toEqual([]);
+  expect(unverified(COPY, COPY.replace("N'מרכז'", "N''זכרמ"))).toEqual([]);
+});
+
+test('each change of the copy is caught, in its own statement only', () => {
+  const changed = (from: string, to: string) => {
+    expect(COPY).toContain(from);
+    return unverified(COPY.replace(from, to));
+  };
+  // A keyword, a name, a number.
+  expect(changed('spotId INT PRIMARY KEY', 'spotId INT UNIQUE')).toEqual([1]);
+  expect(changed('NOT NULL CHECK (areaName', 'NULL CHECK (areaName')).toEqual([0]);
+  expect(changed('CHECK (height', 'CHECK (hight')).toEqual([1]);
+  expect(changed('BETWEEN 0 AND 120', 'BETWEEN 0 AND 12')).toEqual([1]);
+  expect(changed('DECIMAL(5,2)', 'DECIMAL(5,3)')).toEqual([1]);
+  // A comma added or removed, outside Hebrew and between Hebrew literals.
+  expect(changed('areaId INT PRIMARY KEY,', 'areaId INT PRIMARY KEY')).toEqual([0]);
+  expect(changed('NVARCHAR(20) NOT NULL', 'NVARCHAR(20), NOT NULL')).toEqual([0]);
+  expect(changed("'עיר גדולה', 'כפר'", "'עיר גדולה' 'כפר'")).toEqual([0]);
+  // A parenthesis outside Hebrew.
+  expect(changed("N'מרכז')),", "N'מרכז'),")).toEqual([0]);
+  // A Hebrew letter changed, added or dropped.
+  expect(changed("N'דרום'", "N'דרוס'")).toEqual([0]);
+  expect(changed("'כפר'", "'כפרר'")).toEqual([0]);
+  expect(changed("'עיר גדולה'", "'עיר גדול'")).toEqual([0]);
+});
+
+test('a statement the page does not hold is caught', () => {
+  const extra = `${COPY}\n\nCREATE TABLE tblExtra (extraId INT PRIMARY KEY);`;
+  expect(unverified(extra)).toEqual([2]);
+});

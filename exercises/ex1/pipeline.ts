@@ -7,7 +7,7 @@ import { firstLine } from '../../grader/grader';
 import { materialDir, workDir } from '../../grader/paths';
 import { dialectFallback } from '../../grader/sql/dialects';
 import { runInSandbox, type SandboxRun } from '../../grader/sql/sandbox';
-import { splitStatements } from '../../grader/sql/split';
+import { isDml, splitStatements } from '../../grader/sql/split';
 import type { Submission } from '../../grader/types';
 import { mapTables, type DdlRun } from './ddl-checks';
 import { model } from './reference/model';
@@ -42,7 +42,9 @@ export async function runSql(sub: Submission): Promise<void> {
     const sqlSource = extract?.sqlSource.ddl;
     const sql = sqlSource === 'file' && extract?.sqlFile ? readSql(path.join(dir, extract.sqlFile)) : (extract?.answers.find((a) => a.key === 'ddl')?.sql ?? '');
     const { statements, removed } = splitStatements(sql);
-    out = { ...out, sqlSource, removed };
+    // The extract lists them only for the AI's copy, which is what runs unless an attached file does.
+    const unverified = extract?.unverified?.ddl;
+    out = { ...out, sqlSource, removed, ...(unverified && { unverified }) };
     count = statements.length;
     if (statements.length) {
       const { runs, catalog } = await runInSandbox(`s_ex1_${sub.id.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`, statements, { fallback: dialectFallback });
@@ -78,8 +80,8 @@ function reviewContext(sub: Submission): { prompt: string; inputs: string[] } {
   else {
     const tables = mapTables(run.catalog, model);
     const unmatched = model.entities.filter((e) => !tables.has(e.name));
-    // A statement stopped after 10 seconds has no error to classify.
-    const failed = run.statements.filter((s) => !s.ok && !s.timedOut);
+    // A statement stopped after 10 seconds has no error to classify, and a failed INSERT / UPDATE / … costs nothing.
+    const failed = run.statements.filter((s) => !s.ok && !s.timedOut && !isDml(s.sql));
     lines.push(
       `Tables created: ${run.catalog.tables.map((t) => t.name).join(', ') || '(none)'}.`,
       `Entities matched to a table by its name: ${[...tables].map(([e, t]) => `${e} → ${t.name}`).join(', ') || '(none)'}.`,

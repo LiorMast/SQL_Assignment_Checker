@@ -3,6 +3,7 @@ import type { FailureCause } from '../../grader/ai/review';
 import type { Grader } from '../../grader/grader';
 import type { Catalog, Column, Table } from '../../grader/sql/catalog';
 import type { SandboxRun } from '../../grader/sql/sandbox';
+import { isDml, statementLabel, targetTables } from '../../grader/sql/split';
 import { normalizeName } from '../../grader/text';
 import { C } from './comments';
 import type { Entity, Model, Rule } from './reference/model';
@@ -13,6 +14,8 @@ export interface DdlRun {
   statements: SandboxRun[];
   catalog: Catalog;
   sqlSource?: SqlSource;
+  /** Statements of the AI's copy that were not found verbatim in the PDF text (indexes). */
+  unverified?: number[];
   /** By statement index: why it failed, and what is wrong in it (Hebrew, shown to the student when it is their error). */
   classification?: Record<number, { cause: FailureCause; note: string }>;
   /** The AI review's table for each entity (entity → table name), for names no alias matches. */
@@ -57,29 +60,17 @@ export function mapTables(catalog: Catalog, model: Model, aiMap: Record<string, 
   return map;
 }
 
-const NAME = '(?:\\[[^\\]]+\\]|"[^"]+"|`[^`]+`|[\\p{L}\\p{N}_#@$]+)';
-const TARGET = new RegExp(`\\b(?:create|alter)\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:${NAME}\\s*\\.\\s*)*(${NAME})`, 'giu');
+const label = (s: SandboxRun) => statementLabel(s.index, s.sql);
 
-/**
- * The tables a CREATE / ALTER TABLE statement is about, without their schema or quotes. Usually one; a statement the
- * splitter kept together (text taken out of a PDF, statements on one line) may hold several, and failing, it fails
- * for all of them.
- */
-function targetTables(sql: string): string[] {
-  const code = sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
-  return [...code.matchAll(TARGET)].map((m) => m[1].replace(/^[[`"]|[\]`"]$/g, ''));
-}
-
-/** "פקודה 5 (tblSensor)": statements are numbered from 1 for the grader and the student. */
-function label(s: SandboxRun): string {
-  const [table] = targetTables(s.sql);
-  return `פקודה ${s.index + 1}${table ? ` (${table})` : ''}`;
-}
+/** A failed statement that is the student's own text: not OCR'd, and found verbatim in the PDF text. */
+const trusted = (run: DdlRun, s: SandboxRun) => run.sqlSource !== 'ocr' && !run.unverified?.includes(s.index);
 
 /**
  * Flags the DDL comments for one run against the model. Neither the grader nor the copy from the PDF ever costs
- * points: a failed statement is deducted only when the AI review classified it as the student's error, and a table
- * that a failed statement was about is not checked further (a review reason says so).
+ * points: a failed statement is deducted only when the AI review classified it as the student's error and its text is
+ * the student's own (trusted), and a table that a failed statement was about is not checked further (a review reason
+ * says so). Only DDL counts: a failed INSERT / UPDATE / DELETE / SELECT / EXEC (often one meant to fail, to show a
+ * constraint working) stays in ddl-run.json, with no deduction and no review reason.
  */
 export function checkDdl(run: DdlRun, model: Model, g: Grader): void {
   const ocr = run.sqlSource === 'ocr';
@@ -97,16 +88,15 @@ export function checkDdl(run: DdlRun, model: Model, g: Grader): void {
 }
 
 function checkStatements(run: DdlRun, g: Grader): void {
-  const ocr = run.sqlSource === 'ocr';
-  const failed = run.statements.filter((s) => !s.ok);
+  const failed = run.statements.filter((s) => !s.ok && !isDml(s.sql));
   const cause = (s: SandboxRun) => run.classification?.[s.index]?.cause;
   const withNote = (s: SandboxRun) => [label(s), run.classification?.[s.index]?.note].filter(Boolean).join(': ');
 
-  const errors = ocr ? [] : failed.filter((s) => !s.timedOut && cause(s) === 'student-error');
+  const errors = failed.filter((s) => !s.timedOut && trusted(run, s) && cause(s) === 'student-error');
   if (errors.length) g.flag(C.DDL_ERRORS, errors.map(withNote).join('; '), { times: errors.length });
   const timedOut = failed.filter((s) => s.timedOut);
   if (timedOut.length) g.review(`פקודות שלא הסתיימו תוך 10 שניות ונעצרו (לא ירדו נקודות): ${list(timedOut.map(label))}`);
-  const unexplained = failed.filter((s) => !s.timedOut && (ocr || !cause(s)));
+  const unexplained = failed.filter((s) => !s.timedOut && (!trusted(run, s) || !cause(s)));
   if (unexplained.length) g.review(`פקודות שנכשלו ב-SQL Server ולא ירדו עליהן נקודות – יש לבדוק ידנית: ${list(unexplained.map(label))}`);
 
   const retried = run.statements.filter((s) => s.retried);
@@ -162,7 +152,9 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
   // A failed CREATE TABLE whose name matches no entity may be one of the missing tables; so may any failed statement
   // that is not the student's own error (text garbled on its way out of the PDF hides the table and its name).
   const unknownFailed = failedTables.filter((name) => !entityNamed(name) && !catalog.tables.some((t) => same(t.name, name)));
-  const notTheirs = run.statements.filter((s) => !s.ok && (run.sqlSource === 'ocr' || run.classification?.[s.index]?.cause !== 'student-error'));
+  const notTheirs = run.statements.filter(
+    (s) => !s.ok && !isDml(s.sql) && (!trusted(run, s) || run.classification?.[s.index]?.cause !== 'student-error'),
+  );
   const unsure = [...unknownFailed, ...notTheirs.map(label)];
   // Without the AI's map, a table whose name matches no alias may be one of them too.
   const mapped = new Set(tables.values());

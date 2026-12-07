@@ -54,13 +54,13 @@ const extractFor = (sql: string, sqlSource: SqlSource, over: Partial<Extract> = 
 });
 
 /** pipelines.ex1.runSql on `sql` in a child process (DATA_ROOT is fixed at import time) against a temp data root; returns ddl-run.json. */
-function runSql(label: string, sql: string, sqlSource: SqlSource = 'ai'): DdlRunFile {
+function runSql(label: string, sql: string, sqlSource: SqlSource = 'ai', over: Partial<Extract> = {}): DdlRunFile {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ex1-ddl-'));
   try {
     const id = `t${process.pid}_${label}`;
     const dir = path.join(tmp, '.work', 'ex1', id);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'extract.json'), JSON.stringify(extractFor(sql, sqlSource)));
+    fs.writeFileSync(path.join(dir, 'extract.json'), JSON.stringify(extractFor(sql, sqlSource, over)));
     const code = `require(${JSON.stringify(path.join(ROOT, 'exercises', 'pipelines.ts'))}).pipelines.ex1.runSql({ id: '${id}', source: '${id}' }).catch((e) => { console.error(e); process.exit(1); })`;
     execFileSync(process.execPath, ['--import', 'tsx', '-e', code], { env: { ...process.env, GRADER_DATA_ROOT: tmp }, encoding: 'utf8' });
     return JSON.parse(fs.readFileSync(path.join(dir, 'ddl-run.json'), 'utf8'));
@@ -193,6 +193,33 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     const r = check(info, run);
     expect(keys(r)).toEqual([]);
     expect(r.review.join('\n')).toContain('tblSensor');
+  });
+
+  test('failed INSERT / UPDATE / DELETE / SELECT / EXEC stay in ddl-run.json but never count: no DDL_ERRORS, no review', async ({}, info) => {
+    // Students add statements meant to fail, to show a constraint working; these fail for any reason at all.
+    const dml = ['insert into tblNoSuch values (1);', 'update tblNoSuch set x = 1;', 'delete from tblNoSuch;', 'select * from tblNoSuch;', 'exec spNoSuch;'];
+    const run = runSql('dml', [broken(), ...dml].join('\n\n'));
+    const failedDml = run.statements.filter((s) => !s.ok && /NoSuch/.test(s.sql));
+    expect(failedDml).toHaveLength(dml.length);
+    const r = check(info, { ...run, classification: classifyFailed(run, 'student-error') });
+    // Only the broken CREATE TABLE counts.
+    expect(keys(r)).toEqual(['DDL_ERRORS']);
+    expect(r.flags[0].detail?.split('; ')).toHaveLength(1);
+    const text = [...r.flags.map((f) => f.detail ?? ''), ...r.review].join('\n');
+    for (const s of failedDml) expect(text).not.toContain(`פקודה ${s.index + 1}`);
+    // Nor do they stand for a table that is missing: tblSensor gone and a failed INSERT → MISSING_TABLE.
+    const gone = runSql('dml-missing', [mutate([statement('tblSensor'), '']), dml[0]].join('\n\n'));
+    expect(keys(check(info, { ...gone, classification: classifyFailed(gone, 'pdf-artifact'), tableMap: {} }))).toEqual(['MISSING_TABLE']);
+  });
+
+  test('a failed statement the AI copied but the PDF text does not hold → no DDL_ERRORS, review instead', async ({}, info) => {
+    const sensor = splitStatements(broken()).statements.findIndex((s) => /create table tblSensor\(/.test(s));
+    const run = runSql('unverified', broken(), 'ai', { verified: { ddl: false }, unverified: { ddl: [sensor] } });
+    expect(run.unverified).toEqual([sensor]);
+    expect(run.statements[sensor].ok).toBe(false);
+    const r = check(info, { ...run, classification: classifyFailed(run, 'student-error') });
+    expect(keys(r)).toEqual([]);
+    expect(r.review.join('\n')).toContain(`פקודה ${sensor + 1} (tblSensor)`);
   });
 
   test('sqlSource ocr with a failure → OCR_SOURCE + review, even when classified student-error', async ({}, info) => {
