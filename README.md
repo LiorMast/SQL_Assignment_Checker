@@ -18,6 +18,7 @@ Copy `.env.example` to `.env` and fill in `MSSQL_SA_PASSWORD` (and optionally `G
 
 - `npm run grade` - grade an exercise (`tsx grader/cli.ts`)
 - `npm run report` - build reports (`tsx grader/report.ts`)
+- `npm run calibrate -- <exercise>` - per comment, how many AI suggestions were accepted, rejected or are pending in the grades tab (`tsx grader/calibrate.ts`)
 - `npm run selftest` - run the self-tests (Playwright project `selftest`)
 - `npm run gui` - start the grading GUI
 - `npm run db:up` / `npm run db:down` - start / stop SQL Server in Docker
