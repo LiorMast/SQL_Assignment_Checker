@@ -163,3 +163,41 @@ Sections cap their deductions: ERD 30, tables in 3NF 20, constraints 15, DDL 35.
 | 24 | `MISSING_DDL` | 35 | DDL (ddl) | auto | לא הוגש DDL |
 | 25 | `OTHER_DIALECT` | 0 | DDL (ddl) | auto | נכתב בתחביר של מערכת אחרת – התקבל ללא הורדת נקודות |
 | 26 | `OCR_SOURCE` | 0 | DDL (ddl) | auto | ה-DDL הוגש כתמונה – נבדק ידנית |
+
+## 5. Before you grade: checklist
+
+1. **Open the GUI:** run `npm run gui`, then open http://localhost:5180.
+   - The GUI listens on this computer only.
+   - `--lan` opens it to the network. That exposes the students' PDFs and lets anyone on the network edit grades.
+2. **Calibrate on the first 5 submissions.** In the grades tab:
+   - accept or reject each AI suggestion
+   - remove any automatic comment you disagree with
+   - add any comment that is missing
+   - mark the group as checked
+
+   Then run `npm run calibrate -- ex1`. The comments at the top of its table have the most rejections:
+   - many rejected suggestions → tune `exercises/ex1/ai/review.md`
+   - many removed automatic comments → tune `exercises/ex1/reference/model.ts`
+
+   Re-grade afterwards:
+   - after a model change, run `npm run grade -- ex1`. The AI answers are cached.
+   - after a prompt change, run `npm run grade -- ex1 --refresh-ai`. That makes 33 Opus calls on your subscription. Re-check the suggestions you already accepted: a decision is stored by comment number, so it carries over to the new suggestion.
+3. **Decide the open questions:**
+   - the diesel fuel code (§1)
+   - three policy cases from the real run. Each is visible in the GUI with its review reason.
+     - A vehicle table that keeps the oil type as a column, with no oil-type table: MISSING_TABLE, −3.
+     - MISSING_TABLE (−3) on a submission whose statements are all unverified, because every identifier is in Hebrew.
+     - A stray Hebrew letter between two CREATE TABLEs, which the AI classified as a student error: DDL_ERRORS, −2.
+4. **Check the unverified tables by hand.** In 17 submissions, some tables could not be verified against the PDF. Most of these submissions use Hebrew identifiers.
+   - Those tables get no automatic deductions.
+   - Their review reason names them and lists `ממצאים אוטומטיים לבדיקה (לא נוכו)`: what the checks would have flagged.
+   - Confirm each against the PDF and add the comments by hand.
+5. **Sign off this document**, then freeze `comments/v1.ts` with a CHANGELOG entry.
+6. **Enter the grades in Moodle by hand.** Never use "Upload grading worksheet": it always notifies the students.
+   - In the GUI, open the "רשימה להזנה במודל" tab.
+   - In Moodle, open the Ex1 assignment → View all submissions, and turn on quick grading.
+   - Enter **one** student first. Set "Notify students: No" at the bottom of the page, then save.
+   - Check that the grade and the feedback appear, and that no notification went out.
+   - Then enter the rest, with "Notify students: No" on every save, in both courses.
+7. **A late or emailed submission:** put it in `manual-submissions/ex1/`, then run a full `npm run grade -- ex1`. `--student` refuses a new or replaced manual submission.
+8. **The one Word submission** is converted again on every full grade. Each full grade therefore makes 2 new AI calls, and its suggestions may change. Re-check its accepted suggestions after each full grade.
