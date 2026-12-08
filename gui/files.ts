@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
+import { SUBMISSION_ID } from '../grader/manifest';
 import { resultsDir, workDir } from '../grader/paths';
 import { exerciseParam, HttpError, type Router } from './http';
 
@@ -112,9 +113,6 @@ export function serveFrom(res: ServerResponse, root: string, rel: string, opts?:
   if (real !== realRoot && !real.startsWith(realRoot + path.sep)) throw new HttpError(404, 'הקובץ לא נמצא');
   serveFile(res, real, opts);
 }
-
-/** Student ids in `.work/<ex>/<id>/`: a Moodle submission id, or `m` plus digits for a hand-added one. */
-export const SUBMISSION_ID = /^m?\d{3,9}$/;
 
 const IMAGE_TYPES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 const TEXT_TYPES = new Set(['.json', '.txt', '.sql', '.csv', '.md', '.log']);

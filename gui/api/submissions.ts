@@ -2,13 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipelines } from '../../exercises/pipelines';
 import { lockedBy, tryLock } from '../../grader/lock';
-import { loadManifest } from '../../grader/manifest';
+import { loadManifest, SUBMISSION_ID } from '../../grader/manifest';
 import { loadRoster } from '../../grader/moodle/roster';
 import { setMembers } from '../../grader/moodle/set-members';
 import { workDir } from '../../grader/paths';
 import { PROCEDURE_C } from '../../grader/procedure-comments';
 import type { SubmissionDetails } from '../shared/submission';
-import { SUBMISSION_ID } from '../files';
 import { EXERCISE_BUSY, exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
 import type { Rebuilder } from '../rebuild';
 

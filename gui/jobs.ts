@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { exercises } from '../exercises/registry';
 import { busyMessage, lockedBy } from '../grader/lock';
+import { SUBMISSION_ID } from '../grader/manifest';
 import { DATA_ROOT, resultsDir, ROOT } from '../grader/paths';
 import type { EventHub, JobKind, JobSummary } from './events';
-import { SUBMISSION_ID } from './files';
 import { HttpError } from './http';
 
 /**

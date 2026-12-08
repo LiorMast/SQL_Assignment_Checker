@@ -140,9 +140,9 @@ test('manual folder replaces the moodle entry and adds MANUAL', () => {
   try {
     d.moodle('מדעי המחשב', 'דנה לדוגמה', '900001', { 'old.pdf': 'image-ddl.pdf' });
     d.manual('900001', { 'new.pdf': 'ddl.pdf' });
-    d.manual('213618283', { 'solo.zip': 'with-sql.zip' });
+    d.manual('000000018', { 'solo.zip': 'with-sql.zip' });
     const { submissions } = d.prepare();
-    expect(submissions.map((s) => s.id)).toEqual(['900001', 'm213618283']);
+    expect(submissions.map((s) => s.id)).toEqual(['900001', 'm000000018']);
     const [replaced, added] = submissions;
     expect(replaced.files).toEqual(expect.arrayContaining(['files/new.pdf']));
     expect(replaced.files).not.toContain('files/old.pdf');

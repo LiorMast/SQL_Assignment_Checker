@@ -786,6 +786,11 @@ test('a missing reference file: the review runs without it and its review.json s
   }
 });
 
+/** `npm run grade -- ex1 <args>` against the data root of `env`. */
+const gradeCli = (env: NodeJS.ProcessEnv, ...args: string[]) =>
+  spawnSync(process.execPath, ['--import', 'tsx', path.join(ROOT, 'grader', 'cli.ts'), 'ex1', ...args], { cwd: ROOT, encoding: 'utf8', env });
+const FULL_GRADE_FIRST = 'Run a full grade first (npm run grade -- ex1); AI answers are cached.';
+
 test('--skip-ai grades DDL and adds the AI-unavailable review', () => {
   test.setTimeout(180_000);
   const s = pipelineRoot();
@@ -794,7 +799,7 @@ test('--skip-ai grades DDL and adds the AI-unavailable review', () => {
     s.submission(id, mutate(['roadNo int primary key,', 'roadNo int not null unique,']), reviewAnswer());
     s.save();
     // No submissions folder: the CLI must not run prepare, since the student's work folder exists.
-    const cli = spawnSync(process.execPath, ['--import', 'tsx', path.join(ROOT, 'grader', 'cli.ts'), 'ex1', '--student', id, '--skip-ai'], { cwd: ROOT, encoding: 'utf8', env: s.env });
+    const cli = gradeCli(s.env, '--student', id, '--skip-ai');
     expect(cli.status, cli.stderr).toBe(0);
     expect(cli.stdout).toContain('Grading ex1: 1 submission(s)');
     expect(s.starts('extract')).toEqual([]);
@@ -803,6 +808,115 @@ test('--skip-ai grades DDL and adds the AI-unavailable review', () => {
     expect(r.id).toBe(id);
     expect(keys(r)).toEqual(['NO_PK']);
     expect(r.review).toContain(AI_REVIEW_UNAVAILABLE);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test.describe('--student re-grades one prepared submission and never prepares', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  const [A, B, GONE] = ['900401', '900402', '900403'];
+  let s: ReturnType<typeof pipelineRoot>;
+  /** What a refused run must leave as it was. */
+  const snapshot = () => ({
+    manifest: fs.readFileSync(s.work('manifest.json'), 'utf8'),
+    results: fs.readFileSync(path.join(s.root, 'results', 'ex1', 'results.json'), 'utf8'),
+    work: fs.readdirSync(s.work()).sort(),
+    artifacts: [A, B].map((id) => fs.readdirSync(s.work(id)).sort()),
+  });
+  const refused = (id: string) => {
+    const before = snapshot();
+    const cli = gradeCli(s.env, '--student', id);
+    expect(cli.status).toBe(1);
+    expect(cli.stderr).toContain(FULL_GRADE_FIRST);
+    expect(cli.stdout).not.toContain('Grading ex1');
+    expect(snapshot()).toEqual(before);
+  };
+
+  test.beforeAll(() => {
+    test.setTimeout(300_000);
+    s = pipelineRoot();
+    for (const id of [A, B, GONE]) s.submission(id, SCHEMA, reviewAnswer());
+    s.stages();
+    gradeIn(s.root, 3);
+    // A Moodle download is there: a prepare would run, and rebuild .work for everyone.
+    fs.mkdirSync(path.join(s.root, 'exercises', 'ex1', 'הגשות'), { recursive: true });
+  });
+  test.afterAll(() => s?.cleanup());
+
+  test('--student keeps the other submissions\' results and members', () => {
+    test.setTimeout(180_000);
+    const results = () => new Map((JSON.parse(fs.readFileSync(path.join(s.root, 'results', 'ex1', 'results.json'), 'utf8')) as StudentResult[]).map((r) => [r.id, r]));
+    const manifest = () => new Map((JSON.parse(fs.readFileSync(s.work('manifest.json'), 'utf8')) as Submission[]).map((x) => [x.id, x]));
+    const [before, subsBefore] = [results(), manifest()];
+    expect(before.get(B)!.students).toEqual([B]);
+    const cli = gradeCli(s.env, '--student', A);
+    expect(cli.status, cli.stderr).toBe(0);
+    expect(cli.stdout).toContain('Grading ex1: 1 submission(s)');
+    const [after, subsAfter] = [results(), manifest()];
+    expect([...after.keys()].sort()).toEqual([A, B, GONE]);
+    for (const id of [B, GONE]) {
+      expect(after.get(id)).toEqual(before.get(id));
+      expect(subsAfter.get(id)!.members).toEqual(subsBefore.get(id)!.members);
+      expect(fs.readdirSync(s.work(id))).toEqual(expect.arrayContaining(['extract.json', 'ddl-run.json', 'review.json']));
+    }
+  });
+
+  test('--student refuses a submission with no work folder', () => {
+    fs.rmSync(s.work(GONE), { recursive: true });
+    refused(GONE);
+    // A work folder the manifest doesn't list.
+    fs.mkdirSync(s.work('900404'));
+    refused('900404');
+  });
+
+  test('--student refuses when its manual folder is newer', () => {
+    const past = new Date(Date.now() - 60_000);
+    const manual = (folder: string) => {
+      fs.mkdirSync(path.join(s.root, 'manual-submissions', 'ex1', folder), { recursive: true });
+      fs.writeFileSync(path.join(s.root, 'manual-submissions', 'ex1', folder, 'new.pdf'), '%PDF-1.4 synthetic');
+    };
+    // A Moodle submission replaced by manual-submissions/ex1/<participant ID>/.
+    fs.utimesSync(s.work(A), past, past);
+    manual(A);
+    refused(A);
+    // A manual submission m<ID number> whose folder changed after the prepare.
+    const id = 'm000000018';
+    fs.mkdirSync(s.work(id));
+    fs.utimesSync(s.work(id), past, past);
+    fs.writeFileSync(s.work('manifest.json'), JSON.stringify([...JSON.parse(fs.readFileSync(s.work('manifest.json'), 'utf8')), { id, source: 'manual', manual: true }]));
+    manual('000000018');
+    refused(id);
+  });
+});
+
+test('an unknown argument stops the grade run before any work', () => {
+  const s = pipelineRoot();
+  try {
+    s.submission('900501', SCHEMA, reviewAnswer());
+    s.save();
+    const cli = gradeCli(s.env, '--student', '900501', '--no-such-option');
+    expect(cli.status).toBe(1);
+    expect(cli.stderr).toContain('--no-such-option');
+    expect(cli.stderr).toContain('Usage: npm run grade');
+    expect(cli.stdout).toBe('');
+    expect(fs.existsSync(s.work('900501', 'extract.json'))).toBe(false);
+    expect(fs.existsSync(path.join(s.root, 'results'))).toBe(false);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('Playwright failing without writing results is a failed grade run', () => {
+  const s = pipelineRoot();
+  try {
+    // An ungradable submission: no stage runs for it, so Playwright starts at once. It rejects 0 workers.
+    fs.mkdirSync(s.work('900601'), { recursive: true });
+    fs.writeFileSync(s.work('manifest.json'), JSON.stringify([{ id: '900601', source: 'x', error: 'לא נמצא מסמך הגשה' }]));
+    const cli = gradeCli(s.env, '--student', '900601', '--skip-ai', '--workers=0');
+    expect(cli.status).toBe(1);
+    expect(cli.stderr).toContain('The grade run produced no results');
   } finally {
     s.cleanup();
   }
