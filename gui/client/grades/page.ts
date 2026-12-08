@@ -8,7 +8,7 @@ import { api, ApiError } from '../api';
 import { el, fmt, icon, loading as loadingLine, num, plural, scheduleRender, setBusy, swap, toast } from '../dom';
 import { onEvent } from '../events';
 import { createDocView } from '../doc/view';
-import { announceFocus } from '../focus';
+import { announceFocus, followTarget } from '../focus';
 import { groupBody, REVIEW, type GroupBodyDeps } from './group-body';
 import { GradesModel, type GroupView } from './model';
 import { createPool } from './pool';
@@ -438,6 +438,13 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     shown: (n) => announceFocus(exercise, n),
   });
   listArea.after(doc.element);
+  // The tablet app follows the PC's group (gui/client/focus.ts): shown in this tab, unless it is another exercise's.
+  followTarget((f) => {
+    if (f.exercise !== exercise) return false;
+    if (ui.view === 'doc') doc.follow(f.group);
+    else setView('doc', f.group);
+    return true;
+  });
 
   /** Switches between the list and the document view (of `name`, else the open row's group, else the first one listed). */
   function setView(view: 'list' | 'doc', name?: string): void {
@@ -630,6 +637,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     reload: () => void sync.reload(),
     dispose() {
       disposed = true;
+      followTarget(undefined);
       doc.dispose();
       root.closest('main')?.classList.remove('doc-mode');
       window.removeEventListener('keydown', onKey);

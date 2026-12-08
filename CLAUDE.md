@@ -63,6 +63,7 @@ A lock (`grader/lock.ts`) keeps a grade run and the GUI's jobs from running at t
 **GUI (`gui/`).**
 - `server.ts` is a plain `node:http` server. Every request passes `checkRequest` in `http.ts`: a Host header check, plus an `X-Grader` header on requests that change data.
 - `--lan` (or `--https`) also serves HTTPS on port+1 for the tablet app (`gui/tls.ts`: a local CA in `.cache/tls/`, limited to private IPv4 addresses and `localhost`; the server certificate is reissued on every start). Plain HTTP stays as it is for the PC.
+- The tablet app (`?app=1`) follows the group opened on the PC (`gui/api/focus.ts`, `gui/client/focus.ts`). It never moves in the middle of a stroke or while a field is being typed in.
 - Routes are registered per area in `gui/api/*.ts`. Pages get live updates over SSE (`events.ts`).
 - Long steps (grade, report, selftest) run as child processes through `jobs.ts`, from an allowlisted argv, with no shell.
 - The grades tab's document view (`gui/client/doc/`, API in `gui/api/doc.ts`) shows a submission's pages as PNGs rendered by poppler, with AI pins, ink, boxes and an annotated-PDF export. Its tablet buttons (`gui/tablet.ts`) push the clean PDF to Samsung Notes over adb and pull the handwritten copy back: connect by USB debugging, or pair wireless debugging once with `adb pair` / `adb connect`. Tests use `gui/fake-adb.ts` through `GRADER_ADB_BIN`.

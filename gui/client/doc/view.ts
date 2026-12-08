@@ -4,7 +4,9 @@
 // which would rebuild the tab).
 import { INK_COLORS, type DeviceState, type DocInfo, type Layer, type Mark } from '../../shared/doc';
 import { api, ApiError } from '../api';
+import { isApp } from '../app-mode';
 import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
+import { followEnabled, setFollow } from '../focus';
 import { groupBody, type GroupBodyDeps } from '../grades/group-body';
 import type { GroupView } from '../grades/model';
 import { MarksStore, newMarkId } from './marks-store';
@@ -28,6 +30,11 @@ export interface DocView {
   element: HTMLElement;
   /** Shows that group (loads its submission's pages) and puts it in the address. */
   show(name: string): void;
+  /**
+   * Shows that group for the tablet app following the PC: now, or once no gesture is in progress and no field of the
+   * panel is being typed in. The latest call wins.
+   */
+  follow(name: string): void;
   /** After a change of the model: the panel and the pins. */
   redraw(): void;
   /** A submission's marks changed (another device, or the tablet). */
@@ -66,6 +73,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   let card: HTMLElement | undefined;
   /** adb's state is asked when the view first shows a group (and again after a tablet action fails). */
   let deviceChecked = false;
+  /** The group to follow to once the view is idle. */
+  let pendingFollow: string | undefined;
 
   const group = (): GroupView | undefined => (name ? model.view.byName.get(name) : undefined);
   const neighbours = () => {
@@ -84,6 +93,12 @@ export function createDocView(deps: DocViewDeps): DocView {
   const zoomFit = button('zoom-fit', 'התאמה לרוחב', () => setZoom(1), ['100%']);
   const zoomIn = button('zoom-in', 'הגדלה', () => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)]), ['+']);
   const panelToggle = button('doc-panel', 'הערות הקבוצה', () => element.classList.toggle('panel-open'), ['הערות']);
+  const followToggle = isApp()
+    ? button('follow-pc', 'מעקב אחרי המחשב', () => {
+        setFollow(!followEnabled());
+        drawFollow();
+      })
+    : null;
   const toolButtons = TOOLS.map(([k, text, label]) => button(`tool-${k}`, label, () => setTool(k), [text]));
   const swatches = INK_COLORS.map((c, i) =>
     el('button', { class: 'swatch', type: 'button', 'data-k': `color-${i}`, 'aria-label': `צבע ${COLOR_NAMES[i]}`, title: COLOR_NAMES[i], style: `--swatch: ${c}`, onclick: () => setColor(c) }),
@@ -98,7 +113,7 @@ export function createDocView(deps: DocViewDeps): DocView {
   const dropButton = button('tablet-drop', 'מחיקת עותק הטאבלט', () => void tabletDrop(), [icon('trash')]);
   const tablet = el('div', { class: 'doc-tablet', hidden: true }, pushButton, pullButton, layers, dropButton);
   const exportButton = button('export', 'ייצוא PDF מוער לסטודנט (העמודים עם ההערות, והמשוב בסוף)', () => void exportPdf(), [icon('download'), 'ייצוא PDF מוער']);
-  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, panelToggle);
+  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, followToggle, panelToggle);
   let side: HTMLElement = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' });
   const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
 
@@ -110,6 +125,26 @@ export function createDocView(deps: DocViewDeps): DocView {
     closeCard();
     closePicker();
   }
+  function drawFollow(): void {
+    followToggle?.setAttribute('aria-pressed', String(followEnabled()));
+  }
+  drawFollow();
+
+  /** A field of the panel has the focus (a note or a detail being written). */
+  const typing = () => {
+    const active = document.activeElement;
+    return !!active && side.contains(active) && active.matches('input, textarea, [contenteditable]:not([contenteditable="false"])');
+  };
+  /** Follows to the pending group, unless the grader is in the middle of something. */
+  function followNow(): void {
+    if (!pendingFollow || marking.busy() || typing()) return;
+    const target = pendingFollow;
+    pendingFollow = undefined;
+    if (target !== name) view.show(target);
+  }
+  // Leaving a field of the panel (the check waits for the focus to land: a redraw puts it back on the same field).
+  element.addEventListener('focusout', () => setTimeout(followNow, 0));
+
   function setColor(c: string): void {
     color = c;
     swatches.forEach((s, i) => s.setAttribute('aria-pressed', String(INK_COLORS[i] === c)));
@@ -268,7 +303,7 @@ export function createDocView(deps: DocViewDeps): DocView {
     });
   }
 
-  const detachTools = attachTools(pages, {
+  const marking = attachTools(pages, {
     tool: () => tool,
     color: () => color,
     onPinAt: (at, screen) =>
@@ -285,6 +320,7 @@ export function createDocView(deps: DocViewDeps): DocView {
       if (stored?.kind === 'pin') void store?.update({ ...stored, ...to });
       else void store?.add({ id: newMarkId(), kind: 'pin', ...to, no: pin.no });
     },
+    onIdle: () => followNow(),
   });
 
   // ---------- the pin's card
@@ -410,6 +446,12 @@ export function createDocView(deps: DocViewDeps): DocView {
       side = nextSide;
       drawPins();
     },
+    follow(target) {
+      pendingFollow = target;
+      closeCard();
+      closePicker();
+      followNow();
+    },
     onMarksChanged(id) {
       if (group()?.r.id === id) void store?.reload();
     },
@@ -419,7 +461,8 @@ export function createDocView(deps: DocViewDeps): DocView {
       store = undefined;
       closeCard();
       closePicker();
-      detachTools();
+      pendingFollow = undefined;
+      marking.detach();
     },
   };
   setTool('pin');

@@ -2,8 +2,12 @@
  * The control panel's browser entry: the top bar (navigation plus a slot for the running job) and a
  * hash router over the page table below. Pages live in gui/client/pages/ and are added to ROUTES.
  */
+import type { Focus } from '../shared/focus';
+import type { ExerciseOverview } from '../status';
+import { api } from './api';
 import { startAppMode } from './app-mode';
 import { $, el } from './dom';
+import { startFollowing } from './focus';
 import { startJobIndicator } from './job-indicator';
 import { exercisePage as renderExercise } from './pages/exercise';
 import { semesterPage } from './pages/semester';
@@ -32,6 +36,17 @@ const exercisePage: Page = (main, { ex, tab, group, view }) => {
   return result === false ? notFound(main, {}) : result;
 };
 
+/** The app's start page (the manifest's start_url): the PC's group, else the first exercise's grades. */
+const tabletPage: Page = async () => {
+  const { focus } = await api<{ focus: Focus | null }>('GET', '/api/focus');
+  if (focus) {
+    location.replace(`#/ex/${encodeURIComponent(focus.exercise)}/grades/${encodeURIComponent(focus.group)}/doc`);
+    return;
+  }
+  const { exercises } = await api<{ exercises: ExerciseOverview[] }>('GET', '/api/overview');
+  location.replace(exercises[0] ? `#/ex/${encodeURIComponent(exercises[0].key)}/grades` : '#/');
+};
+
 interface Route {
   pattern: string;
   section: Section;
@@ -47,6 +62,7 @@ const ROUTES: Route[] = [
   // #/ex/<ex>/grades/<group>/doc: the grades tab's document view.
   { pattern: '/ex/:ex/:tab/:group/:view', section: 'semester', page: exercisePage },
   { pattern: '/settings', section: 'settings', page: settingsPage },
+  { pattern: '/tablet', section: 'semester', page: tabletPage },
 ];
 
 function matchRoute(hash: string): { route?: Route; params: Record<string, string> } {
@@ -122,4 +138,5 @@ document.body.append(topBar(), el('main', { id: 'main', class: 'wrap' }));
 window.addEventListener('hashchange', render);
 startJobIndicator();
 startAppMode();
+startFollowing();
 render();

@@ -4,11 +4,18 @@ import type { GuiEvent } from '../events';
 type Listener = (event: GuiEvent) => void;
 
 const listeners = new Map<GuiEvent['type'], Set<Listener>>();
+const reconnectListeners = new Set<() => void>();
 let source: EventSource | undefined;
+let opened = false;
 
 function connect(): void {
   // The browser reconnects by itself (the server sends `retry: 2000`).
   source = new EventSource('/api/events');
+  source.onopen = () => {
+    // Events sent while the stream was down were missed: listeners catch up.
+    if (opened) for (const fn of [...reconnectListeners]) fn();
+    opened = true;
+  };
   source.onmessage = (message) => {
     let event: GuiEvent;
     try {
@@ -27,4 +34,11 @@ export function onEvent<T extends GuiEvent['type']>(type: T, fn: (event: Extract
   listeners.set(type, set);
   set.add(fn as Listener);
   return () => set.delete(fn as Listener);
+}
+
+/** `fn` runs each time the event stream opens again after a drop (not on the first open). Returns the unsubscribe. */
+export function onReconnect(fn: () => void): () => void {
+  if (!source) connect();
+  reconnectListeners.add(fn);
+  return () => reconnectListeners.delete(fn);
 }

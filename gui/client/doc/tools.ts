@@ -15,6 +15,14 @@ export interface ToolOptions {
   onInk(ink: Omit<InkMark, 'id' | 'kind'>): void;
   onErase(markId: string): void;
   onPinMove(pin: PinView, to: { page: number; x: number; y: number }): void;
+  /** The last gesture ended: nothing is being drawn, dragged or scrolled. */
+  onIdle(): void;
+}
+
+export interface ToolsHandle {
+  detach(): void;
+  /** A gesture is in progress. */
+  busy(): boolean;
 }
 
 /** A stroke's width, as a fraction of the page width. */
@@ -41,10 +49,13 @@ type Gesture =
   | { kind: 'box'; page: number; x0: number; y0: number; x: number; y: number; rect: SVGRectElement }
   | { kind: 'erase'; erased: Set<string> };
 
-/** Listens on the pages; returns what stops it. */
-export function attachTools(pages: PagesView, opts: ToolOptions): () => void {
+/** Listens on the pages; returns what stops it and whether a gesture is in progress. */
+export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
   const root = pages.element;
   const gestures = new Map<number, Gesture>();
+  const idleCheck = () => {
+    if (!gestures.size) opts.onIdle();
+  };
 
   const capture = (e: PointerEvent) => {
     try {
@@ -139,7 +150,10 @@ export function attachTools(pages: PagesView, opts: ToolOptions): () => void {
         g.y = e.clientY;
         return;
       case 'tap':
-        if (moved(g, e) > TAP) gestures.delete(e.pointerId);
+        if (moved(g, e) > TAP) {
+          gestures.delete(e.pointerId);
+          idleCheck();
+        }
         return;
       case 'pin':
         if (!g.dragging && moved(g, e) > TAP) {
@@ -176,6 +190,12 @@ export function attachTools(pages: PagesView, opts: ToolOptions): () => void {
     const g = gestures.get(e.pointerId);
     if (!g) return;
     gestures.delete(e.pointerId);
+    finish(g, e);
+    idleCheck();
+  }
+
+  /** Hands over what a gesture made, at the pointer's release. */
+  function finish(g: Gesture, e: PointerEvent): void {
     switch (g.kind) {
       case 'tap': {
         const hit = pages.pageAt(e.clientX, e.clientY);
@@ -211,17 +231,21 @@ export function attachTools(pages: PagesView, opts: ToolOptions): () => void {
     if (g?.kind === 'ink') g.line.remove();
     if (g?.kind === 'box') g.rect.remove();
     if (g?.kind === 'pin') g.button.style.translate = '';
+    if (g) idleCheck();
   }
 
   root.addEventListener('pointerdown', down);
   root.addEventListener('pointermove', move);
   root.addEventListener('pointerup', up);
   root.addEventListener('pointercancel', cancel);
-  return () => {
-    root.removeEventListener('pointerdown', down);
-    root.removeEventListener('pointermove', move);
-    root.removeEventListener('pointerup', up);
-    root.removeEventListener('pointercancel', cancel);
+  return {
+    detach() {
+      root.removeEventListener('pointerdown', down);
+      root.removeEventListener('pointermove', move);
+      root.removeEventListener('pointerup', up);
+      root.removeEventListener('pointercancel', cancel);
+    },
+    busy: () => gestures.size > 0,
   };
 }
 
