@@ -23,6 +23,13 @@ export interface PagesView {
   pageBox(page: number): DOMRect | undefined;
   /** A page's layer for what is being drawn right now (viewBox 0 0 1 1, not touched by setMarks). */
   live(page: number): SVGSVGElement | undefined;
+  /**
+   * A canvas over the page for the pen stroke being drawn: low latency (a desynchronized context where the browser
+   * allows it), sized to the page's box in device pixels. Made on first use.
+   */
+  inkCanvas(page: number): CanvasRenderingContext2D | undefined;
+  /** Blanks the page's ink canvas. */
+  clearInk(page: number): void;
   /** The ink stroke within `tolerance` px of a screen point (the nearest), else a box containing it. */
   markAt(clientX: number, clientY: number, tolerance: number): string | undefined;
   /** The pin a pin button shows. */
@@ -53,7 +60,7 @@ export function pinsFor(g: GroupView, info: DocInfo, marks: Mark[]): PinView[] {
 export function createPagesView(): PagesView {
   const sheet = el('div', { class: 'doc-sheet' });
   const element = el('div', { class: 'doc-pages', tabindex: '-1' }, sheet);
-  let pageNodes: { page: DocPage; node: HTMLElement; svg: SVGSVGElement; live: SVGSVGElement; pins: HTMLElement }[] = [];
+  let pageNodes: { page: DocPage; node: HTMLElement; svg: SVGSVGElement; live: SVGSVGElement; pins: HTMLElement; ink?: HTMLCanvasElement }[] = [];
   let shown: Mark[] = [];
   const pinOf = new WeakMap<Element, PinView>();
   const svg = (cls: string, viewBox: string) => {
@@ -142,6 +149,28 @@ export function createPagesView(): PagesView {
     },
     pageBox: (page) => nodeOf(page)?.node.getBoundingClientRect(),
     live: (page) => nodeOf(page)?.live,
+    inkCanvas(page) {
+      const p = nodeOf(page);
+      if (!p) return undefined;
+      if (!p.ink) {
+        p.ink = document.createElement('canvas');
+        p.ink.className = 'doc-ink';
+        p.node.insertBefore(p.ink, p.pins);
+      }
+      const r = p.node.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const width = Math.round(r.width * dpr);
+      const height = Math.round(r.height * dpr);
+      if (p.ink.width !== width || p.ink.height !== height) {
+        p.ink.width = width;
+        p.ink.height = height;
+      }
+      return p.ink.getContext('2d', { desynchronized: true }) ?? p.ink.getContext('2d') ?? undefined;
+    },
+    clearInk(page) {
+      const canvas = nodeOf(page)?.ink;
+      canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    },
     markAt(clientX, clientY, tolerance) {
       const hit = view.pageAt(clientX, clientY);
       const r = hit && view.pageBox(hit.page);

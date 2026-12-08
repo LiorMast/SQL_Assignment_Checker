@@ -433,4 +433,72 @@ test.describe('document view', () => {
     await expect.poll(() => marks()?.marks.filter((m) => m.kind === 'pin' && m.no === no('MISSING_FK')).length).toBe(2);
     await expect(docView(page).locator(`.pin[data-no="${no('MISSING_FK')}"]`)).toHaveCount(2);
   });
+
+  /** The sum of alpha over the ink canvas of page `n` (0 when it is blank or missing); `x0..x1` limits it to columns (fractions of the page). */
+  const inkAlpha = (page: Page, n: number, x0 = 0, x1 = 1) =>
+    page.evaluate(
+      ({ n, x0, x1 }) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(`.doc-view .doc-page[data-page="${n}"] canvas.doc-ink`);
+        if (!canvas || !canvas.width) return 0;
+        const left = Math.floor(canvas.width * x0);
+        const width = Math.max(1, Math.floor(canvas.width * (x1 - x0)));
+        const data = canvas.getContext('2d')!.getImageData(left, 0, width, canvas.height).data;
+        let sum = 0;
+        for (let i = 3; i < data.length; i += 4) sum += data[i];
+        return sum;
+      },
+      { n, x0, x1 },
+    );
+
+  test('a pen stroke is drawn on a low-latency canvas and saved as before', async ({ page }, info) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __contextOptions: unknown[] };
+      w.__contextOptions = [];
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, options?: unknown) {
+        w.__contextOptions.push(options);
+        return (original as (t: string, o?: unknown) => RenderingContext | null).call(this, type, options);
+      } as typeof original;
+    });
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    const points = await line(page, 1, [0.2, 0.3], [0.6, 0.35]);
+    await stroke(page, 'pen', points, { up: false });
+    expect(await page.evaluate(() => (window as unknown as { __contextOptions: unknown[] }).__contextOptions)).toContainEqual({ desynchronized: true });
+    expect(await inkAlpha(page, 1)).toBeGreaterThan(0);
+    await expect(docView(page).locator('.doc-live polyline')).toHaveCount(0);
+    await page.evaluate((p) => {
+      (document.elementFromPoint(p.x, p.y) ?? document.body).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, pointerType: 'pen', isPrimary: true, clientX: p.x, clientY: p.y }));
+    }, points[points.length - 1]);
+    await expect.poll(() => marks()?.marks.filter((m) => m.kind === 'ink').length).toBe(1);
+    expect(await inkAlpha(page, 1)).toBe(0);
+    await expect(docView(page).locator('.doc-page[data-page="1"] .doc-overlay g.ink')).toHaveCount(1);
+  });
+
+  test('predicted points are drawn but not saved', async ({ page }, info) => {
+    await page.addInitScript(() => {
+      PointerEvent.prototype.getPredictedEvents = function (this: PointerEvent) {
+        return [new PointerEvent('pointermove', { clientX: this.clientX + 200, clientY: this.clientY, pointerType: 'pen', pressure: 0.6 })];
+      };
+    });
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    const points = await line(page, 1, [0.2, 0.5], [0.4, 0.5]);
+    await stroke(page, 'pen', points, { up: false });
+    // The tail through the prediction (200 px past the last point) is painted beyond the real line's end.
+    const box = (await docView(page).locator('.doc-page[data-page="1"]').boundingBox())!;
+    const past = 0.4 + 100 / box.width;
+    expect(await inkAlpha(page, 1, past - 0.01, past + 0.01)).toBeGreaterThan(0);
+    await page.evaluate((p) => {
+      (document.elementFromPoint(p.x, p.y) ?? document.body).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, pointerType: 'pen', isPrimary: true, clientX: p.x, clientY: p.y }));
+    }, points[points.length - 1]);
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    const ink = marks()!.marks[0];
+    if (ink.kind !== 'ink') throw new Error('not ink');
+    const xs = ink.points.filter((_, i) => i % 3 === 0);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0.19);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(0.41);
+  });
 });

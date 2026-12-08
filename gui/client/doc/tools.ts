@@ -1,6 +1,7 @@
 // The document view's marking tools: pointer input on the pages. A pen or a mouse draws; a finger scrolls (while a
 // drawing tool is active the sheet takes no native touch gestures, so the scrolling is done here). The S Pen's side
-// button erases. What is being drawn shows on the page's live layer until it is handed over.
+// button erases. What is being drawn shows on the page's live layer until it is handed over; a pen stroke draws on a
+// low-latency canvas instead, with a tail through the browser's predicted points (drawn, never saved).
 import type { BoxMark, InkMark } from '../../shared/doc';
 import type { PagesView, PinView } from './pages';
 
@@ -45,7 +46,7 @@ type Gesture =
   | { kind: 'scroll'; x: number; y: number }
   | { kind: 'tap'; x: number; y: number }
   | { kind: 'pin'; x: number; y: number; cx: number; cy: number; pin: PinView; button: HTMLElement; dragging: boolean }
-  | { kind: 'ink'; page: number; points: number[]; line: SVGPolylineElement; path: string }
+  | { kind: 'ink'; page: number; points: number[]; ctx: CanvasRenderingContext2D }
   | { kind: 'box'; page: number; x0: number; y0: number; x: number; y: number; rect: SVGRectElement }
   | { kind: 'erase'; erased: Set<string> };
 
@@ -72,8 +73,9 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
     const list = e.getCoalescedEvents?.();
     return list?.length ? list : [e];
   };
-  const shape = <K extends 'polyline' | 'rect'>(page: number, tag: K, attrs: Record<string, string>): SVGElementTagNameMap[K] => {
-    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  /** A box being dragged, on the page's live layer. */
+  const liveRect = (page: number, attrs: Record<string, string>): SVGRectElement => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
     pages.live(page)!.append(node);
     return node;
@@ -125,11 +127,13 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
     } else if (!hit) {
       return;
     } else if (tool === 'pen') {
-      const path = `${hit.x},${hit.y}`;
-      const line = shape(hit.page, 'polyline', { points: path, fill: 'none', stroke: opts.color(), 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' });
-      gestures.set(e.pointerId, { kind: 'ink', page: hit.page, points: [hit.x, hit.y, e.pressure || 0.5], line, path });
+      const ctx = pages.inkCanvas(hit.page);
+      if (!ctx) return;
+      const points = [hit.x, hit.y, e.pressure || 0.5];
+      gestures.set(e.pointerId, { kind: 'ink', page: hit.page, points, ctx });
+      paintInk(ctx, points, opts.color());
     } else {
-      const rect = shape(hit.page, 'rect', { x: String(hit.x), y: String(hit.y), width: '0', height: '0', class: 'live-box', 'vector-effect': 'non-scaling-stroke' });
+      const rect = liveRect(hit.page, { x: String(hit.x), y: String(hit.y), width: '0', height: '0', class: 'live-box', 'vector-effect': 'non-scaling-stroke' });
       gestures.set(e.pointerId, { kind: 'box', page: hit.page, x0: hit.x, y0: hit.y, x: hit.x, y: hit.y, rect });
     }
     for (const [id, other] of gestures) if (other.kind === 'scroll') gestures.delete(id); // a palm that landed first
@@ -162,14 +166,19 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
         }
         if (g.dragging) g.button.style.translate = `${e.clientX - g.x}px ${e.clientY - g.y}px`;
         return;
-      case 'ink':
+      case 'ink': {
         for (const c of coalesced(e)) {
           const f = fraction(g.page, c);
           g.points.push(f.x, f.y, c.pressure || 0.5);
-          g.path += ` ${f.x},${f.y}`;
         }
-        g.line.setAttribute('points', g.path);
+        const last = g.points[g.points.length - 1];
+        const tail = (e.getPredictedEvents?.() ?? []).flatMap((c) => {
+          const f = fraction(g.page, c);
+          return [f.x, f.y, c.pressure || last];
+        });
+        paintInk(g.ctx, tail.length ? [...g.points, ...tail] : g.points, opts.color());
         return;
+      }
       case 'box': {
         const f = fraction(g.page, e);
         g.x = f.x;
@@ -211,7 +220,7 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
         return;
       }
       case 'ink': {
-        g.line.remove();
+        pages.clearInk(g.page);
         const points = simplify(g.points);
         if (points.length) opts.onInk({ page: g.page, color: opts.color(), width: INK_WIDTH, points });
         return;
@@ -228,7 +237,7 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
   function cancel(e: PointerEvent): void {
     const g = gestures.get(e.pointerId);
     gestures.delete(e.pointerId);
-    if (g?.kind === 'ink') g.line.remove();
+    if (g?.kind === 'ink') pages.clearInk(g.page);
     if (g?.kind === 'box') g.rect.remove();
     if (g?.kind === 'pin') g.button.style.translate = '';
     if (g) idleCheck();
@@ -247,6 +256,26 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
     },
     busy: () => gestures.size > 0,
   };
+}
+
+/**
+ * Draws a stroke (x, y, pressure triples, fractions of the page) on a blank canvas. Each segment's width follows the
+ * pressure as the saved stroke's does (shared/doc.ts inkSvg), so the line does not change when it is handed over.
+ */
+function paintInk(ctx: CanvasRenderingContext2D, p: number[], color: string): void {
+  const { width: W, height: H } = ctx.canvas;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  const segment = (a: number, b: number) => {
+    ctx.lineWidth = INK_WIDTH * W * (0.4 + (p[a + 2] + p[b + 2]) / 2);
+    ctx.beginPath();
+    ctx.moveTo(p[a] * W, p[a + 1] * H);
+    ctx.lineTo(p[b] * W, p[b + 1] * H);
+    ctx.stroke();
+  };
+  if (p.length === 3) segment(0, 0);
+  for (let i = 3; i < p.length; i += 3) segment(i - 3, i);
 }
 
 /** Drops points too near the one before, rounds to 4 decimals and caps the length. */
