@@ -281,6 +281,28 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     expect(r.review.join('\n')).toContain('tblRoad – סוג כביש');
   });
 
+  test('a compare CHECK on columns the rule can\'t match goes to review, not MISSING_CHECK', async ({}, info) => {
+    const run = runSql(
+      'compare',
+      mutate(
+        ['startDate datetime not null default getdate(),\nEndDate datetime,', 'departureTime datetime not null default getdate(),\narrivalTime datetime,'],
+        ['check ((startDate<EndDate) or EndDate is null)', 'check (arrivalTime > departureTime)'],
+      ),
+    );
+    allRan(run);
+    const r = check(info, run);
+    expect(keys(r)).toEqual([]);
+    expect(r.review.join('\n')).toMatch(/מועד התחלה לפני מועד סיום.*tblTrip/);
+  });
+
+  test('an enum CHECK written as LIKE \'[A-D]\' goes to review, not MISSING_CHECK', async ({}, info) => {
+    const run = runSql('like', mutate(["licenseType char(1) check (licenseType in('A', 'B', 'C', 'D')),\ndateOfbirth", "licenseType char(1) check (licenseType like '[A-D]'),\ndateOfbirth"]));
+    allRan(run);
+    const r = check(info, run);
+    expect(keys(r)).toEqual([]);
+    expect(r.review.join('\n')).toContain('tblDriver – סוג רישיון');
+  });
+
   test('ISA as subtype tables only (no Vehicle table) → []', async ({}, info) => {
     const vehicleColumns = [
       'manufactureYear smallint check (manufactureYear>1950),',

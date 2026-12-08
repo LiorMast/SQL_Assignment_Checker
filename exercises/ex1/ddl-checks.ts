@@ -210,8 +210,8 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
     }
     const status = enforcement(rule, t);
     if (status === 'missing') unenforced.push(`${t.name} – ${rule.title}`);
-    if (status === 'other-values') g.review(`רשימת הערכים המותרים (${t.name} – ${rule.title}) שונה מהצפוי – יש לבדוק ידנית`);
-    if (status === 'no-column') g.review(`לא נמצאה עמודה של "${rule.title}" בטבלה ${t.name}, ואף CHECK בה אינו מכיל את הערכים – יש לבדוק ידנית`);
+    if (status === 'other-values') g.review(`ה-CHECK (${t.name} – ${rule.title}) שונה מהצפוי או שלא זוהו בו הערכים – יש לבדוק ידנית`);
+    if (status === 'no-column') g.review(`לא נמצאה עמודה של "${rule.title}" בטבלה ${t.name}, ולא זוהה בה CHECK שאוכף אותו – יש לבדוק ידנית`);
   }
   if (unenforced.length) g.flag(C.MISSING_CHECK, unenforced.join(', '), { times: unenforced.length });
 
@@ -248,24 +248,27 @@ function holds(rule: ValueRule, definitions: string[]): boolean {
 /**
  * Whether the table enforces the rule, by its CHECK definitions as SQL Server stores them ("([severity]>=(1) AND …)").
  * - enum: CHECKs on the column with at least two of the listed values, or a foreign key on the column (a lookup
- *   table). CHECKs on the column with other values are 'other-values' (for the grader to judge).
+ *   table).
  * - range: CHECKs on the column with both bounds.
  * - compare: one CHECK that mentions both columns.
- * When no column matches an enum's or range's pattern, one CHECK of the table that holds the values or the bounds
- * counts; otherwise it is 'no-column' (for the grader to judge).
+ * Only a rule this check can read is 'missing': a column that matches with no CHECK (or FK) on it, or two compare
+ * columns that match with no CHECK on both. CHECKs on the column that don't hold the values or bounds (other values,
+ * LIKE '[A-D]', one bound) are 'other-values'. When a column doesn't match the pattern, one CHECK of the table that
+ * holds an enum's values or a range's bounds counts, and otherwise it is 'no-column', as it is for a compare rule
+ * whose columns don't match. Both are for the grader to judge.
  */
 function enforcement(rule: Exclude<Rule, { kind: 'identity' }>, t: Table): 'enforced' | 'missing' | 'other-values' | 'no-column' {
   const columns = (re: RegExp) => t.columns.filter((c) => re.test(c.name)).map((c) => c.name);
   const mentions = (definition: string, cols: string[]) => cols.some((c) => definition.toLowerCase().includes(`[${c.toLowerCase()}]`));
   if (rule.kind === 'compare') {
     const [a, b] = rule.columns.map(columns);
+    if (!a.length || !b.length) return 'no-column';
     return t.checks.some((d) => mentions(d, a) && mentions(d, b)) ? 'enforced' : 'missing';
   }
   const cols = columns(rule.column);
   if (!cols.length) return t.checks.some((d) => holds(rule, [d])) ? 'enforced' : 'no-column';
   const definitions = t.checks.filter((d) => mentions(d, cols));
   if (holds(rule, definitions)) return 'enforced';
-  if (rule.kind === 'range') return 'missing';
   if (t.fks.some((fk) => fk.columns.some((c) => cols.some((col) => same(col, c))))) return 'enforced';
-  return valuesIn(definitions).size >= 2 ? 'other-values' : 'missing';
+  return definitions.length ? 'other-values' : 'missing';
 }

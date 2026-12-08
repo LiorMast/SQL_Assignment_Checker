@@ -98,9 +98,10 @@ How the values are compared:
 - Case, spaces and punctuation are ignored, so `Tel-Aviv` equals `tel aviv`.
 - English and Hebrew values both count.
 - The one-letter codes are the reference's own codes.
-- An enum also counts as enforced by a foreign key on the column (a lookup table instead of a CHECK).
-- If no column of the table matches an enum's or a range's pattern (the student named it differently), one CHECK anywhere in the table that holds ≥ 2 of the values, or both bounds, counts as enforced. Otherwise you get a review reason naming the rule, not MISSING_CHECK.
-- If a CHECK on the column lists ≥ 2 values that are not in the list (other codes), no points are taken. You get a review reason instead, to judge it by hand.
+- An enum or a range also counts as enforced by a foreign key on the column (a lookup table instead of a CHECK).
+- If no column of the table matches an enum's or a range's pattern (the student named it differently), one CHECK anywhere in the table that holds ≥ 2 of the values, or both bounds, counts as enforced. Otherwise you get a review reason naming the rule, not MISSING_CHECK. The same goes for a compare rule when either of its columns has no match (`arrivalTime > departureTime`).
+- If the column has a CHECK that doesn't hold the values or the bounds (other codes, `LIKE '[A-D]'`, one bound only), no points are taken. You get a review reason instead, to judge it by hand.
+- MISSING_CHECK is deducted only when the check can read the rule: a matching column with no CHECK (or foreign key) on it, or two matching compare columns with no CHECK that mentions both.
 
 ### Failed statements, missing input and OCR (how the DDL checks treat them)
 
