@@ -1,0 +1,244 @@
+// The document view's marking tools: pointer input on the pages. A pen or a mouse draws; a finger scrolls (while a
+// drawing tool is active the sheet takes no native touch gestures, so the scrolling is done here). The S Pen's side
+// button erases. What is being drawn shows on the page's live layer until it is handed over.
+import type { BoxMark, InkMark } from '../../shared/doc';
+import type { PagesView, PinView } from './pages';
+
+export type Tool = 'pin' | 'box' | 'pen' | 'eraser';
+
+export interface ToolOptions {
+  tool(): Tool;
+  color(): string;
+  /** A tap with the pin tool. */
+  onPinAt(at: { page: number; x: number; y: number }, screen: DOMRect): void;
+  onBox(box: Omit<BoxMark, 'id' | 'kind' | 'no'>, screen: DOMRect): void;
+  onInk(ink: Omit<InkMark, 'id' | 'kind'>): void;
+  onErase(markId: string): void;
+  onPinMove(pin: PinView, to: { page: number; x: number; y: number }): void;
+}
+
+/** A stroke's width, as a fraction of the page width. */
+export const INK_WIDTH = 0.003;
+/** px: a pointer that moved less is a tap. */
+const TAP = 10;
+/** px: how near a stroke the eraser takes it. */
+const ERASE_REACH = 12;
+/** A point nearer than this (fraction of the page) to the one before is dropped. */
+const MIN_STEP = 0.002;
+const MAX_POINTS = 10_000;
+/** A box smaller than this (fraction of the page) is a slip, not a box. */
+const MIN_BOX = 0.005;
+
+const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
+const clamp = (n: number) => Math.min(1, Math.max(0, n));
+const moved = (a: { x: number; y: number }, e: PointerEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y);
+
+type Gesture =
+  | { kind: 'scroll'; x: number; y: number }
+  | { kind: 'tap'; x: number; y: number }
+  | { kind: 'pin'; x: number; y: number; cx: number; cy: number; pin: PinView; button: HTMLElement; dragging: boolean }
+  | { kind: 'ink'; page: number; points: number[]; line: SVGPolylineElement; path: string }
+  | { kind: 'box'; page: number; x0: number; y0: number; x: number; y: number; rect: SVGRectElement }
+  | { kind: 'erase'; erased: Set<string> };
+
+/** Listens on the pages; returns what stops it. */
+export function attachTools(pages: PagesView, opts: ToolOptions): () => void {
+  const root = pages.element;
+  const gestures = new Map<number, Gesture>();
+
+  const capture = (e: PointerEvent) => {
+    try {
+      root.setPointerCapture(e.pointerId);
+    } catch {
+      // Not an active pointer (a synthetic event): the events still come while it stays over the pages.
+    }
+  };
+  const fraction = (page: number, p: { clientX: number; clientY: number }) => {
+    const r = pages.pageBox(page)!;
+    return { x: clamp((p.clientX - r.left) / r.width), y: clamp((p.clientY - r.top) / r.height) };
+  };
+  const coalesced = (e: PointerEvent): PointerEvent[] => {
+    const list = e.getCoalescedEvents?.();
+    return list?.length ? list : [e];
+  };
+  const shape = <K extends 'polyline' | 'rect'>(page: number, tag: K, attrs: Record<string, string>): SVGElementTagNameMap[K] => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    pages.live(page)!.append(node);
+    return node;
+  };
+  const erase = (e: PointerEvent, erased: Set<string>) => {
+    for (const c of coalesced(e)) {
+      const id = pages.markAt(c.clientX, c.clientY, ERASE_REACH);
+      if (id && !erased.has(id)) {
+        erased.add(id);
+        opts.onErase(id);
+      }
+    }
+  };
+  const boxOf = (g: Extract<Gesture, { kind: 'box' }>) => ({
+    page: g.page,
+    x: round4(Math.min(g.x0, g.x)),
+    y: round4(Math.min(g.y0, g.y)),
+    w: round4(Math.abs(g.x - g.x0)),
+    h: round4(Math.abs(g.y - g.y0)),
+  });
+
+  function down(e: PointerEvent): void {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const tool = opts.tool();
+    const draws = e.pointerType === 'pen' || e.pointerType === 'mouse';
+    const pinButton = (e.target as Element).closest?.('.pin');
+    if (pinButton) {
+      // The pin tool drags pins; otherwise (and on a tap) the pin's click opens its card.
+      const pin = pages.pinOf(pinButton);
+      if (tool === 'pin' && pin) {
+        const r = pinButton.getBoundingClientRect();
+        gestures.set(e.pointerId, { kind: 'pin', x: e.clientX, y: e.clientY, cx: r.left + r.width / 2, cy: r.top + r.height / 2, pin, button: pinButton as HTMLElement, dragging: false });
+      }
+      return;
+    }
+    const hit = pages.pageAt(e.clientX, e.clientY);
+    if (e.pointerType === 'pen' && e.buttons & 2 && tool !== 'pin') {
+      gestures.set(e.pointerId, { kind: 'erase', erased: new Set() });
+    } else if (tool === 'pin') {
+      if (hit) gestures.set(e.pointerId, { kind: 'tap', x: e.clientX, y: e.clientY });
+      return; // native scrolling and clicks
+    } else if (!draws) {
+      gestures.set(e.pointerId, { kind: 'scroll', x: e.clientX, y: e.clientY });
+      return;
+    } else if (tool === 'eraser') {
+      gestures.set(e.pointerId, { kind: 'erase', erased: new Set() });
+    } else if (!hit) {
+      return;
+    } else if (tool === 'pen') {
+      const path = `${hit.x},${hit.y}`;
+      const line = shape(hit.page, 'polyline', { points: path, fill: 'none', stroke: opts.color(), 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' });
+      gestures.set(e.pointerId, { kind: 'ink', page: hit.page, points: [hit.x, hit.y, e.pressure || 0.5], line, path });
+    } else {
+      const rect = shape(hit.page, 'rect', { x: String(hit.x), y: String(hit.y), width: '0', height: '0', class: 'live-box', 'vector-effect': 'non-scaling-stroke' });
+      gestures.set(e.pointerId, { kind: 'box', page: hit.page, x0: hit.x, y0: hit.y, x: hit.x, y: hit.y, rect });
+    }
+    const g = gestures.get(e.pointerId);
+    if (g?.kind === 'erase') erase(e, g.erased);
+    capture(e);
+    e.preventDefault();
+  }
+
+  function move(e: PointerEvent): void {
+    const g = gestures.get(e.pointerId);
+    if (!g) return;
+    switch (g.kind) {
+      case 'scroll':
+        root.scrollTop -= e.clientY - g.y;
+        root.scrollLeft -= e.clientX - g.x;
+        g.x = e.clientX;
+        g.y = e.clientY;
+        return;
+      case 'tap':
+        if (moved(g, e) > TAP) gestures.delete(e.pointerId);
+        return;
+      case 'pin':
+        if (!g.dragging && moved(g, e) > TAP) {
+          g.dragging = true;
+          capture(e);
+        }
+        if (g.dragging) g.button.style.translate = `${e.clientX - g.x}px ${e.clientY - g.y}px`;
+        return;
+      case 'ink':
+        for (const c of coalesced(e)) {
+          const f = fraction(g.page, c);
+          g.points.push(f.x, f.y, c.pressure || 0.5);
+          g.path += ` ${f.x},${f.y}`;
+        }
+        g.line.setAttribute('points', g.path);
+        return;
+      case 'box': {
+        const f = fraction(g.page, e);
+        g.x = f.x;
+        g.y = f.y;
+        const b = boxOf(g);
+        g.rect.setAttribute('x', String(b.x));
+        g.rect.setAttribute('y', String(b.y));
+        g.rect.setAttribute('width', String(b.w));
+        g.rect.setAttribute('height', String(b.h));
+        return;
+      }
+      case 'erase':
+        erase(e, g.erased);
+    }
+  }
+
+  function up(e: PointerEvent): void {
+    const g = gestures.get(e.pointerId);
+    if (!g) return;
+    gestures.delete(e.pointerId);
+    switch (g.kind) {
+      case 'tap': {
+        const hit = pages.pageAt(e.clientX, e.clientY);
+        if (hit && moved(g, e) <= TAP) opts.onPinAt(hit, new DOMRect(e.clientX - 1, e.clientY - 1, 2, 2));
+        return;
+      }
+      case 'pin': {
+        if (!g.dragging) return;
+        g.button.style.translate = '';
+        swallowClick();
+        const to = pages.pageAt(g.cx + e.clientX - g.x, g.cy + e.clientY - g.y);
+        if (to) opts.onPinMove(g.pin, { page: to.page, x: round4(to.x), y: round4(to.y) });
+        return;
+      }
+      case 'ink': {
+        g.line.remove();
+        const points = simplify(g.points);
+        if (points.length) opts.onInk({ page: g.page, color: opts.color(), width: INK_WIDTH, points });
+        return;
+      }
+      case 'box': {
+        const screen = g.rect.getBoundingClientRect();
+        g.rect.remove();
+        const box = boxOf(g);
+        if (box.w >= MIN_BOX && box.h >= MIN_BOX) opts.onBox(box, screen);
+      }
+    }
+  }
+
+  function cancel(e: PointerEvent): void {
+    const g = gestures.get(e.pointerId);
+    gestures.delete(e.pointerId);
+    if (g?.kind === 'ink') g.line.remove();
+    if (g?.kind === 'box') g.rect.remove();
+    if (g?.kind === 'pin') g.button.style.translate = '';
+  }
+
+  root.addEventListener('pointerdown', down);
+  root.addEventListener('pointermove', move);
+  root.addEventListener('pointerup', up);
+  root.addEventListener('pointercancel', cancel);
+  return () => {
+    root.removeEventListener('pointerdown', down);
+    root.removeEventListener('pointermove', move);
+    root.removeEventListener('pointerup', up);
+    root.removeEventListener('pointercancel', cancel);
+  };
+}
+
+/** Drops points too near the one before, rounds to 4 decimals and caps the length. */
+function simplify(raw: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < raw.length && out.length < MAX_POINTS * 3; i += 3) {
+    const n = out.length;
+    if (n && Math.hypot(raw[i] - out[n - 3], raw[i + 1] - out[n - 2]) < MIN_STEP) continue;
+    out.push(round4(raw[i]), round4(raw[i + 1]), round4(clamp(raw[i + 2])));
+  }
+  return out;
+}
+
+/** After a drag, the click that follows the pointer's release is not a tap on what lies under it. */
+function swallowClick(): void {
+  const stop = (e: Event) => {
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  window.addEventListener('click', stop, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 0);
+}

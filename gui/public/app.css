@@ -514,8 +514,29 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-message { margin: 40px auto; text-align: center; }
 .doc-page { position: relative; width: 100%; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); }
 .doc-page img { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
-.doc-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+.doc-overlay, .doc-live { position: absolute; inset: 0; width: 100%; height: 100%; }
+.doc-live { pointer-events: none; overflow: visible; }
+.doc-live .live-box { fill: rgb(245 159 0 / 0.18); stroke: #f59f00; stroke-width: 2px; }
 .doc-pins { position: absolute; inset: 0; pointer-events: none; }
+.doc-sheet { user-select: none; -webkit-user-select: none; }
+/* A drawing tool: the pen draws and a finger scrolls (in code), so the sheet takes no native touch gestures. */
+.doc-pages:is([data-tool=pen], [data-tool=box], [data-tool=eraser]) .doc-sheet { touch-action: none; }
+.doc-pages:is([data-tool=pen], [data-tool=box]) .doc-sheet { cursor: crosshair; }
+.doc-pages[data-tool=eraser] .doc-sheet { cursor: cell; }
+.swatches { display: flex; gap: 4px; }
+.swatch { width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--surface); background: var(--swatch); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
+.swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--text); }
+.swatch[hidden] { display: none; }
+.picker {
+  position: fixed; z-index: 30; max-height: calc(100dvh - 16px); overflow: auto; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.2); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 14px;
+}
+.pick-title { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.pick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pick { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; text-align: start; font: inherit; color: inherit; cursor: pointer; }
+.pick:hover, .pick:focus-visible { background: var(--sunken); }
+.pick-text { flex: 1; }
+.pick-side { color: var(--muted); }
 .doc-side { overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .doc-side .body { padding: 12px; }
 [data-k=doc-panel] { display: none !important; }

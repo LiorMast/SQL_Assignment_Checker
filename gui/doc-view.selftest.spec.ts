@@ -43,6 +43,49 @@ test.describe('document view', () => {
   const item = (page: Page, name: string) => page.locator('.item').filter({ has: page.locator('.name', { hasText: name }) });
   const docView = (page: Page) => page.locator('.doc-view');
 
+  /** Opens the document view of SUB_ID with its pages loaded. */
+  async function openDoc(page: Page, server: TestServer): Promise<void> {
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}/doc`);
+    await expect(docView(page).locator('.doc-page')).toHaveCount(2);
+  }
+  /** Points on a page (fractions of it) in the window's coordinates, after scrolling the pages so that they show. */
+  async function onPage(page: Page, n: number, points: [number, number][]): Promise<{ x: number; y: number }[]> {
+    return page.evaluate(
+      ({ n, points }) => {
+        const pages = document.querySelector('.doc-view .doc-pages')!;
+        const node = document.querySelector(`.doc-view .doc-page[data-page="${n}"]`)!;
+        const r = node.getBoundingClientRect();
+        const c = pages.getBoundingClientRect();
+        const mid = r.top + (r.height * points.reduce((sum, p) => sum + p[1], 0)) / points.length;
+        pages.scrollTop += mid - (c.top + c.height / 2);
+        const s = node.getBoundingClientRect();
+        return points.map(([x, y]) => ({ x: s.left + s.width * x, y: s.top + s.height * y }));
+      },
+      { n, points },
+    );
+  }
+  const at = async (page: Page, n: number, x: number, y: number) => (await onPage(page, n, [[x, y]]))[0];
+  /** Dispatches pointer events (pen, touch or mouse) along `points`, on whatever is under each point. */
+  async function stroke(page: Page, pointerType: 'pen' | 'touch' | 'mouse', points: { x: number; y: number }[], opts: { buttons?: number; up?: boolean } = {}) {
+    await page.evaluate(
+      ({ pointerType, points, buttons, up }) => {
+        const fire = (type: string, p: { x: number; y: number }) => {
+          const target = document.elementFromPoint(p.x, p.y) ?? document.body;
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: 7, pointerType, isPrimary: true, clientX: p.x, clientY: p.y, pressure: type === 'pointerup' ? 0 : 0.6, buttons: type === 'pointerup' ? 0 : buttons }));
+        };
+        fire('pointerdown', points[0]);
+        for (const p of points.slice(1)) fire('pointermove', p);
+        if (up) fire('pointerup', points[points.length - 1]);
+      },
+      { pointerType, points, buttons: opts.buttons ?? 1, up: opts.up ?? true },
+    );
+  }
+  const tool = (page: Page, name: 'pin' | 'box' | 'pen' | 'eraser') => page.locator(`[data-k="tool-${name}"]`).click();
+  const line = async (page: Page, n: number, from: [number, number], to: [number, number], steps = 8) => {
+    const [a, b] = await onPage(page, n, [from, to]);
+    return Array.from({ length: steps + 1 }, (_, i) => ({ x: a.x + ((b.x - a.x) * i) / steps, y: a.y + ((b.y - a.y) * i) / steps }));
+  };
+
   test('open from the group, pages and pins show', async ({ page }, info) => {
     const { server, errors } = await setup(page, info);
     await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
@@ -127,5 +170,194 @@ test.describe('document view', () => {
     await docView(page).locator('.doc-side [data-k="check-next"]').click();
     await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${OTHER}/doc$`));
     await expect.poll(() => edits()?.groups?.[SUB_ID]?.checked).toBe(true);
+  });
+  test('pin from the table adds the comment and the location', async ({ page }, info) => {
+    const { server, edits, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    const p = await at(page, 1, 0.5, 0.6);
+    await page.mouse.click(p.x, p.y);
+    const picker = page.locator('.picker');
+    await picker.locator('[data-k="pick-search"]').fill(String(no('MISSING_FK')));
+    await picker.locator(`[data-k="pick-${no('MISSING_FK')}"]`).click();
+    await expect(picker).toHaveCount(0);
+    await expect(docView(page).locator(`.doc-side [data-k="pts-${no('MISSING_FK')}"]`)).toBeVisible();
+    await expect(docView(page).locator(`.pin[data-no="${no('MISSING_FK')}"]`)).toHaveCount(1);
+    await expect.poll(() => marks()?.marks.filter((m) => m.kind === 'pin' && m.no === no('MISSING_FK')).length).toBe(1);
+    const pin = marks()!.marks[0] as { page: number; x: number; y: number };
+    expect(pin.page).toBe(1);
+    expect(pin.x).toBeCloseTo(0.5, 2);
+    expect(pin.y).toBeCloseTo(0.6, 2);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toEqual({});
+  });
+
+  test('undo mark removes the pin and the flag it added', async ({ page }, info) => {
+    const { server, edits, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    const p = await at(page, 1, 0.4, 0.5);
+    await page.mouse.click(p.x, p.y);
+    await page.locator('[data-k="pick-search"]').fill(String(no('MISSING_FK')));
+    await page.locator(`[data-k="pick-${no('MISSING_FK')}"]`).click();
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toEqual({});
+    await page.locator('[data-k="mark-undo"]').click();
+    await expect.poll(() => marks()?.marks.length).toBe(0);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toBeUndefined();
+    await expect(docView(page).locator(`.pin[data-no="${no('MISSING_FK')}"]`)).toHaveCount(0);
+    await expect(page.locator('[data-k="mark-undo"]')).toBeDisabled();
+  });
+
+  test('picking a pending suggestion only places it', async ({ page }, info) => {
+    const { server, edits, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    const p = await at(page, 2, 0.3, 0.3);
+    await page.mouse.click(p.x, p.y);
+    await page.locator(`.picker [data-k="pick-${no('ERD_ISA')}"]`).click();
+    await expect.poll(() => marks()?.marks.find((m) => m.kind === 'pin' && m.no === no('ERD_ISA'))?.page).toBe(2);
+    const pin = docView(page).locator(`.pin[data-no="${no('ERD_ISA')}"]`);
+    await expect(pin).toHaveCount(1);
+    await expect(pin).toHaveClass(/pending/);
+    await page.waitForTimeout(300);
+    expect(edits()?.groups?.[SUB_ID]?.suggestions?.[no('ERD_ISA')]).toBeUndefined();
+    expect(edits()?.groups?.[SUB_ID]?.flags?.[no('ERD_ISA')]).toBeUndefined();
+  });
+
+  test('dragging an AI pin stores a location, does not accept', async ({ page }, info) => {
+    const { server, edits, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    const pin = docView(page).locator(`.pin[data-no="${no('ERD_ISA')}"]`);
+    const to = await at(page, 1, 0.5, 0.25);
+    const from = (await pin.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => marks()?.marks.find((m) => m.kind === 'pin' && m.no === no('ERD_ISA'))).toMatchObject({ page: 1 });
+    const stored = marks()!.marks[0] as { x: number; y: number };
+    expect(stored.x).toBeCloseTo(0.5, 2);
+    expect(stored.y).toBeCloseTo(0.25, 2);
+    await expect(pin).toHaveClass(/pending/);
+    await expect(page.locator('.pin-card')).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(edits()?.groups?.[SUB_ID]?.suggestions?.[no('ERD_ISA')]).toBeUndefined();
+  });
+
+  test('pen stroke is saved, undo removes it', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    await stroke(page, 'pen', await line(page, 1, [0.2, 0.3], [0.6, 0.35]));
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    const ink = marks()!.marks[0];
+    expect(ink.kind).toBe('ink');
+    if (ink.kind !== 'ink') return;
+    expect(ink.points.length % 3).toBe(0);
+    expect(ink.points.length).toBeGreaterThanOrEqual(6);
+    expect(ink.color).toBe('#d9480f');
+    expect(ink.width).toBe(0.003);
+    await expect(docView(page).locator('.doc-page[data-page="1"] .doc-overlay g.ink')).toHaveCount(1);
+    await page.locator('[data-k="mark-undo"]').click();
+    await expect.poll(() => marks()?.marks.length).toBe(0);
+    await expect(docView(page).locator('.doc-overlay g.ink')).toHaveCount(0);
+  });
+
+  test('touch does not draw with the pen tool', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    const pages = docView(page).locator('.doc-pages');
+    await expect(pages).toHaveCSS('touch-action', 'auto');
+    await expect(docView(page).locator('.doc-sheet')).toHaveCSS('touch-action', 'none');
+    const before = await pages.evaluate((e) => e.scrollTop);
+    const c = (await pages.boundingBox())!;
+    const x = c.x + c.width / 2;
+    const y = c.y + c.height / 2;
+    await stroke(page, 'touch', Array.from({ length: 9 }, (_, i) => ({ x, y: y + 100 - i * 25 })));
+    await expect.poll(() => pages.evaluate((e) => e.scrollTop)).toBeGreaterThan(before);
+    await page.waitForTimeout(300);
+    expect(marks()?.marks ?? []).toEqual([]);
+    await expect(docView(page).locator('.doc-overlay g.ink')).toHaveCount(0);
+  });
+
+  test('eraser removes the stroke under it', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    await stroke(page, 'pen', await line(page, 1, [0.2, 0.5], [0.7, 0.5]));
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    await tool(page, 'eraser');
+    await stroke(page, 'pen', await line(page, 1, [0.45, 0.45], [0.45, 0.55], 4));
+    await expect.poll(() => marks()?.marks.length).toBe(0);
+    await expect(docView(page).locator('.doc-overlay g.ink')).toHaveCount(0);
+  });
+
+  test('the S Pen side button erases with the pen tool', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    await stroke(page, 'pen', await line(page, 1, [0.2, 0.5], [0.7, 0.5]));
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    await stroke(page, 'pen', await line(page, 1, [0.45, 0.45], [0.45, 0.55], 4), { buttons: 1 | 2 });
+    await expect.poll(() => marks()?.marks.length).toBe(0);
+  });
+
+  test('box with "ללא הערה" saves a box without no', async ({ page }, info) => {
+    const { server, marks, edits } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'box');
+    await stroke(page, 'mouse', await line(page, 1, [0.2, 0.2], [0.5, 0.3]));
+    await page.locator('.picker [data-k="pick-none"]').click();
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    const box = marks()!.marks[0];
+    expect(box.kind).toBe('box');
+    if (box.kind !== 'box') return;
+    expect(box.no).toBeUndefined();
+    expect(box.x).toBeCloseTo(0.2, 2);
+    expect(box.w).toBeCloseTo(0.3, 2);
+    expect(box.h).toBeCloseTo(0.1, 2);
+    await expect(docView(page).locator('.doc-overlay rect.box')).toHaveCount(1);
+    expect(edits()).toBeUndefined();
+  });
+
+  test('a pin whose flag was removed is faded', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    const p = await at(page, 1, 0.5, 0.5);
+    await page.mouse.click(p.x, p.y);
+    await page.locator('[data-k="pick-search"]').fill(String(no('MISSING_FK')));
+    await page.locator(`[data-k="pick-${no('MISSING_FK')}"]`).click();
+    const pin = docView(page).locator(`.pin[data-no="${no('MISSING_FK')}"]`);
+    await expect(pin).not.toHaveClass(/faded/);
+    await docView(page).locator(`.doc-side [data-k="toggle-${no('MISSING_FK')}"]`).click();
+    await expect(pin).toHaveClass(/faded/);
+    await page.waitForTimeout(300);
+    expect(marks()?.marks.length).toBe(1);
+    // Its card deletes the location only.
+    await pin.click();
+    await page.locator('.pin-card [data-k="pin-delete"]').click();
+    await expect.poll(() => marks()?.marks.length).toBe(0);
+  });
+
+  test("another device's mark appears; a stroke in progress survives", async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    const points = await line(page, 1, [0.2, 0.7], [0.6, 0.75]);
+    await stroke(page, 'pen', points, { up: false });
+    const remote = { id: 'remote0001', kind: 'box', page: 2, x: 0.1, y: 0.1, w: 0.2, h: 0.1 };
+    const res = await page.request.put(`${server.url}/api/exercises/ex1/submissions/${SUB_ID}/marks/${remote.id}`, { data: remote, headers: { 'X-Grader': '1' } });
+    expect(res.ok()).toBe(true);
+    await expect(docView(page).locator('.doc-page[data-page="2"] .doc-overlay rect.box')).toHaveCount(1);
+    await page.evaluate((p) => {
+      const target = document.elementFromPoint(p.x, p.y) ?? document.body;
+      target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, pointerType: 'pen', isPrimary: true, clientX: p.x, clientY: p.y }));
+    }, points[points.length - 1]);
+    await expect.poll(() => marks()?.marks.map((m) => m.kind).sort()).toEqual(['box', 'ink']);
+    await expect(docView(page).locator('.doc-page[data-page="1"] .doc-overlay g.ink')).toHaveCount(1);
+    await expect(docView(page).locator('.doc-page[data-page="2"] .doc-overlay rect.box')).toHaveCount(1);
   });
 });

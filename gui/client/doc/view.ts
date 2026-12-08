@@ -2,12 +2,15 @@
 // apply, and the group's panel (the same as an open row of the list) beside them. Prev/next follow the list's filter
 // and sort. It shares the grades tab's model, saving and undo; the address follows with replaceState (not the router,
 // which would rebuild the tab).
-import type { DocInfo, Layer, Mark } from '../../shared/doc';
+import { INK_COLORS, type DocInfo, type Layer, type Mark } from '../../shared/doc';
 import { api, ApiError } from '../api';
 import { el, fmt, icon, num, swap } from '../dom';
 import { groupBody, type GroupBodyDeps } from '../grades/group-body';
 import type { GroupView } from '../grades/model';
+import { MarksStore, newMarkId } from './marks-store';
 import { createPagesView, pinsFor, type PinView } from './pages';
+import { closePicker, openPicker } from './picker';
+import { attachTools, type Tool } from './tools';
 
 export interface DocViewDeps extends GroupBodyDeps {
   exercise: string;
@@ -33,6 +36,14 @@ export interface DocView {
 }
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+const TOOLS: [Tool, string, string][] = [
+  ['pin', 'הערה', 'הצבת הערה על הדף'],
+  ['box', 'אזור', 'סימון אזור'],
+  ['pen', 'עט', 'עט'],
+  ['eraser', 'מחק', 'מחק'],
+];
+const COLOR_NAMES = ['כתום', 'כחול', 'ירוק'];
+const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const messageOf = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
 
 export function createDocView(deps: DocViewDeps): DocView {
@@ -41,8 +52,11 @@ export function createDocView(deps: DocViewDeps): DocView {
   const pages = createPagesView();
   let name: string | undefined;
   let info: DocInfo | undefined;
-  let marks: Mark[] = [];
+  /** The shown submission's marks; replaced on each load. */
+  let store: MarksStore | undefined;
   let layer: Layer = 'main';
+  let tool: Tool = 'pin';
+  let color: string = INK_COLORS[0];
   let zoom = 1;
   /** Counts the loads, so an answer for a group no longer shown is dropped. */
   let seq = 0;
@@ -65,10 +79,28 @@ export function createDocView(deps: DocViewDeps): DocView {
   const zoomFit = button('zoom-fit', 'התאמה לרוחב', () => setZoom(1), ['100%']);
   const zoomIn = button('zoom-in', 'הגדלה', () => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)]), ['+']);
   const panelToggle = button('doc-panel', 'הערות הקבוצה', () => element.classList.toggle('panel-open'), ['הערות']);
-  const tools = el('div', { class: 'doc-tools' });
+  const toolButtons = TOOLS.map(([k, text, label]) => button(`tool-${k}`, label, () => setTool(k), [text]));
+  const swatches = INK_COLORS.map((c, i) =>
+    el('button', { class: 'swatch', type: 'button', 'data-k': `color-${i}`, 'aria-label': `צבע ${COLOR_NAMES[i]}`, title: COLOR_NAMES[i], style: `--swatch: ${c}`, onclick: () => setColor(c) }),
+  );
+  const markUndo = button('mark-undo', 'ביטול הסימון האחרון', () => void store?.undo(), [icon('undo'), 'ביטול סימון']);
+  const tools = el('div', { class: 'doc-tools' }, ...toolButtons, el('div', { class: 'swatches' }, ...swatches), markUndo);
   const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), panelToggle);
   let side: HTMLElement = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' });
   const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
+
+  function setTool(t: Tool): void {
+    tool = t;
+    pages.element.dataset.tool = t;
+    toolButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(TOOLS[i][0] === t)));
+    swatches.forEach((s) => (s.hidden = t !== 'pen'));
+    closeCard();
+    closePicker();
+  }
+  function setColor(c: string): void {
+    color = c;
+    swatches.forEach((s, i) => s.setAttribute('aria-pressed', String(INK_COLORS[i] === c)));
+  }
 
   function go(which: 'prev' | 'next'): void {
     const target = neighbours()[which];
@@ -94,11 +126,69 @@ export function createDocView(deps: DocViewDeps): DocView {
   }
 
   function drawPins(): void {
+    markUndo.disabled = !store?.canUndo();
     const g = group();
     if (!g || !info?.pdf) return;
+    const marks: Mark[] = store?.marks ?? [];
     pages.setMarks(marks);
     pages.setPins(pinsFor(g, info, marks));
   }
+
+  // ---------- marking
+
+  /**
+   * Puts the comment `no` on the group when it is neither one of its comments nor a pending AI suggestion (placing a
+   * suggestion never accepts it). Returns what undoes that with the mark: removes the comment if it is still there
+   * with no values typed for it.
+   */
+  function ensureFlag(no: number): (() => void) | undefined {
+    const g = group();
+    if (!g || g.r.flags.some((f) => f.no === no) || g.suggestions.some((s) => s.no === no && s.status === 'pending')) return undefined;
+    const groupName = g.name;
+    if (!ops.add(groupName, no)) return undefined;
+    after(true, groupName);
+    return () => {
+      const own = model.edits.groups?.[groupName]?.flags?.[no];
+      const there = model.view.byName.get(groupName)?.r.flags.some((f) => f.no === no);
+      if (there && own?.points === undefined && own?.detail === undefined) after(ops.remove(groupName, no), groupName);
+    };
+  }
+
+  function pick(screen: DOMRect, allowNone: boolean, onPick: (s: MarksStore, no: number | undefined) => void): void {
+    const g = group();
+    const s = store;
+    if (!g || !s) return;
+    closeCard();
+    const placed = new Set<number>(allowNone ? [] : s.marks.flatMap((m) => (m.kind === 'pin' ? [m.no] : [])));
+    openPicker(screen, {
+      g,
+      comments: model.view.comments,
+      placed,
+      allowNone,
+      onPick: (no) => {
+        if (s === store) onPick(s, no);
+      },
+    });
+  }
+
+  const detachTools = attachTools(pages, {
+    tool: () => tool,
+    color: () => color,
+    onPinAt: (at, screen) =>
+      pick(screen, false, (s, no) => {
+        if (no !== undefined) void s.add({ id: newMarkId(), kind: 'pin', page: at.page, x: round4(at.x), y: round4(at.y), no }, ensureFlag(no));
+      }),
+    onBox: (box, screen) =>
+      pick(screen, true, (s, no) => void s.add({ id: newMarkId(), kind: 'box', ...box, ...(no === undefined ? {} : { no }) }, no === undefined ? undefined : ensureFlag(no))),
+    onInk: (ink) => void store?.add({ id: newMarkId(), kind: 'ink', ...ink }),
+    onErase: (markId) => void store?.remove(markId),
+    onPinMove: (pin, to) => {
+      const stored = pin.markId ? store?.marks.find((m) => m.id === pin.markId) : undefined;
+      // Only the place: the grade edits are never touched (an AI suggestion stays pending).
+      if (stored?.kind === 'pin') void store?.update({ ...stored, ...to });
+      else void store?.add({ id: newMarkId(), kind: 'pin', ...to, no: pin.no });
+    },
+  });
 
   // ---------- the pin's card
 
@@ -143,11 +233,16 @@ export function createDocView(deps: DocViewDeps): DocView {
         : flag
           ? [el('p', {}, el('span', { class: 'num minus' }, `−${fmt(flag.points)}`), flag.detail ? el('span', { dir: 'auto' }, ` · ${flag.detail}`) : null)]
           : [el('p', { class: 'label' }, 'ההערה כבר לא מופיעה בקבוצה')];
+    const markId = pin.markId;
     card = el(
       'div',
       { class: 'pin-card', role: 'dialog', 'aria-label': `הערה ${pin.no}` },
       el('div', { class: 'card-head' }, num(pin.no, 'no'), el('strong', { dir: 'auto' }, text), el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'סגירה', 'data-k': 'pin-close', onclick: closeCard }, icon('x'))),
       ...body,
+      // The pin's place only: the comment stays on the group.
+      markId
+        ? el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'pin-delete', onclick: () => (closeCard(), void store?.remove(markId)) }, icon('trash'), 'מחיקת המיקום')
+        : null,
     );
     element.append(card);
     // Beside the pin, kept on screen.
@@ -166,17 +261,21 @@ export function createDocView(deps: DocViewDeps): DocView {
   function load(g: GroupView): void {
     const my = ++seq;
     info = undefined;
-    marks = [];
+    store = undefined;
+    closePicker();
     pages.setMessage('טוען את הקובץ…');
     api<DocInfo>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(g.r.id)}/doc`).then(
       (i) => {
         if (my !== seq) return;
         info = i;
-        marks = i.marks;
         layer = i.layer;
         if (!i.pdf) pages.setMessage('אין קובץ PDF להגשה זו');
         else pages.setDoc(exercise, g.r.id, i, layer);
-        drawPins();
+        const s = new MarksStore(exercise, g.r.id, () => {
+          if (s === store) drawPins();
+        });
+        store = s;
+        s.reset(i.marks);
       },
       (error: unknown) => {
         if (my === seq) pages.setMessage(messageOf(error, 'טעינת הקובץ נכשלה'));
@@ -205,23 +304,18 @@ export function createDocView(deps: DocViewDeps): DocView {
       drawPins();
     },
     onMarksChanged(id) {
-      const g = group();
-      if (!g || g.r.id !== id || !info) return;
-      const my = seq;
-      api<DocInfo>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(id)}/doc`).then(
-        (i) => {
-          if (my !== seq || !info) return;
-          marks = i.marks;
-          drawPins();
-        },
-        () => {},
-      );
+      if (group()?.r.id === id) void store?.reload();
     },
     current: () => name,
     dispose() {
       seq++;
+      store = undefined;
       closeCard();
+      closePicker();
+      detachTools();
     },
   };
+  setTool('pin');
+  setColor(color);
   return view;
 }

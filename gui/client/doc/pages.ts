@@ -19,6 +19,14 @@ export interface PagesView {
   setZoom(z: number): void;
   /** The page under a screen point, and the point as fractions of that page. */
   pageAt(clientX: number, clientY: number): { page: number; x: number; y: number } | undefined;
+  /** A page's box on the screen. */
+  pageBox(page: number): DOMRect | undefined;
+  /** A page's layer for what is being drawn right now (viewBox 0 0 1 1, not touched by setMarks). */
+  live(page: number): SVGSVGElement | undefined;
+  /** The ink stroke within `tolerance` px of a screen point (the nearest), else a box containing it. */
+  markAt(clientX: number, clientY: number, tolerance: number): string | undefined;
+  /** The pin a pin button shows. */
+  pinOf(button: Element): PinView | undefined;
   onPinTap?: (pin: PinView, at: DOMRect) => void;
 }
 
@@ -45,7 +53,17 @@ export function pinsFor(g: GroupView, info: DocInfo, marks: Mark[]): PinView[] {
 export function createPagesView(): PagesView {
   const sheet = el('div', { class: 'doc-sheet' });
   const element = el('div', { class: 'doc-pages', tabindex: '-1' }, sheet);
-  let pageNodes: { page: DocPage; node: HTMLElement; svg: SVGSVGElement; pins: HTMLElement }[] = [];
+  let pageNodes: { page: DocPage; node: HTMLElement; svg: SVGSVGElement; live: SVGSVGElement; pins: HTMLElement }[] = [];
+  let shown: Mark[] = [];
+  const pinOf = new WeakMap<Element, PinView>();
+  const svg = (cls: string, viewBox: string) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    node.setAttribute('class', cls);
+    node.setAttribute('viewBox', viewBox);
+    node.setAttribute('preserveAspectRatio', 'none');
+    return node;
+  };
+  const nodeOf = (page: number) => pageNodes.find((p) => p.page.page === page);
 
   const view: PagesView = {
     element,
@@ -53,19 +71,18 @@ export function createPagesView(): PagesView {
       const pages = (layer === 'tablet' ? info.tabletPages : info.pages) ?? [];
       const base = `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(id)}/pages/${layer}`;
       pageNodes = pages.map((page) => {
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('class', 'doc-overlay');
-        svg.setAttribute('viewBox', `0 0 ${page.width} ${page.height}`);
-        svg.setAttribute('preserveAspectRatio', 'none');
+        const overlay = svg('doc-overlay', `0 0 ${page.width} ${page.height}`);
+        const live = svg('doc-live', '0 0 1 1');
         const pins = el('div', { class: 'doc-pins' });
         const node = el(
           'div',
           { class: 'doc-page', 'data-page': String(page.page), style: `aspect-ratio: ${page.width} / ${page.height}` },
           el('img', { src: `${base}/${page.page}.png`, alt: `עמוד ${page.page}`, loading: page.page <= 2 ? 'eager' : 'lazy', draggable: 'false' }),
-          svg,
+          overlay,
+          live,
           pins,
         );
-        return { page, node, svg, pins };
+        return { page, node, svg: overlay, live, pins };
       });
       sheet.replaceChildren(...pageNodes.map((p) => p.node));
       element.scrollTop = 0;
@@ -75,6 +92,7 @@ export function createPagesView(): PagesView {
       sheet.replaceChildren(el('p', { class: 'placeholder doc-message' }, text));
     },
     setMarks(marks) {
+      shown = marks;
       for (const p of pageNodes) {
         const { width: W, height: H } = p.page;
         // Only numbers and ids from validated marks go into this markup.
@@ -104,6 +122,7 @@ export function createPagesView(): PagesView {
                 pin.state === 'pending' ? el('span', { class: 'pin-ai' }, 'AI') : null,
               );
               button.addEventListener('click', () => view.onPinTap?.(pin, button.getBoundingClientRect()));
+              pinOf.set(button, pin);
               return button;
             }),
         );
@@ -121,6 +140,39 @@ export function createPagesView(): PagesView {
       }
       return undefined;
     },
+    pageBox: (page) => nodeOf(page)?.node.getBoundingClientRect(),
+    live: (page) => nodeOf(page)?.live,
+    markAt(clientX, clientY, tolerance) {
+      const hit = view.pageAt(clientX, clientY);
+      const r = hit && view.pageBox(hit.page);
+      if (!hit || !r) return undefined;
+      const px = hit.x * r.width;
+      const py = hit.y * r.height;
+      let nearest: string | undefined;
+      let best = tolerance;
+      for (const m of shown) {
+        if (m.page !== hit.page || m.kind !== 'ink') continue;
+        const p = m.points;
+        for (let i = 0; i < p.length; i += 3) {
+          const j = Math.max(0, i - 3);
+          const d = segmentDistance(px, py, p[j] * r.width, p[j + 1] * r.height, p[i] * r.width, p[i + 1] * r.height);
+          if (d <= best) {
+            best = d;
+            nearest = m.id;
+          }
+        }
+      }
+      return nearest ?? shown.find((m) => m.page === hit.page && m.kind === 'box' && hit.x >= m.x && hit.x <= m.x + m.w && hit.y >= m.y && hit.y <= m.y + m.h)?.id;
+    },
+    pinOf: (button) => pinOf.get(button),
   };
   return view;
+}
+
+/** The distance from (px, py) to the segment (ax, ay)–(bx, by). */
+function segmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = dx || dy ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy))) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
