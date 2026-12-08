@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { exercises } from '../exercises/registry';
-import { applyEdits, loadEdits, pendingSuggestions } from '../grader/edits';
+import { applyEdits, loadEdits, pendingSuggestions, settled } from '../grader/edits';
 import { loadManifest } from '../grader/manifest';
 import { resultsDir } from '../grader/paths';
 import { readRawResults } from '../grader/results';
@@ -43,7 +43,7 @@ export function exerciseStatus(exercise: string): ExerciseStatus {
   return {
     submissions,
     graded: results.filter((r) => r.graded).length,
-    review: results.filter((r) => !r.checked && (!r.graded || r.review.length > 0)).length,
+    review: results.filter((r) => !settled(r)).length,
     checked: results.filter((r) => r.checked).length,
     gradedAt: fs.statSync(path.join(resultsDir(exercise), 'results.json')).mtime.toISOString(),
     aiPending: results.reduce((n, r) => n + pendingSuggestions(r), 0),

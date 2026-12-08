@@ -6,6 +6,7 @@ import { flag } from '../../gui/test-fixtures';
 import type { GradeEdits } from '../apply-edits';
 import type { StudentResult, Submission } from '../types';
 import type { MoodleEntries } from './entries';
+import { MEMBERS_CHANGED } from './result-members';
 
 // Synthetic people only. 123456782 and 987654324 are valid ID numbers (check digit computed), used to prove they never reach the feedback.
 const ID_NUMBER = '123456782';
@@ -122,6 +123,30 @@ test.describe('moodle entries', () => {
     const root = makeRoot(info.outputPath('data'));
     fs.writeFileSync(path.join(root, 'results/ex1/results.json'), '[{"id": "111111", ');
     expect(() => entriesIn(root)).toThrow();
+  });
+
+  test('a checked result with review reasons is not highlighted in the Moodle list; a stale one still is', ({}, info) => {
+    const reason = 'סיבה לבדיקה ידנית';
+    const results: StudentResult[] = [
+      { id: '111111', graded: true, flags: [], review: [reason] },
+      // A suggestion still waits for a decision: it changes the grade, so "checked" doesn't settle it.
+      { id: '222222', graded: true, flags: [], review: [reason], suggestions: [{ ...flag('ERD_ISA'), evidence: 'e', reason: 'r' }] },
+      { id: '333333', graded: true, flags: [], review: [reason] },
+    ];
+    const checked = { checked: true };
+    const root = makeRoot(info.outputPath('data'), { version: 1, groups: { '111111': checked, '222222': checked, '333333': checked } }, results);
+    // 333333's members changed after the grade run: its GROUP_SIZE note is not in the result yet.
+    const file = path.join(root, '.work/ex1/manifest.json');
+    const subs = JSON.parse(fs.readFileSync(file, 'utf8')) as Submission[];
+    subs[2].notes = ['GROUP_SIZE'];
+    fs.writeFileSync(file, JSON.stringify(subs));
+    const e = entriesIn(root);
+    expect(rowOf(e, '1001').status).toBe('graded');
+    expect(rowOf(e, '2001').status).toBe('graded');
+    expect(rowOf(e, '1002').status).toBe('review');
+    expect(rowOf(e, '2002')).toMatchObject({ status: 'review', reason: MEMBERS_CHANGED });
+    // Not checked: the review reasons keep the row highlighted.
+    expect(rowOf(entriesIn(makeRoot(info.outputPath('data2'), undefined, results)), '1001').status).toBe('review');
   });
 
   test('a member outside the roster is listed as unmatched, and a student in two groups is flagged, not picked', ({}, info) => {

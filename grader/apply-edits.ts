@@ -137,6 +137,9 @@ export function autoFlagsOf(r: Pick<StudentResult, 'flags' | 'suggestions'>, dec
 /** The AI suggestions of a result that still wait for the grader's decision. */
 export const pendingSuggestions = (r: Pick<StudentResult, 'suggestions'>): number => (r.suggestions ?? []).filter((s) => s.status !== 'accepted' && s.status !== 'rejected').length;
 
+/** The grader has nothing left to look at in the result (after the edits): they marked it checked, or it was graded with no open review reason. */
+export const settled = (r: Pick<StudentResult, 'checked' | 'graded' | 'review'>): boolean => !!r.checked || (r.graded && !r.review.length);
+
 /** A flag as the comments table and the group's own edit give it: the table's text; points from the own edit, else a table-wide change (never of a per-unit comment), else its own. */
 export function appliedFlag(flag: Flag, comment: Comment | undefined, edits: GradeEdits, own?: FlagEdit | null): Flag {
   const tablePoints = comment && !comment.perUnit ? edits.comments?.[flag.no]?.points : undefined;

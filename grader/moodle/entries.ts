@@ -1,5 +1,5 @@
 import { exercises } from '../../exercises/registry';
-import { applyEdits, loadEdits, pendingSuggestions } from '../edits';
+import { applyEdits, loadEdits, pendingSuggestions, settled } from '../edits';
 import { gradeOf, moodleFeedback } from '../grade';
 import { loadManifest } from '../manifest';
 import { readRawResults } from '../results';
@@ -82,7 +82,9 @@ export function moodleEntries(ex: string): MoodleEntries {
       placed.add(student.participantId);
       const twice = (groupsOf.get(student.participantId) ?? 0) > 1;
       if (twice) unmatched.push({ submissionId: s.id, name: student.name, reason: IN_TWO_GROUPS });
-      const status = !r?.graded ? 'ungraded' : r.review.length || pendingSuggestions(r) || twice || changed ? 'review' : 'graded';
+      // A pending suggestion changes the grade, and the row-level states (stale members, a student in two groups) are
+      // not what the grader checked: those stay highlighted after "נבדק".
+      const status = !r?.graded ? 'ungraded' : !settled(r) || pendingSuggestions(r) || twice || changed ? 'review' : 'graded';
       const grade = r ? gradeOf(r) : undefined;
       const row: MoodleRow = {
         participantId: student.participantId,
