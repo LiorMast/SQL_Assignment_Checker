@@ -1,23 +1,23 @@
-// The tablet round trip: send a submission's clean PDF to Samsung Notes, pull the handwritten copy back (it becomes
-// the background layer and the export's base), or drop it.
+// The tablet round trip: send a submission's clean PDF to Samsung Notes, take the handwritten copy back (it becomes
+// the background layer and the export's base), or drop it. Over adb (push/pull), or through the tablet app's share
+// sheet (the app downloads the PDF and shares it to Notes; Notes shares the note back to the app, which uploads it).
 import fs from 'node:fs';
-import path from 'node:path';
 import { sha256 } from '../../grader/files';
 import { tabletCopyFile } from '../../grader/paths';
 import { basePdf, readablePages } from '../doc/doc-info';
 import { loadMarks, setTablet } from '../doc/marks';
+import { storeTabletCopy, tempNear } from '../doc/tablet-copy';
 import type { EventHub } from '../events';
-import { HttpError, sendJson, type Router } from '../http';
+import { serveFile } from '../files';
+import { HttpError, readRaw, sendJson, type Router } from '../http';
 import type { TabletState } from '../shared/doc';
 import { CA_REMOTE, deviceState, findSaved, pull, pushAndOpen, pushFile } from '../tablet';
 import { caFile, NO_CA } from '../tls';
 import { submissionParams } from './doc';
 
-/** A temp file next to the tablet copy (same folder, so a rename moves it in place). */
-const tempNear = (file: string) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  return `${file}.${process.pid}-${Date.now()}.tmp`;
-};
+const NO_PDF = 'אין קובץ PDF להגשה זו';
+/** The largest copy the app may upload. */
+const COPY_LIMIT = 100_000_000;
 
 /** Samsung Notes saved over the pushed file since the push, and that save is not the copy pulled last (by content). */
 async function unpulledSave(ex: string, id: string, tablet: TabletState): Promise<boolean> {
@@ -51,7 +51,7 @@ export function registerTabletApi(router: Router, hub: EventHub): void {
     const { ex, id } = submissionParams(params);
     // The clean main.pdf; once a copy was pulled, that copy, so the next round of handwriting adds to the first.
     const base = basePdf(ex, id);
-    if (!base || !(await readablePages(base.file))) throw new HttpError(404, 'אין קובץ PDF להגשה זו');
+    if (!base || !(await readablePages(base.file))) throw new HttpError(404, NO_PDF);
     // Pushing writes over the file Samsung Notes saves to: never over handwriting that wasn't pulled.
     const { tablet } = loadMarks(ex, id);
     if (tablet?.pushedAt && (await unpulledSave(ex, id, tablet))) throw new HttpError(409, 'בטאבלט יש עותק עם כתב יד שעוד לא נמשך – יש למשוך אותו קודם');
@@ -67,19 +67,45 @@ export function registerTabletApi(router: Router, hub: EventHub): void {
     if (!tablet?.pushedAt) throw new HttpError(409, 'ההגשה עוד לא נשלחה לטאבלט');
     const remote = await findSaved(ex, id, new Date(tablet.pushedAt));
     if (!remote) throw new HttpError(404, 'לא נמצא בטאבלט קובץ שנשמר אחרי השליחה');
-    const file = tabletCopyFile(ex, id);
-    const temp = tempNear(file);
+    const temp = tempNear(tabletCopyFile(ex, id));
     try {
       await pull(remote, temp);
-      if (!(await readablePages(temp))) throw new HttpError(400, 'הקובץ מהטאבלט אינו PDF תקין');
-      fs.renameSync(temp, file);
-    } finally {
+    } catch (error) {
       fs.rmSync(temp, { force: true });
+      throw error;
     }
-    const pulledAt = new Date().toISOString();
-    setTablet(ex, id, { pushedAt: tablet.pushedAt, pulledAt, sha256: sha256(fs.readFileSync(file)) });
+    const { pulledAt } = await storeTabletCopy(ex, id, temp);
     changed(ex, id);
     sendJson(res, 200, { pulledAt, from: remote });
+  });
+
+  // The share sheet route: the app downloads the PDF (the copy pulled last, so handwriting adds up, else main.pdf)...
+  router.add('GET', '/api/exercises/:ex/submissions/:id/tablet/pdf', (_req, res, params) => {
+    const { ex, id } = submissionParams(params);
+    const base = basePdf(ex, id);
+    if (!base) throw new HttpError(404, NO_PDF);
+    serveFile(res, base.file, { type: 'application/pdf' });
+  });
+
+  // ...says it handed it to Samsung Notes...
+  router.add('POST', '/api/exercises/:ex/submissions/:id/tablet/shared', (_req, res, params) => {
+    const { ex, id } = submissionParams(params);
+    const { tablet } = loadMarks(ex, id);
+    const pushedAt = new Date().toISOString();
+    setTablet(ex, id, { ...tablet, pushedAt });
+    changed(ex, id);
+    sendJson(res, 200, { pushedAt });
+  });
+
+  // ...and uploads the note Notes shared back.
+  router.add('PUT', '/api/exercises/:ex/submissions/:id/tablet/copy', async (req, res, params) => {
+    const { ex, id } = submissionParams(params);
+    const body = await readRaw(req, COPY_LIMIT);
+    const temp = tempNear(tabletCopyFile(ex, id));
+    fs.writeFileSync(temp, body);
+    const { pulledAt } = await storeTabletCopy(ex, id, temp);
+    changed(ex, id);
+    sendJson(res, 200, { pulledAt });
   });
 
   router.add('DELETE', '/api/exercises/:ex/submissions/:id/tablet', (_req, res, params) => {

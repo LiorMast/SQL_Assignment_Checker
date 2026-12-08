@@ -75,6 +75,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   let deviceChecked = false;
   /** The group to follow to once the view is idle. */
   let pendingFollow: string | undefined;
+  /** The shown group's PDF for the share sheet, fetched when it is shown so that the tap can share it at once. */
+  let shareBlob: Blob | undefined;
 
   const group = (): GroupView | undefined => (name ? model.view.byName.get(name) : undefined);
   const neighbours = () => {
@@ -111,7 +113,12 @@ export function createDocView(deps: DocViewDeps): DocView {
   const layerTablet = button('layer-tablet', 'העותק מהטאבלט', () => setLayer('tablet'), ['מהטאבלט']);
   const layers = el('div', { class: 'doc-layers', role: 'group', 'aria-label': 'איזה עותק מוצג' }, layerMain, layerTablet);
   const dropButton = button('tablet-drop', 'מחיקת עותק הטאבלט', () => void tabletDrop(), [icon('trash')]);
-  const tablet = el('div', { class: 'doc-tablet', hidden: true }, pushButton, pullButton, layers, dropButton);
+  // In the app, Samsung Notes through the share sheet (no adb needed): when the browser can share a PDF file.
+  const canShareFiles = isApp() && !!navigator.canShare?.({ files: [new File([], 'x.pdf', { type: 'application/pdf' })] });
+  const shareButton = canShareFiles ? button('tablet-share', 'פתיחה ב-Samsung Notes (שיתוף)', () => void tabletShare(), [icon('upload'), 'פתיחה ב-Samsung Notes']) : null;
+  // Push and pull show once adb is known to be installed; the layers and the drop button once there is a tablet copy.
+  pushButton.hidden = pullButton.hidden = true;
+  const tablet = el('div', { class: 'doc-tablet' }, pushButton, pullButton, shareButton, layers, dropButton);
   const exportButton = button('export', 'ייצוא PDF מוער לסטודנט (העמודים עם ההערות, והמשוב בסוף)', () => void exportPdf(), [icon('download'), 'ייצוא PDF מוער']);
   const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, followToggle, panelToggle);
   let side: HTMLElement = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' });
@@ -154,11 +161,11 @@ export function createDocView(deps: DocViewDeps): DocView {
 
   // ---------- the tablet (adb + Samsung Notes)
 
-  /** The tablet buttons show when adb is installed; their titles say what adb sees. */
+  /** The adb buttons show when adb is installed; their titles say what adb sees. */
   function checkDevice(): void {
     api<DeviceState>('GET', '/api/tablet').then(
       (s) => {
-        tablet.hidden = !s.adb;
+        pushButton.hidden = pullButton.hidden = !s.adb;
         const text = s.state === 'one' ? `${DEVICE_TEXT.one}: ${s.model ?? 'טאבלט'}` : DEVICE_TEXT[s.state];
         pushButton.title = `שליחה לטאבלט (${text})`;
         pullButton.title = `משיכה מהטאבלט (${text})`;
@@ -209,6 +216,19 @@ export function createDocView(deps: DocViewDeps): DocView {
       toast('העותק מהטאבלט נטען');
       load(g);
     });
+  /** Hands the PDF to the share sheet (Samsung Notes); the note comes back through the app's share target (#/share). */
+  async function tabletShare(): Promise<void> {
+    const g = group();
+    if (!g || !shareBlob) return;
+    try {
+      // Called before any other await, so the tap's user activation still holds.
+      await navigator.share({ files: [new File([shareBlob], `${exercise}-${g.r.id}.pdf`, { type: 'application/pdf' })] });
+    } catch (error) {
+      if ((error as DOMException | null)?.name !== 'AbortError') toast('השיתוף נכשל');
+      return;
+    }
+    api('POST', `${submissionUrl(g)}/tablet/shared`).catch(() => {});
+  }
   const tabletDrop = () =>
     tabletAction(dropButton, 'המחיקה נכשלה', async (g) => {
       if (!confirm('למחוק את העותק שנמשך מהטאבלט? הסימונים שבממשק נשארים.')) return;
@@ -402,6 +422,18 @@ export function createDocView(deps: DocViewDeps): DocView {
     exportButton.disabled = pushButton.disabled = pullButton.disabled = true;
     drawLayers();
     pages.setMessage('טוען את הקובץ…');
+    shareBlob = undefined;
+    if (shareButton) {
+      shareButton.disabled = true;
+      fetch(`${submissionUrl(g)}/tablet/pdf`)
+        .then((r) => (r.ok ? r.blob() : undefined))
+        .then((blob) => {
+          if (my !== seq) return;
+          shareBlob = blob;
+          shareButton.disabled = !blob;
+        })
+        .catch(() => {});
+    }
     api<DocInfo>('GET', `${submissionUrl(g)}/doc`).then(
       (i) => {
         if (my !== seq) return;

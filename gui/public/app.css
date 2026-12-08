@@ -526,6 +526,8 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-pages[data-tool=eraser] .doc-sheet { cursor: cell; }
 .swatches, .doc-tablet, .doc-layers { display: flex; gap: 4px; align-items: center; }
 .doc-tablet[hidden], .doc-layers[hidden], .doc-toolbar .btn[hidden] { display: none !important; }
+/* The tablet group with nothing to show (no adb, no share sheet, no tablet copy) takes no room. */
+.doc-tablet:not(:has(> :not([hidden]))) { display: none; }
 .swatches { display: flex; gap: 4px; }
 .swatch { width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--surface); background: var(--swatch); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
 .swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--text); }

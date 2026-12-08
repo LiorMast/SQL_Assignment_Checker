@@ -12,6 +12,7 @@ import { startJobIndicator } from './job-indicator';
 import { exercisePage as renderExercise } from './pages/exercise';
 import { semesterPage } from './pages/semester';
 import { settingsPage } from './pages/settings';
+import { sharePage } from './pages/share';
 
 /** Renders a page into its own `main` element; may return a cleanup that runs when the route changes. */
 export type Page = (main: HTMLElement, params: Record<string, string>) => void | (() => void) | Promise<void | (() => void)>;
@@ -63,6 +64,8 @@ const ROUTES: Route[] = [
   { pattern: '/ex/:ex/:tab/:group/:view', section: 'semester', page: exercisePage },
   { pattern: '/settings', section: 'settings', page: settingsPage },
   { pattern: '/tablet', section: 'semester', page: tabletPage },
+  // A PDF shared to the tablet app (gui/public/sw.js keeps it for this page).
+  { pattern: '/share', section: 'semester', page: sharePage },
 ];
 
 function matchRoute(hash: string): { route?: Route; params: Record<string, string> } {
