@@ -38,3 +38,12 @@ export const editsFile = (exercise: string) => path.join(manualDir(exercise), 'g
 
 /** Pairs the grader approved by hand (a submission of one person, or a changed pair). */
 export const pairsFile = (exercise: string) => path.join(manualDir(exercise), 'pairs.json');
+
+/** The grader's marks on the submissions' pages (the GUI's document view), and the copies pulled back from the tablet. */
+export const annotationsDir = (exercise: string) => path.join(manualDir(exercise), 'annotations');
+
+/** A submission's marks: annotations/<id>.json. */
+export const marksFile = (exercise: string, id: string) => path.join(annotationsDir(exercise), `${id}.json`);
+
+/** A submission's copy handwritten on the tablet: annotations/<id>.tablet.pdf. */
+export const tabletCopyFile = (exercise: string, id: string) => path.join(annotationsDir(exercise), `${id}.tablet.pdf`);

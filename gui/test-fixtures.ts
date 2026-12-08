@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { C } from '../exercises/ex1/comments';
@@ -127,4 +128,16 @@ export function makeDataRoot(dir: string): string {
   write('results/ex1/results.json', JSON.stringify(ex1Results(), null, 2));
   write('exercises/ex1/moodle/A.csv', 'id,name\n');
   return root;
+}
+
+/**
+ * Runs `code` in a child Node process whose data root is `root` (DATA_ROOT is fixed when grader/paths.ts is first
+ * imported, so code under test that reads data folders can't run in the test's own process). `code` is the body of an
+ * async function; what it returns is sent back as JSON. `modules` maps names to project-relative modules, required as those names.
+ */
+export function runInDataRoot<T>(root: string, modules: Record<string, string>, code: string): T {
+  const requires = Object.entries(modules).map(([name, rel]) => `const ${name} = require(${JSON.stringify(path.join(ROOT, rel))});`).join('\n');
+  const script = `${requires}\n(async () => { ${code} })().then((v) => console.log('@@' + JSON.stringify(v ?? null)), (e) => { console.error(e); process.exit(1); });`;
+  const out = execFileSync(process.execPath, ['--import', 'tsx', '-e', script], { cwd: ROOT, env: { ...process.env, GRADER_DATA_ROOT: root }, encoding: 'utf8' });
+  return JSON.parse(out.slice(out.lastIndexOf('@@') + 2)) as T;
 }

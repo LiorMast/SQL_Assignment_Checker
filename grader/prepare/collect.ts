@@ -37,7 +37,7 @@ export function collect(ex: string, warnings: string[] = []): RawEntry[] {
   }
   const manualRoot = manualDir(ex);
   for (const e of fs.existsSync(manualRoot) ? fs.readdirSync(manualRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)) : []) {
-    if (e.name.startsWith('.') || e.name === 'pairs.json' || e.name === 'grade-edits.json') continue;
+    if (e.name.startsWith('.') || e.name === 'pairs.json' || e.name === 'grade-edits.json' || e.name === 'annotations') continue;
     if (!e.isDirectory() || !/^\d+$/.test(e.name)) {
       warnings.push(`manual-submissions/${ex}/${e.name}: ignored (expected a folder named after a participant ID or a 9-digit ID number)`);
       continue;
