@@ -1,5 +1,6 @@
 import type { SqlSource } from '../../grader/ai/extract';
 import type { FailureCause } from '../../grader/ai/review';
+import type { Comment } from '../../grader/comments';
 import type { Grader } from '../../grader/grader';
 import type { Catalog, Column, Table } from '../../grader/sql/catalog';
 import type { SandboxRun } from '../../grader/sql/sandbox';
@@ -79,8 +80,12 @@ export function checkDdl(run: DdlRun, model: Model, g: Grader): void {
     g.review('ה-DDL חולץ מתמונה (OCR) – יש לבדוק ידנית את הרצתו ואת תוצאות הבדיקות');
   }
   if (!run.statements.length) {
-    // OCR text that holds no statement is the OCR's failure, not a missing DDL.
-    if (!ocr) g.flag(C.MISSING_DDL);
+    // OCR text that holds no statement is the OCR's failure, not a missing DDL. Without OCR it may still rest on the AI
+    // alone (an SQL screenshot on a page with text), so the grader confirms it.
+    if (!ocr) {
+      g.flag(C.MISSING_DDL);
+      g.review('לא נמצא DDL בהגשה – יש לוודא שאין DDL במסמך (למשל בצילום מסך)');
+    }
     return;
   }
   checkStatements(run, g);
@@ -148,15 +153,17 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
   };
   const tableOf = new Map(model.entities.map((e) => [e.name, tables.get(e.name) ?? mergedInto(e)]));
 
-  if (failedTables.length) g.review(`טבלאות שפקודה עליהן נכשלה – המפתחות, האילוצים והטיפוסים שלהן לא נבדקו אוטומטית: ${list(failedTables)}`);
+  /** The review reason for tables whose checks are skipped, with what the checks find on them as a hint (never deducted). */
+  const skipped = (reason: string, names: string[]) => {
+    const { findings } = catalogFindings(catalog, model, tableOf, (t) => names.some((name) => same(name, t.name)));
+    const hints = findings.map((f) => `(${f.comment.no}) ${f.comment.text}: ${f.items.join(', ')}`);
+    return [`${reason}: ${list(names)}`, ...(hints.length ? ['ממצאים אוטומטיים לבדיקה (לא נוכו):', ...hints] : [])].join('\n');
+  };
+  if (failedTables.length) g.review(skipped('טבלאות שפקודה עליהן נכשלה – המפתחות, האילוצים והטיפוסים שלהן לא נבדקו אוטומטית', failedTables));
   if (unverifiedTables.length) {
-    g.review(`טבלאות שפקודה עליהן לא נמצאה מילה במילה בטקסט ה-PDF – המפתחות, האילוצים והטיפוסים שלהן לא נבדקו אוטומטית: ${list(unverifiedTables)}`);
+    g.review(skipped('טבלאות שפקודה עליהן לא נמצאה מילה במילה בטקסט ה-PDF – המפתחות, האילוצים והטיפוסים שלהן לא נבדקו אוטומטית', unverifiedTables));
   }
   const incomplete = (t: Table) => [...failedTables, ...unverifiedTables].some((name) => same(name, t.name));
-  const checked = (entity: string) => {
-    const t = tableOf.get(entity);
-    return t && !incomplete(t) ? t : undefined;
-  };
 
   // A supertype mapped as its subtypes' tables only (one of the ISA mappings the lecturer accepts).
   const subtypes = (e: Entity) => model.entities.filter((sub) => sub.optionalIfMergedInto === e.name);
@@ -187,40 +194,66 @@ function checkTables(run: DdlRun, model: Model, g: Grader): void {
     g.flag(C.MISSING_TABLE, missingTitles, { times: missing.length });
   }
 
-  const noPk = catalog.tables.filter((t) => !t.pk && !incomplete(t));
-  if (noPk.length) g.flag(C.NO_PK, list(noPk.map((t) => t.name)), { times: noPk.length });
+  const { findings, reviews } = catalogFindings(catalog, model, tableOf, (t) => !incomplete(t));
+  for (const f of findings) g.flag(f.comment, f.items.join(', '), { times: f.items.length });
+  for (const reason of reviews) g.review(reason);
+}
+
+/** A comment of the catalog checks, with what it was found on (tables, relationships, rules or columns). */
+interface Finding {
+  comment: Comment;
+  items: string[];
+}
+
+/**
+ * The catalog checks on the tables `include` takes: NO_PK, MISSING_FK (the child table taken), MISSING_CHECK and
+ * NO_IDENTITY (the entity's table taken), INEFFICIENT_TYPES; the findings that have items. `reviews`: the rules the
+ * check can't decide, for the grader to judge.
+ */
+function catalogFindings(catalog: Catalog, model: Model, tableOf: Map<string, Table | undefined>, include: (t: Table) => boolean): { findings: Finding[]; reviews: string[] } {
+  const tables = catalog.tables.filter(include);
+  const taken = (entity: string) => {
+    const t = tableOf.get(entity);
+    return t && include(t) ? t : undefined;
+  };
 
   const byName = (name: string) => catalog.tables.find((t) => same(t.name, name));
   // A foreign key to the parent, or to a table that has one (the trip → the assignment → the vehicle and the driver).
   const references = (child: Table, parent: Table) =>
     child.fks.some((fk) => same(fk.refTable, parent.name) || byName(fk.refTable)?.fks.some((via) => same(via.refTable, parent.name)));
   const missingFks = model.relationships.flatMap(({ child, parent }) => {
-    const [c, p] = [checked(child), tableOf.get(parent)];
+    const [c, p] = [taken(child), tableOf.get(parent)];
     return c && p && c !== p && !references(c, p) ? [`${c.name} → ${p.name}`] : [];
   });
-  if (missingFks.length) g.flag(C.MISSING_FK, missingFks.join(', '), { times: missingFks.length });
 
   const unenforced: string[] = [];
+  const noIdentity: string[] = [];
+  const reviews: string[] = [];
   for (const rule of model.rules) {
-    const t = checked(rule.entity);
+    const t = taken(rule.entity);
     if (!t) continue;
     if (rule.kind === 'identity') {
-      if (!t.columns.some((c) => c.identity)) g.flag(C.NO_IDENTITY, t.name);
+      if (!t.columns.some((c) => c.identity)) noIdentity.push(t.name);
       continue;
     }
     const status = enforcement(rule, t);
     if (status === 'missing') unenforced.push(`${t.name} – ${rule.title}`);
-    if (status === 'other-values') g.review(`ה-CHECK (${t.name} – ${rule.title}) שונה מהצפוי או שלא זוהו בו הערכים – יש לבדוק ידנית`);
-    if (status === 'no-column') g.review(`לא נמצאה עמודה של "${rule.title}" בטבלה ${t.name}, ולא זוהה בה CHECK שאוכף אותו – יש לבדוק ידנית`);
+    if (status === 'other-values') reviews.push(`ה-CHECK (${t.name} – ${rule.title}) שונה מהצפוי או שלא זוהו בו הערכים – יש לבדוק ידנית`);
+    if (status === 'no-column') reviews.push(`לא נמצאה עמודה של "${rule.title}" בטבלה ${t.name}, ולא זוהה בה CHECK שאוכף אותו – יש לבדוק ידנית`);
   }
-  if (unenforced.length) g.flag(C.MISSING_CHECK, unenforced.join(', '), { times: unenforced.length });
 
   const isKey = (t: Table, c: Column) =>
     c.identity || !!t.pk?.some((k) => same(k, c.name)) || t.fks.some((fk) => fk.columns.some((k) => same(k, c.name)));
   const hits = (t: Table, c: Column) =>
     TYPE_RULES.some((r) => r.type.test(c.type) && (!r.column || r.column.test(c.name)) && !r.unless?.test(c.name) && !(r.skipKeys && isKey(t, c)));
-  const inefficient = catalog.tables.filter((t) => !incomplete(t)).flatMap((t) => t.columns.filter((c) => hits(t, c)).map((c) => `${t.name}.${c.name} ${c.type}`));
-  if (inefficient.length) g.flag(C.INEFFICIENT_TYPES, inefficient.join(', '), { times: inefficient.length });
+  const findings: Finding[] = [
+    { comment: C.NO_PK, items: tables.filter((t) => !t.pk).map((t) => t.name) },
+    { comment: C.MISSING_FK, items: missingFks },
+    { comment: C.MISSING_CHECK, items: unenforced },
+    { comment: C.NO_IDENTITY, items: noIdentity },
+    { comment: C.INEFFICIENT_TYPES, items: tables.flatMap((t) => t.columns.filter((c) => hits(t, c)).map((c) => `${t.name}.${c.name} ${c.type}`)) },
+  ];
+  return { findings: findings.filter((f) => f.items.length), reviews };
 }
 
 const STRING = /N?'((?:[^']|'')*)'/g;

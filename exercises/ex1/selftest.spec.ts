@@ -16,6 +16,7 @@ import { ROOT } from '../../grader/paths';
 import { splitStatements } from '../../grader/sql/split';
 import type { StudentResult, Submission } from '../../grader/types';
 import { exercises } from '../registry';
+import { C } from './comments';
 import { checkDdl, mapTables, type DdlRun } from './ddl-checks';
 import { AI_REVIEW_OUTDATED, AI_REVIEW_UNAVAILABLE } from './exercise';
 import type { DdlRunFile } from './pipeline';
@@ -155,6 +156,31 @@ test.describe('DDL checks on schema.sql and its mutations', () => {
     expect(keys(r)).toEqual([]);
     const [table] = run.catalog.tables.filter((t) => t.columns.some((c) => c.name === 'severityGrade')).map((t) => t.name);
     expect(r.review.join('\n')).toMatch(new RegExp(`לא נמצאה מילה במילה.*${table}`));
+  });
+
+  test('an unverified table that lacks a PK: the finding is a hint in its review reason, no NO_PK, the grade unchanged', async ({}, info) => {
+    const sql = mutate(['roadNo int primary key,', 'roadNo int not null unique,']);
+    const index = splitStatements(sql).statements.findIndex((s) => /create table tblRoad\s*\(/.test(s));
+    const run = runSql('hint', sql, 'ai', { verified: { ddl: false }, unverified: { ddl: [index] } });
+    allRan(run);
+    const r = check(info, run);
+    expect(r.flags).toEqual([]);
+    expect(gradeOf(r)).toBe(100);
+    const [reason] = r.review.filter((x) => x.includes('לא נמצאה מילה במילה'));
+    expect(reason.split('\n')).toEqual([
+      'טבלאות שפקודה עליהן לא נמצאה מילה במילה בטקסט ה-PDF – המפתחות, האילוצים והטיפוסים שלהן לא נבדקו אוטומטית: tblRoad',
+      'ממצאים אוטומטיים לבדיקה (לא נוכו):',
+      `(${C.NO_PK.no}) ${C.NO_PK.text}: tblRoad`,
+    ]);
+  });
+
+  test('OCR text without the AI extract drives no catalog deduction: every statement is unverified', async ({}, info) => {
+    const run = runSql('ocr-noai', mutate(['roadNo int primary key,', 'roadNo int not null unique,']), 'ocr', { ai: false });
+    expect(run.unverified).toEqual(run.statements.map((s) => s.index));
+    const r = check(info, run);
+    expect(keys(r)).toEqual(['OCR_SOURCE']);
+    expect(r.review.join('\n')).toMatch(/לא נמצאה מילה במילה.*tblRoad/);
+    expect(r.review.join('\n')).toContain(`(${C.NO_PK.no}) ${C.NO_PK.text}: tblRoad`);
   });
 
   test('tblSensor removed → MISSING_TABLE (its relationship is not a MISSING_FK)', async ({}, info) => {
@@ -525,6 +551,8 @@ test.describe('gradeEx1', () => {
     expect(keys(r)).toEqual(['FEW_CONSTRAINTS', 'MISSING_DDL']);
     expect(r.flags.find((f) => f.key === 'FEW_CONSTRAINTS')!.points).toBe(6);
     expect(r.review).toContain('הערת חילוץ');
+    // It may rest on the AI alone (an SQL screenshot): the grader confirms it.
+    expect(r.review).toContain('לא נמצא DDL בהגשה – יש לוודא שאין DDL במסמך (למשל בצילום מסך)');
   });
 
   test('no DDL and no AI → reviews, not MISSING_DDL or FEW_CONSTRAINTS', () => {

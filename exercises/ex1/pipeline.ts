@@ -43,8 +43,9 @@ export async function runSql(sub: Submission): Promise<void> {
     const sqlSource = extract?.sqlSource.ddl;
     const sql = sqlSource === 'file' && extract?.sqlFile ? readSql(path.join(dir, extract.sqlFile)) : (extract?.answers.find((a) => a.key === 'ddl')?.sql ?? '');
     const { statements, removed } = splitStatements(sql);
-    // The extract lists them only for the AI's copy, which is what runs unless an attached file does.
-    const unverified = extract?.unverified?.ddl;
+    // The extract lists them only for the AI's copy, which is what runs unless an attached file does. OCR'd text the AI
+    // didn't copy was checked against nothing: none of it is the student's text for sure.
+    const unverified = sqlSource === 'ocr' && !extract?.ai ? statements.map((_, i) => i) : extract?.unverified?.ddl;
     out = { ...out, sqlSource, removed, ...(unverified && { unverified }) };
     count = statements.length;
     if (statements.length) {

@@ -275,7 +275,7 @@ function summaryHtml(exercise: ExerciseInfo, results: StudentResult[]): string {
   li.deduct .pts { color: var(--bad); }
   li.note { color: var(--muted); }
   small { display: block; color: var(--muted); font-size: 12px; word-break: break-word; }
-  .review { margin: 0; color: var(--warn); font-size: 14px; }
+  .review { margin: 0; color: var(--warn); font-size: 14px; white-space: pre-line; }
   .ok { margin: 0; color: var(--good); }
   .edited { margin: 0; font-size: 13px; font-weight: 600; color: #1d4ed8; }
   .feedback { margin-top: auto; font-size: 13px; color: #1d4ed8; }

@@ -189,7 +189,7 @@ a.view-link:hover { color: var(--accent); background: var(--accent-soft); }
 .reviews strong { display: block; margin-bottom: 4px; }
 .reviews ul { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .reviews li { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-.reviews li > span { overflow-wrap: anywhere; min-width: 0; }
+.reviews li > span { overflow-wrap: anywhere; min-width: 0; white-space: pre-line; }
 .reviews li.done > span { text-decoration: line-through; opacity: .7; }
 .reviews .btn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: transparent; }
 .reviews .note-tag { font-size: 12px; font-weight: 600; margin-inline-end: 6px; }
