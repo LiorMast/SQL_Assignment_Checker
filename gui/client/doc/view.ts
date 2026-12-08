@@ -20,6 +20,8 @@ export interface DocViewDeps extends GroupBodyDeps {
   flush(): Promise<void>;
   /** Back to the list. */
   close(): void;
+  /** A group was shown (the PC announces it for the tablet app). */
+  shown(name: string): void;
 }
 
 export interface DocView {
@@ -394,6 +396,7 @@ export function createDocView(deps: DocViewDeps): DocView {
       name = target;
       const hash = `#/ex/${encodeURIComponent(exercise)}/grades/${encodeURIComponent(target)}/doc`;
       if (location.hash !== hash) history.replaceState(history.state, '', hash);
+      deps.shown(target);
       const g = group();
       view.redraw();
       if (g) load(g);

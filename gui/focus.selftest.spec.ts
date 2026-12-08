@@ -1,0 +1,98 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Focus } from './shared/focus';
+import { addSubmission, makeDataRoot, SUB_ID } from './test-fixtures';
+import { startTestServer, type TestServer } from './test-server';
+
+const GROUP_B = 'B';
+
+/** Opens an event stream in the page; the messages collect in window.__events. */
+const listen = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const w = window as unknown as { __events: unknown[] };
+        w.__events = [];
+        const es = new EventSource('/api/events');
+        es.onmessage = (m) => w.__events.push(JSON.parse(m.data as string));
+        es.onopen = () => resolve();
+      }),
+  );
+const events = (page: Page) => page.evaluate(() => (window as unknown as { __events: { type: string }[] }).__events.filter((e) => e.type === 'focus'));
+
+const putFocus = (url: string, body: unknown, grader = true) =>
+  fetch(`${url}/api/focus`, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(grader ? { 'X-Grader': '1' } : {}) }, body: JSON.stringify(body) });
+const getFocus = async (url: string) => ((await (await fetch(`${url}/api/focus`)).json()) as { focus: Focus | null }).focus;
+
+/** Counts the page's PUT /api/focus requests. */
+function countPuts(page: Page): () => number {
+  let n = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'PUT' && new URL(r.url()).pathname === '/api/focus') n++;
+  });
+  return () => n;
+}
+
+test.describe('focus: the group open on the PC', () => {
+  const servers: TestServer[] = [];
+  test.afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => s.stop()));
+  });
+  const start = async (dir: string) => {
+    const root = makeDataRoot(dir);
+    addSubmission(root, '234567', GROUP_B);
+    const s = await startTestServer(root);
+    servers.push(s);
+    return s;
+  };
+  const item = (page: Page, name: string) => page.locator('.item').filter({ has: page.locator('.name', { hasText: name }) });
+
+  test('PUT /api/focus sets the focus and broadcasts it', async ({ page }, info) => {
+    const s = await start(info.outputPath('data'));
+    await page.goto(`${s.url}/#/`);
+    await listen(page);
+    expect(await getFocus(s.url)).toBeNull();
+    const res = await putFocus(s.url, { exercise: 'ex1', group: SUB_ID });
+    expect(res.status).toBe(200);
+    expect((await getFocus(s.url))?.group).toBe(SUB_ID);
+    await expect.poll(() => events(page)).toEqual([{ type: 'focus', exercise: 'ex1', group: SUB_ID }]);
+  });
+
+  test('PUT /api/focus refuses an unknown group or exercise, and a request without X-Grader', async ({ page }, info) => {
+    const s = await start(info.outputPath('data'));
+    await page.goto(`${s.url}/#/`);
+    await listen(page);
+    expect((await putFocus(s.url, { exercise: 'ex1', group: 'nope' })).status).toBe(404);
+    expect((await putFocus(s.url, { exercise: 'ex9', group: SUB_ID })).status).toBe(404);
+    expect((await putFocus(s.url, { exercise: 'ex1', group: SUB_ID }, false)).status).toBe(403);
+    expect(await getFocus(s.url)).toBeNull();
+    await page.waitForTimeout(300);
+    expect(await events(page)).toEqual([]);
+  });
+
+  test('opening a group on the PC announces it, once for quick steps', async ({ page }, info) => {
+    const s = await start(info.outputPath('data'));
+    const puts = countPuts(page);
+    await page.goto(`${s.url}/#/ex/ex1/grades`);
+    await item(page, SUB_ID).locator('.head').click();
+    await item(page, GROUP_B).locator('.head').click();
+    await page.waitForTimeout(600);
+    expect(puts()).toBe(1);
+    expect((await getFocus(s.url))?.group).toBe(GROUP_B);
+
+    // The document view announces the group it shows, and the one next/prev moves to.
+    await page.locator('#view-toggle').click();
+    await expect(page.locator('.doc-view')).toBeVisible();
+    await page.locator('[data-k="doc-next"]:enabled, [data-k="doc-prev"]:enabled').first().click();
+    await expect.poll(() => getFocus(s.url).then((f) => f?.group)).toBe(SUB_ID);
+  });
+
+  test('the app does not announce', async ({ page }, info) => {
+    const s = await start(info.outputPath('data'));
+    const puts = countPuts(page);
+    await page.goto(`${s.url}/?app=1#/ex/ex1/grades`);
+    await item(page, SUB_ID).locator('.head').click();
+    await page.waitForTimeout(600);
+    expect(puts()).toBe(0);
+    expect(await getFocus(s.url)).toBeNull();
+  });
+});

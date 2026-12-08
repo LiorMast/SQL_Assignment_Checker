@@ -8,6 +8,7 @@ import { api, ApiError } from '../api';
 import { el, fmt, icon, loading as loadingLine, num, plural, scheduleRender, setBusy, swap, toast } from '../dom';
 import { onEvent } from '../events';
 import { createDocView } from '../doc/view';
+import { announceFocus } from '../focus';
 import { groupBody, REVIEW, type GroupBodyDeps } from './group-body';
 import { GradesModel, type GroupView } from './model';
 import { createPool } from './pool';
@@ -381,6 +382,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     }
     const hash = `#/ex/${encodeURIComponent(exercise)}/grades${name ? `/${encodeURIComponent(name)}` : ''}`;
     if (location.hash !== hash) history.replaceState(history.state, '', hash);
+    if (name) announceFocus(exercise, name);
     // Closing a row above moves the opened one up: keep its header on screen, below the app's sticky top bar.
     const head = name ? itemNodes.get(name)?.querySelector('.head') : undefined;
     if (head) {
@@ -433,6 +435,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     order: () => visibleGroups().map((g) => g.name),
     flush: () => sync.flush(),
     close: () => setView('list'),
+    shown: (n) => announceFocus(exercise, n),
   });
   listArea.after(doc.element);
 

@@ -131,6 +131,20 @@ export function makeDataRoot(dir: string): string {
   return root;
 }
 
+/** Adds a second submission to a `makeDataRoot` root: a manifest entry, its `main.pdf`, and a graded result in `group`. */
+export function addSubmission(root: string, id: string, group: string): void {
+  const manifestFile = path.join(root, '.work/ex1/manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as Submission[];
+  manifest.push({ id, source: `Other Student_${id}_assignsubmission_file`, dept: 'A', mainPdf: 'main.pdf', files: [], notes: [], members: [] });
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
+  fs.mkdirSync(path.join(root, '.work/ex1', id), { recursive: true });
+  fs.writeFileSync(path.join(root, '.work/ex1', id, 'main.pdf'), tinyPdf());
+  const resultsFile = path.join(root, 'results/ex1/results.json');
+  const results = JSON.parse(fs.readFileSync(resultsFile, 'utf8')) as StudentResult[];
+  results.push({ id, group, graded: true, flags: [], review: [] });
+  fs.writeFileSync(resultsFile, JSON.stringify(results, null, 2));
+}
+
 /**
  * Runs `code` in a child Node process whose data root is `root` (DATA_ROOT is fixed when grader/paths.ts is first
  * imported, so code under test that reads data folders can't run in the test's own process). `code` is the body of an

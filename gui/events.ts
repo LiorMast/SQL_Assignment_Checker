@@ -23,6 +23,8 @@ export type GuiEvent =
   /** `id`: the submission, for 'marks' (a submission's marks or its tablet copy changed). */
   | { type: 'changed'; what: 'results' | 'edits' | 'submissions' | 'excel' | 'marks'; exercise?: string; id?: string }
   | { type: 'job'; job: JobSummary }
+  /** The group the PC opened (gui/api/focus.ts): the tablet app follows it. */
+  | { type: 'focus'; exercise: string; group: string }
   | { type: 'job-line'; id: string; line: string }
   | { type: 'rebuild'; exercise: string; state: 'pending' | 'done' | 'blocked' | 'failed'; message?: string };
 
