@@ -20,6 +20,8 @@ export interface GroupBodyDeps {
   checkAndNext(name: string): void;
   /** One submission panel per submission id, kept across redraws. */
   panelFor(g: GroupView): HTMLElement;
+  /** Opens the group in the document view (the list's rows offer it; the document view itself doesn't). */
+  openDoc?(name: string): void;
 }
 
 /**
@@ -56,6 +58,7 @@ export function groupBody(g: GroupView, deps: GroupBodyDeps): HTMLElement {
       g.checked
         ? null
         : el('button', { class: 'btn small primary', type: 'button', 'data-k': 'check-next', onclick: () => deps.checkAndNext(g.name) }, icon('check'), 'סימון כנבדק ומעבר לקבוצה הבאה'),
+      deps.openDoc ? el('button', { class: 'btn small', type: 'button', 'data-k': 'open-doc', onclick: () => deps.openDoc!(g.name) }, icon('pen'), 'בדיקה על הקובץ') : null,
       el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'copy', onclick: () => void copyFeedback(g, deps.model) }, icon('copy'), 'העתקת משוב לסטודנט'),
       g.edited
         ? el('button', { class: 'btn small ghost danger', type: 'button', 'data-k': 'reset', onclick: () => after(ops.resetGroup(g.name), g.name) }, icon('reset'), 'שחזור לבדיקה האוטומטית')

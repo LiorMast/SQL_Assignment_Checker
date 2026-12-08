@@ -1,0 +1,227 @@
+// The grades tab's document view: one group at a time, its submission's pages with the comments pinned where they
+// apply, and the group's panel (the same as an open row of the list) beside them. Prev/next follow the list's filter
+// and sort. It shares the grades tab's model, saving and undo; the address follows with replaceState (not the router,
+// which would rebuild the tab).
+import type { DocInfo, Layer, Mark } from '../../shared/doc';
+import { api, ApiError } from '../api';
+import { el, fmt, icon, num, swap } from '../dom';
+import { groupBody, type GroupBodyDeps } from '../grades/group-body';
+import type { GroupView } from '../grades/model';
+import { createPagesView, pinsFor, type PinView } from './pages';
+
+export interface DocViewDeps extends GroupBodyDeps {
+  exercise: string;
+  /** The groups' names in the list's current filter and sort order. */
+  order(): string[];
+  /** Saves the grade edits now. */
+  flush(): Promise<void>;
+  /** Back to the list. */
+  close(): void;
+}
+
+export interface DocView {
+  element: HTMLElement;
+  /** Shows that group (loads its submission's pages) and puts it in the address. */
+  show(name: string): void;
+  /** After a change of the model: the panel and the pins. */
+  redraw(): void;
+  /** A submission's marks changed (another device, or the tablet). */
+  onMarksChanged(id: string): void;
+  /** The group shown, if any. */
+  current(): string | undefined;
+  dispose(): void;
+}
+
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+const messageOf = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
+
+export function createDocView(deps: DocViewDeps): DocView {
+  const { model, ops, after, exercise } = deps;
+  const bodyDeps: GroupBodyDeps = { model, ops, after, pool: deps.pool, checkAndNext: deps.checkAndNext, panelFor: deps.panelFor };
+  const pages = createPagesView();
+  let name: string | undefined;
+  let info: DocInfo | undefined;
+  let marks: Mark[] = [];
+  let layer: Layer = 'main';
+  let zoom = 1;
+  /** Counts the loads, so an answer for a group no longer shown is dropped. */
+  let seq = 0;
+  let card: HTMLElement | undefined;
+
+  const group = (): GroupView | undefined => (name ? model.view.byName.get(name) : undefined);
+  const neighbours = () => {
+    const order = deps.order();
+    const at = name ? order.indexOf(name) : -1;
+    return { prev: at > 0 ? order[at - 1] : undefined, next: at >= 0 ? order[at + 1] : order.find((n) => n !== name) };
+  };
+
+  const button = (k: string, label: string, onclick: () => void, content?: (string | SVGSVGElement)[]) =>
+    el('button', { class: 'btn', type: 'button', 'data-k': k, 'aria-label': label, title: label, onclick }, ...(content ?? [label]));
+  const back = button('doc-back', 'חזרה לרשימה', () => deps.close(), ['רשימה']);
+  const prev = button('doc-prev', 'הקבוצה הקודמת', () => go('prev'), ['→ הקודמת']);
+  const next = button('doc-next', 'הקבוצה הבאה', () => go('next'), ['הבאה ←']);
+  const title = el('div', { class: 'doc-title' });
+  const zoomOut = button('zoom-out', 'הקטנה', () => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)]), ['−']);
+  const zoomFit = button('zoom-fit', 'התאמה לרוחב', () => setZoom(1), ['100%']);
+  const zoomIn = button('zoom-in', 'הגדלה', () => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)]), ['+']);
+  const panelToggle = button('doc-panel', 'הערות הקבוצה', () => element.classList.toggle('panel-open'), ['הערות']);
+  const tools = el('div', { class: 'doc-tools' });
+  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), panelToggle);
+  let side: HTMLElement = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' });
+  const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
+
+  function go(which: 'prev' | 'next'): void {
+    const target = neighbours()[which];
+    if (target) view.show(target);
+  }
+
+  function setZoom(z: number): void {
+    zoom = z;
+    zoomFit.textContent = `${Math.round(z * 100)}%`;
+    pages.setZoom(z);
+  }
+
+  function drawTitle(g: GroupView | undefined): void {
+    const parts = [
+      el('span', { class: 'name', dir: 'auto' }, g?.name ?? name ?? ''),
+      g?.students.length ? el('span', { class: 'ids num' }, g.students.join(' · ')) : null,
+      g ? num(g.grade === undefined ? '–' : fmt(g.grade), 'grade') : null,
+    ];
+    title.replaceChildren(...parts.filter((p): p is HTMLSpanElement => p !== null));
+    const { prev: p, next: n } = neighbours();
+    prev.disabled = !p;
+    next.disabled = !n;
+  }
+
+  function drawPins(): void {
+    const g = group();
+    if (!g || !info?.pdf) return;
+    pages.setMarks(marks);
+    pages.setPins(pinsFor(g, info, marks));
+  }
+
+  // ---------- the pin's card
+
+  function closeCard(): void {
+    card?.remove();
+    card = undefined;
+    document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('keydown', onEscape, true);
+  }
+  function onOutside(e: Event): void {
+    if (card && !card.contains(e.target as Node) && !(e.target as Element).closest?.('.pin')) closeCard();
+  }
+  function onEscape(e: KeyboardEvent): void {
+    if (e.key === 'Escape') closeCard();
+  }
+
+  function openCard(pin: PinView, at: DOMRect): void {
+    closeCard();
+    const g = group();
+    if (!g) return;
+    const flag = g.r.flags.find((f) => f.no === pin.no);
+    const suggestion = g.suggestions.find((s) => s.no === pin.no);
+    const text = flag?.text ?? suggestion?.text ?? model.view.comments.find((c) => c.no === pin.no)?.text ?? '';
+    const act = (run: () => boolean) => () => {
+      closeCard();
+      after(run(), g.name);
+    };
+    const body =
+      pin.state === 'pending' && suggestion
+        ? [
+            suggestion.detail ? el('p', { class: 'sug-detail', dir: 'auto' }, suggestion.detail) : null,
+            el('p', { class: 'sug-evidence', dir: 'auto' }, suggestion.evidence),
+            el('p', { class: 'sug-reason', dir: 'auto' }, el('b', {}, 'הסיבה: '), suggestion.reason),
+            el(
+              'div',
+              { class: 'card-actions' },
+              el('span', { class: 'num minus' }, `−${fmt(suggestion.points)}`),
+              el('button', { class: 'btn small primary', type: 'button', 'data-k': 'pin-accept', onclick: act(() => ops.acceptSuggestion(g.name, pin.no)) }, icon('check'), 'אישור'),
+              el('button', { class: 'btn small', type: 'button', 'data-k': 'pin-reject', onclick: act(() => ops.rejectSuggestion(g.name, pin.no)) }, 'דחייה'),
+            ),
+          ]
+        : flag
+          ? [el('p', {}, el('span', { class: 'num minus' }, `−${fmt(flag.points)}`), flag.detail ? el('span', { dir: 'auto' }, ` · ${flag.detail}`) : null)]
+          : [el('p', { class: 'label' }, 'ההערה כבר לא מופיעה בקבוצה')];
+    card = el(
+      'div',
+      { class: 'pin-card', role: 'dialog', 'aria-label': `הערה ${pin.no}` },
+      el('div', { class: 'card-head' }, num(pin.no, 'no'), el('strong', { dir: 'auto' }, text), el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'סגירה', 'data-k': 'pin-close', onclick: closeCard }, icon('x'))),
+      ...body,
+    );
+    element.append(card);
+    // Beside the pin, kept on screen.
+    const width = Math.min(360, innerWidth - 16);
+    card.style.width = `${width}px`;
+    card.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, at.left + at.width / 2 - width / 2))}px`;
+    const below = at.bottom + 8;
+    card.style.top = `${below + card.offsetHeight > innerHeight - 8 ? Math.max(8, at.top - card.offsetHeight - 8) : below}px`;
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onEscape, true);
+  }
+  pages.onPinTap = openCard;
+
+  // ---------- loading a group's submission
+
+  function load(g: GroupView): void {
+    const my = ++seq;
+    info = undefined;
+    marks = [];
+    pages.setMessage('טוען את הקובץ…');
+    api<DocInfo>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(g.r.id)}/doc`).then(
+      (i) => {
+        if (my !== seq) return;
+        info = i;
+        marks = i.marks;
+        layer = i.layer;
+        if (!i.pdf) pages.setMessage('אין קובץ PDF להגשה זו');
+        else pages.setDoc(exercise, g.r.id, i, layer);
+        drawPins();
+      },
+      (error: unknown) => {
+        if (my === seq) pages.setMessage(messageOf(error, 'טעינת הקובץ נכשלה'));
+      },
+    );
+  }
+
+  const view: DocView = {
+    element,
+    show(target) {
+      closeCard();
+      name = target;
+      const hash = `#/ex/${encodeURIComponent(exercise)}/grades/${encodeURIComponent(target)}/doc`;
+      if (location.hash !== hash) history.replaceState(history.state, '', hash);
+      const g = group();
+      view.redraw();
+      if (g) load(g);
+      else pages.setMessage('אין קבוצה כזו');
+    },
+    redraw() {
+      const g = group();
+      drawTitle(g);
+      const nextSide = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' }, g ? groupBody(g, bodyDeps) : null);
+      swap(side, nextSide);
+      side = nextSide;
+      drawPins();
+    },
+    onMarksChanged(id) {
+      const g = group();
+      if (!g || g.r.id !== id || !info) return;
+      const my = seq;
+      api<DocInfo>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(id)}/doc`).then(
+        (i) => {
+          if (my !== seq || !info) return;
+          marks = i.marks;
+          drawPins();
+        },
+        () => {},
+      );
+    },
+    current: () => name,
+    dispose() {
+      seq++;
+      closeCard();
+    },
+  };
+  return view;
+}

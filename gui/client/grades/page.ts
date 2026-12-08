@@ -7,6 +7,7 @@ import type { GuiEvent } from '../../events';
 import { api, ApiError } from '../api';
 import { el, fmt, icon, loading as loadingLine, num, plural, scheduleRender, setBusy, swap, toast } from '../dom';
 import { onEvent } from '../events';
+import { createDocView } from '../doc/view';
 import { groupBody, REVIEW, type GroupBodyDeps } from './group-body';
 import { GradesModel, type GroupView } from './model';
 import { createPool } from './pool';
@@ -37,7 +38,8 @@ const gradeClass = (grade: number | undefined) => (grade === undefined ? '' : gr
 const messageOf = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
 
 interface MountedTab {
-  onChanged(what: Extract<GuiEvent, { type: 'changed' }>['what']): void;
+  /** `id`: the submission, for 'marks'. */
+  onChanged(what: Extract<GuiEvent, { type: 'changed' }>['what'], id?: string): void;
   onRebuild(e: Extract<GuiEvent, { type: 'rebuild' }>): void;
   reload(): void;
   dispose(): void;
@@ -47,7 +49,7 @@ interface MountedTab {
  * Renders the grades tab of `exercise` into `root`; `openGroup` (the deep link #/ex/<ex>/grades/<group>)
  * opens that group. Returns the cleanup: it removes every listener and saves a change still waiting.
  */
-export function renderGradesTab(root: HTMLElement, exercise: string, openGroup?: string): () => void {
+export function renderGradesTab(root: HTMLElement, exercise: string, openGroup?: string, view?: string): () => void {
   let disposed = false;
   let tab: MountedTab | undefined;
   let loading = false;
@@ -63,7 +65,7 @@ export function renderGradesTab(root: HTMLElement, exercise: string, openGroup?:
         loading = false;
         if (disposed) return;
         root.replaceChildren();
-        tab = mountTab(root, exercise, body, openGroup);
+        tab = mountTab(root, exercise, body, openGroup, view);
         if (missed) tab.reload();
       },
       (error: unknown) => {
@@ -80,6 +82,8 @@ export function renderGradesTab(root: HTMLElement, exercise: string, openGroup?:
   const offs = [
     onEvent('changed', (e) => {
       if (e.exercise !== exercise) return;
+      // A submission's marks: only the document view cares (never a reason to load the grades).
+      if (e.what === 'marks') return tab?.onChanged(e.what, e.id);
       if (tab) tab.onChanged(e.what);
       else if (loading) missed = true;
       else load(); // e.g. the first grading of this exercise just finished
@@ -96,11 +100,11 @@ export function renderGradesTab(root: HTMLElement, exercise: string, openGroup?:
   };
 }
 
-function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, openGroup?: string): MountedTab {
+function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, openGroup?: string, initialView?: string): MountedTab {
   const model = new GradesModel(body.base, body.edits);
   const ops = model.ops;
   const apiBase = `/api/exercises/${encodeURIComponent(exercise)}`;
-  const ui = { query: '', sort: 'group' as Sort, filter: 'all' as Filter, openName: null as string | null };
+  const ui = { query: '', sort: 'group' as Sort, filter: 'all' as Filter, openName: null as string | null, view: 'list' as 'list' | 'doc' };
   const itemNodes = new Map<string, HTMLElement>();
   const panels = new Map<string, HTMLElement>();
   let disposed = false;
@@ -132,6 +136,9 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   );
   const count = el('span', { class: 'count', id: 'count', 'aria-live': 'polite' });
   let list = el('div', { class: 'list', id: 'list' });
+  /** The list and its tools: hidden while the document view shows. */
+  const listArea = el('div', { class: 'list-area' }, stats, el('div', { class: 'tools' }, search, sortSelect, chips), el('div', { class: 'meta' }, count), list);
+  const viewToggle = el('button', { class: 'btn', type: 'button', id: 'view-toggle', onclick: () => setView(ui.view === 'doc' ? 'list' : 'doc') }, 'בדיקה על הקובץ');
 
   const after = (changed: boolean, name?: string) => {
     if (changed) afterChange(name);
@@ -159,6 +166,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
         { class: 'actions' },
         undoButton,
         redoButton,
+        viewToggle,
         el('button', { class: 'btn', type: 'button', id: 'open-pool', onclick: () => pool.open() }, 'טבלת הערות'),
         gradesLink,
       ),
@@ -166,10 +174,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     status,
     resultsBanner,
     excelBox,
-    stats,
-    el('div', { class: 'tools' }, search, sortSelect, chips),
-    el('div', { class: 'meta' }, count),
-    list,
+    listArea,
     pool.dialog,
   );
 
@@ -182,7 +187,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     queue.all = false;
     queue.items = new Set();
     queue.pool = false;
-    if (all) renderList();
+    if (ui.view === 'doc') doc.redraw();
+    else if (all) renderList();
     else for (const name of items) renderItem(name);
     if (poolToo && pool.dialog.open) pool.render();
   }
@@ -396,7 +402,10 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     const next = [...order.slice(at + 1), ...order.slice(0, at)].find((n) => n !== name && !model.view.byName.get(n)?.checked);
     after(ops.setChecked(name, true), name);
     scheduleRender(() => {
-      if (!disposed) setOpen(next ?? null);
+      if (disposed) return;
+      if (ui.view === 'doc') {
+        if (next) doc.show(next);
+      } else setOpen(next ?? null);
     });
   }
 
@@ -409,7 +418,41 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     return panel;
   }
 
-  const bodyDeps: GroupBodyDeps = { model, ops, after, pool, checkAndNext, panelFor };
+  const bodyDeps: GroupBodyDeps = { model, ops, after, pool, checkAndNext, panelFor, openDoc: (name) => setView('doc', name) };
+
+  // ---------- the document view (doc/view.ts): one group's pages and its panel; the list stays, hidden
+
+  const doc = createDocView({
+    model,
+    ops,
+    after,
+    pool,
+    checkAndNext,
+    panelFor,
+    exercise,
+    order: () => visibleGroups().map((g) => g.name),
+    flush: () => sync.flush(),
+    close: () => setView('list'),
+  });
+  listArea.after(doc.element);
+
+  /** Switches between the list and the document view (of `name`, else the open row's group, else the first one listed). */
+  function setView(view: 'list' | 'doc', name?: string): void {
+    const target = name ?? (ui.view === 'doc' ? doc.current() : ui.openName) ?? visibleGroups()[0]?.name;
+    if (view === 'doc' && !target) return;
+    ui.view = view;
+    listArea.hidden = view === 'doc';
+    doc.element.hidden = view !== 'doc';
+    root.closest('main')?.classList.toggle('doc-mode', view === 'doc');
+    viewToggle.textContent = view === 'doc' ? 'רשימת הקבוצות' : 'בדיקה על הקובץ';
+    if (view === 'doc') {
+      doc.show(target!);
+      return;
+    }
+    renderList();
+    ui.openName = null;
+    setOpen(target ?? null);
+  }
 
   function setFilter(filter: Filter): void {
     ui.filter = filter;
@@ -554,11 +597,16 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   updateChrome();
   renderExcel(body.excel);
   renderList();
-  if (openGroup && model.view.byName.has(openGroup)) setOpen(openGroup);
+  if (openGroup && model.view.byName.has(openGroup)) {
+    if (initialView === 'doc') setView('doc', openGroup);
+    else setOpen(openGroup);
+  }
 
   return {
-    onChanged(what) {
-      if (what === 'edits') sync.onRemoteEdits();
+    onChanged(what, id) {
+      if (what === 'marks') {
+        if (id) doc.onMarksChanged(id);
+      } else if (what === 'edits') sync.onRemoteEdits();
       else if (what === 'results') sync.onNewResults();
       else if (what === 'excel') void sync.reload(); // grades.xlsx opened or closed in Excel: the banner
     },
@@ -579,6 +627,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     reload: () => void sync.reload(),
     dispose() {
       disposed = true;
+      doc.dispose();
+      root.closest('main')?.classList.remove('doc-mode');
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('beforeunload', onBeforeUnload);
       if (pool.dialog.open) pool.close();

@@ -12,7 +12,7 @@ export const EXERCISE_TABS = [
   { key: 'reports', label: 'דוחות' },
 ];
 
-type TabPage = (panel: HTMLElement, ex: string, group?: string) => void | (() => void) | Promise<void | (() => void)>;
+type TabPage = (panel: HTMLElement, ex: string, group?: string, view?: string) => void | (() => void) | Promise<void | (() => void)>;
 
 const TAB_PAGES: Record<string, TabPage> = {
   steps: stepsPage,
@@ -22,8 +22,8 @@ const TAB_PAGES: Record<string, TabPage> = {
 };
 
 /** Renders the tabs for `tab` and the tab's content; false when there is no such tab. */
-/** `group` is the deep link of the grades tab (#/ex/<ex>/grades/<group>): that group opens. */
-export function exercisePage(main: HTMLElement, ex: string, tab: string, group?: string): ReturnType<TabPage> | false {
+/** `group` is the deep link of the grades tab (#/ex/<ex>/grades/<group>): that group opens; `view` 'doc' opens it in the document view. */
+export function exercisePage(main: HTMLElement, ex: string, tab: string, group?: string, view?: string): ReturnType<TabPage> | false {
   const current = EXERCISE_TABS.find((t) => t.key === tab);
   if (!current) return false;
   document.title = `${ex} · ${current.label} · לוח בקרה`;
@@ -39,5 +39,5 @@ export function exercisePage(main: HTMLElement, ex: string, tab: string, group?:
     ),
     panel,
   );
-  return TAB_PAGES[tab](panel, ex, group);
+  return TAB_PAGES[tab](panel, ex, group, view);
 }
