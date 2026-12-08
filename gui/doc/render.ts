@@ -14,16 +14,29 @@ export interface Line { x0: number; y0: number; x1: number; y1: number; words: s
 export const RENDER_DPI = 200;
 export const renderDir = (ex: string, id: string) => path.join(workDir(ex), id, 'render');
 
-/** Every page's size in points (`pdfinfo -f 1 -l 9999`: "Page    1 size: 595.2 x 841.92 pts"). */
+/**
+ * Every page's size in points as it is shown: the CropBox (`pdfinfo -f 1 -l 9999`: "Page    1 size: 595.2 x 841.92
+ * pts"), width and height swapped for a page with /Rotate 90 or 270 ("Page    1 rot:   90"). The images and the word
+ * boxes use the same box (-cropbox) and come out rotated.
+ */
 export async function pdfPages(pdf: string): Promise<DocPage[]> {
   const out = await run('pdfinfo', ['-f', '1', '-l', '9999', pdf]);
+  const rotation = new Map([...out.matchAll(/^Page\s+(\d+)\s+rot:\s+(-?\d+)/gm)].map((m) => [Number(m[1]), Number(m[2])]));
   const pages: DocPage[] = [];
-  for (const m of out.matchAll(/^Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)/gm)) pages.push({ page: Number(m[1]), width: Number(m[2]), height: Number(m[3]) });
+  for (const m of out.matchAll(/^Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)/gm)) {
+    const page = Number(m[1]);
+    const turned = Math.abs(rotation.get(page) ?? 0) % 180 === 90;
+    const [width, height] = turned ? [Number(m[3]), Number(m[2])] : [Number(m[2]), Number(m[3])];
+    pages.push({ page, width, height });
+  }
   if (!pages.length) throw new Error('pdfinfo found no pages');
   return pages;
 }
 
-const baseName = (pdf: string, layer: Layer, page: number) => `${layer}-${sha256(fs.readFileSync(pdf)).slice(0, 8)}-p${page}`;
+/** Bumped when what is rendered changes, so older cached files are not used. */
+const RENDER_VERSION = '2';
+const baseName = (pdf: string, layer: Layer, page: number) =>
+  `${layer}-${sha256(Buffer.concat([Buffer.from(`${RENDER_VERSION}:`), fs.readFileSync(pdf)])).slice(0, 8)}-p${page}`;
 
 /** Renders in progress, by output file: concurrent requests for one page share one render. */
 const inFlight = new Map<string, Promise<string>>();
@@ -49,10 +62,12 @@ function cached(file: string, make: (temp: string) => Promise<void>): Promise<st
   return pending;
 }
 
-async function checkPage(pdf: string, page: number): Promise<void> {
+/** The page's size as shown; throws when the PDF has no such page. */
+async function checkPage(pdf: string, page: number): Promise<DocPage> {
   if (!Number.isInteger(page) || page < 1) throw new Error(`no page ${page}`);
-  const count = (await pdfPages(pdf)).length;
-  if (page > count) throw new Error(`no page ${page} (the PDF has ${count})`);
+  const pages = await pdfPages(pdf);
+  if (page > pages.length) throw new Error(`no page ${page} (the PDF has ${pages.length})`);
+  return pages[page - 1];
 }
 
 /** The page as a PNG at RENDER_DPI; its path. */
@@ -62,7 +77,7 @@ export function renderPage(pdf: string, dir: string, layer: Layer, page: number)
     await checkPage(pdf, page);
     // pdftoppm adds the extension itself: write to <temp>.png, then move it to the temp name.
     try {
-      await run('pdftoppm', ['-r', String(RENDER_DPI), '-png', '-singlefile', '-f', String(page), '-l', String(page), pdf, temp]);
+      await run('pdftoppm', ['-cropbox', '-r', String(RENDER_DPI), '-png', '-singlefile', '-f', String(page), '-l', String(page), pdf, temp]);
       fs.renameSync(`${temp}.png`, temp);
     } finally {
       fs.rmSync(`${temp}.png`, { force: true });
@@ -87,13 +102,12 @@ const decode = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').repl
 const attr = (tag: string, name: string) => Number(new RegExp(`\\b${name}="([\\d.]+)"`).exec(tag)?.[1] ?? 0);
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 
-/** Parses `pdftotext -bbox-layout` output of one page into lines of words. */
-function parseLines(xhtml: string): Line[] {
-  const page = /<page\b[^>]*>/.exec(xhtml)?.[0];
-  if (!page) return [];
-  const W = attr(page, 'width');
-  const H = attr(page, 'height');
-  if (!W || !H) return [];
+/**
+ * Parses `pdftotext -bbox-layout` output of one page into lines of words, as fractions of `size` (the page as shown:
+ * on a rotated page the coordinates are rotated, though the <page> element keeps the unrotated size).
+ */
+function parseLines(xhtml: string, size: DocPage): Line[] {
+  const { width: W, height: H } = size;
   const lines: Line[] = [];
   for (const m of xhtml.matchAll(/<line\b([^>]*)>([\s\S]*?)<\/line>/g)) {
     const words = [...m[2].matchAll(/<word\b[^>]*>([\s\S]*?)<\/word>/g)].map((w) => readingOrder(decode(w[1]).trim())).filter(Boolean);
@@ -107,9 +121,9 @@ function parseLines(xhtml: string): Line[] {
 export async function pageLines(pdf: string, dir: string, layer: Layer, page: number): Promise<Line[]> {
   const file = path.join(dir, `${baseName(pdf, layer, page)}.lines.json`);
   await cached(file, async (temp) => {
-    await checkPage(pdf, page);
-    const xhtml = await run('pdftotext', ['-bbox-layout', '-f', String(page), '-l', String(page), pdf, '-']);
-    fs.writeFileSync(temp, JSON.stringify(parseLines(xhtml)));
+    const size = await checkPage(pdf, page);
+    const xhtml = await run('pdftotext', ['-cropbox', '-bbox-layout', '-f', String(page), '-l', String(page), pdf, '-']);
+    fs.writeFileSync(temp, JSON.stringify(parseLines(xhtml, size)));
   });
   return JSON.parse(fs.readFileSync(file, 'utf8')) as Line[];
 }

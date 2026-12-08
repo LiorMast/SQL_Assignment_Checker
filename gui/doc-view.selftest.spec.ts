@@ -323,7 +323,7 @@ test.describe('document view', () => {
   });
 
   test('a pin whose flag was removed is faded', async ({ page }, info) => {
-    const { server, marks } = await setup(page, info);
+    const { server, marks, edits } = await setup(page, info);
     await openDoc(page, server);
     await tool(page, 'pin');
     const p = await at(page, 1, 0.5, 0.5);
@@ -337,9 +337,12 @@ test.describe('document view', () => {
     await page.waitForTimeout(300);
     expect(marks()?.marks.length).toBe(1);
     // Its card deletes the location only.
+    const before = edits();
     await pin.click();
     await page.locator('.pin-card [data-k="pin-delete"]').click();
     await expect.poll(() => marks()?.marks.length).toBe(0);
+    await page.waitForTimeout(300);
+    expect(edits()).toEqual(before);
   });
 
   test("another device's mark appears; a stroke in progress survives", async ({ page }, info) => {
@@ -367,5 +370,67 @@ test.describe('document view', () => {
     expect(download.suggestedFilename()).toBe(`${SUB_ID}.pdf`);
     expect(fs.existsSync(path.join(root, 'results/ex1/annotated', `${SUB_ID}.pdf`))).toBe(true);
     await expect(page.locator('[data-k="export"]')).toBeEnabled();
+  });
+  test('a tap outside the picker or a pin card only closes it', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    const [a, b] = await onPage(page, 1, [[0.4, 0.5], [0.6, 0.55]]);
+    await page.mouse.click(a.x, a.y);
+    await expect(page.locator('.picker')).toHaveCount(1);
+    await page.mouse.click(b.x, b.y);
+    await expect(page.locator('.picker')).toHaveCount(0);
+    await page.waitForTimeout(200);
+    await expect(page.locator('.picker')).toHaveCount(0);
+    await docView(page).locator(`.pin[data-no="${no('ERD_ISA')}"]`).click();
+    await expect(page.locator('.pin-card')).toHaveCount(1);
+    await page.mouse.click(a.x, a.y);
+    await expect(page.locator('.pin-card')).toHaveCount(0);
+    await page.waitForTimeout(200);
+    await expect(page.locator('.picker')).toHaveCount(0);
+  });
+
+  test('a palm on the screen while the pen draws neither scrolls nor breaks the stroke', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    const pen = await line(page, 1, [0.2, 0.5], [0.6, 0.55]);
+    const pages = docView(page).locator('.doc-pages');
+    const before = await pages.evaluate((e) => e.scrollTop);
+    await page.evaluate(({ pen }) => {
+      const fire = (type: string, p: { x: number; y: number }, pointerId: number, pointerType: string) => {
+        const target = document.elementFromPoint(p.x, p.y) ?? document.body;
+        target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType, isPrimary: pointerType === 'pen', clientX: p.x, clientY: p.y, pressure: 0.5, buttons: type === 'pointerup' ? 0 : 1 }));
+      };
+      fire('pointerdown', pen[0], 7, 'pen');
+      const palm = { x: pen[0].x + 40, y: pen[0].y + 80 };
+      fire('pointerdown', palm, 8, 'touch');
+      pen.slice(1).forEach((p, i) => {
+        fire('pointermove', p, 7, 'pen');
+        fire('pointermove', { x: palm.x, y: palm.y - 30 * (i + 1) }, 8, 'touch');
+      });
+      fire('pointerup', pen[pen.length - 1], 7, 'pen');
+      fire('pointerup', palm, 8, 'touch');
+    }, { pen });
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    expect(await pages.evaluate((e) => e.scrollTop)).toBe(before);
+  });
+
+  test('a comment can be pinned in more than one place', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    for (const y of [0.4, 0.6]) {
+      const p = await at(page, 1, 0.5, y);
+      await page.mouse.click(p.x, p.y);
+      const picker = page.locator('.picker');
+      if (y === 0.4) {
+        await picker.locator('[data-k="pick-search"]').fill(String(no('MISSING_FK')));
+      }
+      await picker.locator(`[data-k="pick-${no('MISSING_FK')}"]`).click();
+      await expect(picker).toHaveCount(0);
+    }
+    await expect.poll(() => marks()?.marks.filter((m) => m.kind === 'pin' && m.no === no('MISSING_FK')).length).toBe(2);
+    await expect(docView(page).locator(`.pin[data-no="${no('MISSING_FK')}"]`)).toHaveCount(2);
   });
 });

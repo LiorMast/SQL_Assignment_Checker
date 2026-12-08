@@ -256,11 +256,9 @@ export function createDocView(deps: DocViewDeps): DocView {
     const s = store;
     if (!g || !s) return;
     closeCard();
-    const placed = new Set<number>(allowNone ? [] : s.marks.flatMap((m) => (m.kind === 'pin' ? [m.no] : [])));
     openPicker(screen, {
       g,
       comments: model.view.comments,
-      placed,
       allowNone,
       onPick: (no) => {
         if (s === store) onPick(s, no);
@@ -295,8 +293,11 @@ export function createDocView(deps: DocViewDeps): DocView {
     document.removeEventListener('pointerdown', onOutside, true);
     document.removeEventListener('keydown', onEscape, true);
   }
+  /** A tap outside only closes the card (a tap on another pin opens that one's card). */
   function onOutside(e: Event): void {
-    if (card && !card.contains(e.target as Node) && !(e.target as Element).closest?.('.pin')) closeCard();
+    if (!card || card.contains(e.target as Node) || (e.target as Element).closest?.('.pin')) return;
+    closeCard();
+    e.stopPropagation();
   }
   function onEscape(e: KeyboardEvent): void {
     if (e.key === 'Escape') closeCard();

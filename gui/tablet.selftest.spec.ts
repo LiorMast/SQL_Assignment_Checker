@@ -77,10 +77,7 @@ test.describe('tablet round trip', () => {
   });
 
   test('push copies the clean PDF and opens Notes', async ({ page }, info) => {
-    const { main, sdcard, sub, tabletCopy, marks } = await setup(page, info);
-    // Even with a tablet copy, the tablet gets the clean original.
-    fs.mkdirSync(path.dirname(tabletCopy), { recursive: true });
-    fs.writeFileSync(tabletCopy, await textPdf(page, '<p>old handwriting</p>'));
+    const { main, sdcard, sub, marks } = await setup(page, info);
     const res = await fetch(`${sub}/tablet/push`, POST);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ opened: true, path: `/sdcard/Documents/Grading/ex1-${SUB_ID}.pdf` });
@@ -89,6 +86,29 @@ test.describe('tablet round trip', () => {
     expect(am).toContain(`"-p","${NOTES_PACKAGE}"`);
     expect(am).toContain(`"-d","file:///sdcard/Documents/Grading/ex1-${SUB_ID}.pdf"`);
     expect(Date.parse(marks().tablet!.pushedAt)).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  test('a second push is refused while the tablet holds handwriting not pulled yet', async ({ page }, info) => {
+    const { sdcard, sub, saved } = await setup(page, info);
+    expect((await fetch(`${sub}/tablet/push`, POST)).status).toBe(200);
+    const handwritten = await textPdf(page, '<p>handwritten</p>');
+    // Samsung Notes saves over the pushed file.
+    saved(`Documents/Grading/ex1-${SUB_ID}.pdf`, handwritten, 60);
+    const res = await fetch(`${sub}/tablet/push`, POST);
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toBe('בטאבלט יש עותק עם כתב יד שעוד לא נמשך – יש למשוך אותו קודם');
+    expect(fs.readFileSync(path.join(sdcard, 'Documents/Grading', `ex1-${SUB_ID}.pdf`)).equals(handwritten)).toBe(true);
+  });
+
+  test('after a pull, a push sends the handwritten copy, so the next round keeps it', async ({ page }, info) => {
+    const { sdcard, sub, saved, tabletCopy } = await setup(page, info);
+    expect((await fetch(`${sub}/tablet/push`, POST)).status).toBe(200);
+    const handwritten = await textPdf(page, '<p>handwritten</p>');
+    saved(`Documents/Grading/ex1-${SUB_ID}.pdf`, handwritten, 60);
+    expect((await fetch(`${sub}/tablet/pull`, POST)).status).toBe(200);
+    expect((await fetch(`${sub}/tablet/push`, POST)).status).toBe(200);
+    expect(fs.readFileSync(path.join(sdcard, 'Documents/Grading', `ex1-${SUB_ID}.pdf`)).equals(fs.readFileSync(tabletCopy))).toBe(true);
+    expect(fs.readFileSync(tabletCopy).equals(handwritten)).toBe(true);
   });
 
   test('pull takes the newest saved copy after the push', async ({ page }, info) => {
@@ -111,6 +131,17 @@ test.describe('tablet round trip', () => {
     const info2 = await doc();
     expect(info2.layer).toBe('tablet');
     expect(info2.tabletPages).toHaveLength(1);
+  });
+
+  test("pull never takes another submission's file whose id starts the same", async ({ page }, info) => {
+    const { sub, tabletCopy, saved } = await setup(page, info);
+    expect((await fetch(`${sub}/tablet/push`, POST)).status).toBe(200);
+    const mine = await textPdf(page, '<p>mine</p>');
+    saved(`Documents/Grading/ex1-${SUB_ID}.pdf`, mine, 30);
+    saved(`Documents/Grading/ex1-${SUB_ID}7.pdf`, await textPdf(page, '<p>another student</p>'), 90);
+    saved(`Download/xex1-${SUB_ID}.pdf`, await textPdf(page, '<p>not ours either</p>'), 90);
+    expect((await fetch(`${sub}/tablet/pull`, POST)).status).toBe(200);
+    expect(fs.readFileSync(tabletCopy).equals(mine)).toBe(true);
   });
 
   test('pull refuses a non-PDF', async ({ page }, info) => {
@@ -136,6 +167,15 @@ test.describe('tablet round trip', () => {
     expect(fs.existsSync(tabletCopy)).toBe(false);
     expect((await doc()).layer).toBe('main');
     expect(marks().tablet).toEqual({ pushedAt: expect.any(String) });
+  });
+
+  test('a broken main.pdf is not sent', async ({ page }, info) => {
+    const { main, sdcard, sub } = await setup(page, info);
+    fs.writeFileSync(main, 'not a pdf');
+    const res = await fetch(`${sub}/tablet/push`, POST);
+    expect(res.status).toBe(404);
+    expect(await errorOf(res)).toBe('אין קובץ PDF להגשה זו');
+    expect(fs.existsSync(path.join(sdcard, 'Documents/Grading', `ex1-${SUB_ID}.pdf`))).toBe(false);
   });
 
   test('remoteName refuses unsafe ids', () => {

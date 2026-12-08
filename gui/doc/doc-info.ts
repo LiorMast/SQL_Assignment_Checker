@@ -7,7 +7,7 @@ import { loadExtract } from '../../grader/ai/extract';
 import { tabletCopyFile, workDir } from '../../grader/paths';
 import { readRawResults } from '../../grader/results';
 import type { StudentResult } from '../../grader/types';
-import type { Anchor, DocInfo, Layer } from '../shared/doc';
+import type { Anchor, DocInfo, DocPage, Layer } from '../shared/doc';
 import { evidenceSegments, placeAnchors, type AnchorRequest } from './anchors';
 import { loadMarks } from './marks';
 import { pageLines, pdfPages, renderDir, type Line } from './render';
@@ -29,6 +29,15 @@ export function basePdf(ex: string, id: string): { file: string; layer: Layer } 
   if (tablet) return { file: tablet, layer: 'tablet' };
   const main = layerPdf(ex, id, 'main');
   return main ? { file: main, layer: 'main' } : undefined;
+}
+
+/** A PDF's pages, or undefined when poppler can't read it (prepare leaves a broken main.pdf in place when extraction failed). */
+export async function readablePages(file: string): Promise<DocPage[] | undefined> {
+  try {
+    return await pdfPages(file);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The submission's automatic result (results.json), or undefined before the first grade run. */
@@ -74,10 +83,10 @@ export async function docInfo(ex: string, id: string): Promise<DocInfo> {
   if (!exercises[ex]) throw new Error(`unknown exercise ${ex}`);
   const { marks, tablet } = loadMarks(ex, id);
   const main = layerPdf(ex, id, 'main');
-  if (!main) return { pdf: false, layer: 'main', pages: [], marks, ...(tablet ? { tablet } : {}), anchors: {} };
-  const pages = await pdfPages(main);
+  const pages = main && (await readablePages(main));
+  if (!main || !pages) return { pdf: false, layer: 'main', pages: [], marks, ...(tablet ? { tablet } : {}), anchors: {} };
   const tabletFile = layerPdf(ex, id, 'tablet');
-  const tabletPages = tabletFile ? await pdfPages(tabletFile) : undefined;
+  const tabletPages = tabletFile ? await readablePages(tabletFile) : undefined;
   return {
     pdf: true,
     layer: tabletPages ? 'tablet' : 'main',

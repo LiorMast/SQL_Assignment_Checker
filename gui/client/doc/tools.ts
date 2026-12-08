@@ -76,6 +76,8 @@ export function attachTools(pages: PagesView, opts: ToolOptions): () => void {
       }
     }
   };
+  /** A palm resting on the screen while the pen draws must not scroll the page under it. */
+  const drawing = () => [...gestures.values()].some((g) => g.kind === 'ink' || g.kind === 'box' || g.kind === 'erase');
   const boxOf = (g: Extract<Gesture, { kind: 'box' }>) => ({
     page: g.page,
     x: round4(Math.min(g.x0, g.x)),
@@ -105,7 +107,7 @@ export function attachTools(pages: PagesView, opts: ToolOptions): () => void {
       if (hit) gestures.set(e.pointerId, { kind: 'tap', x: e.clientX, y: e.clientY });
       return; // native scrolling and clicks
     } else if (!draws) {
-      gestures.set(e.pointerId, { kind: 'scroll', x: e.clientX, y: e.clientY });
+      if (!drawing()) gestures.set(e.pointerId, { kind: 'scroll', x: e.clientX, y: e.clientY });
       return;
     } else if (tool === 'eraser') {
       gestures.set(e.pointerId, { kind: 'erase', erased: new Set() });
@@ -119,6 +121,7 @@ export function attachTools(pages: PagesView, opts: ToolOptions): () => void {
       const rect = shape(hit.page, 'rect', { x: String(hit.x), y: String(hit.y), width: '0', height: '0', class: 'live-box', 'vector-effect': 'non-scaling-stroke' });
       gestures.set(e.pointerId, { kind: 'box', page: hit.page, x0: hit.x, y0: hit.y, x: hit.x, y: hit.y, rect });
     }
+    for (const [id, other] of gestures) if (other.kind === 'scroll') gestures.delete(id); // a palm that landed first
     const g = gestures.get(e.pointerId);
     if (g?.kind === 'erase') erase(e, g.erased);
     capture(e);

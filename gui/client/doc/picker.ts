@@ -8,8 +8,6 @@ import type { GroupView } from '../grades/model';
 export interface PickerOptions {
   g: GroupView;
   comments: Comment[];
-  /** Comment numbers left out of the group's lists (those that already have a pin). */
-  placed: Set<number>;
   /** Offer "ללא הערה" (a box needs no comment). */
   allowNone: boolean;
   onPick(no: number | undefined): void;
@@ -47,8 +45,8 @@ export function openPicker(at: DOMRect, opts: PickerOptions): void {
     'div',
     { class: 'picker', role: 'dialog', 'aria-label': 'בחירת הערה' },
     el('strong', {}, 'לאיזו הערה?'),
-    ...list('הערות הקבוצה', g.r.flags.filter((f) => !opts.placed.has(f.no)).map((f) => option(f.no, f.text, `−${fmt(f.points)}`))),
-    ...list('הצעות AI שלא אושרו (המיקום בלבד)', pending.filter((s) => !opts.placed.has(s.no)).map((s) => option(s.no, s.text, 'AI'))),
+    ...list('הערות הקבוצה', g.r.flags.map((f) => option(f.no, f.text, `−${fmt(f.points)}`))),
+    ...list('הצעות AI שלא אושרו (המיקום בלבד)', pending.map((s) => option(s.no, s.text, 'AI'))),
     search,
     results,
     el(
@@ -67,8 +65,11 @@ export function openPicker(at: DOMRect, opts: PickerOptions): void {
   // A keyboard comes with a fine pointer; on the tablet the on-screen keyboard would cover the page.
   if (matchMedia('(pointer: fine)').matches) search.focus();
 
+  // A tap outside only closes the picker: it doesn't also start a new pin or stroke.
   const onOutside = (e: Event) => {
-    if (!box.contains(e.target as Node)) closePicker();
+    if (box.contains(e.target as Node)) return;
+    closePicker();
+    e.stopPropagation();
   };
   const onEscape = (e: KeyboardEvent) => {
     if (e.key === 'Escape') closePicker();

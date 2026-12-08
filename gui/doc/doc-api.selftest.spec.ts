@@ -161,4 +161,21 @@ test.describe('document API', () => {
       fs.writeFileSync(main, saved);
     }
   });
+  test('a broken main.pdf counts as none: doc, page and export say so', async () => {
+    const main = path.join(root, '.work/ex1', SUB_ID, 'main.pdf');
+    const saved = fs.readFileSync(main);
+    // prepare leaves the copied file in place when its text could not be extracted.
+    fs.writeFileSync(main, 'not a pdf');
+    try {
+      const res = await fetch(api(`${SUB_ID}/doc`));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ pdf: false, pages: [], anchors: {} });
+      expect((await fetch(api(`${SUB_ID}/pages/main/1.png`))).status).toBe(404);
+      const exported = await fetch(api(`${SUB_ID}/annotated`), { method: 'POST', headers: { 'X-Grader': '1' } });
+      expect(exported.status).toBe(404);
+      expect(((await exported.json()) as { error: string }).error).toBe('אין קובץ PDF להגשה זו');
+    } finally {
+      fs.writeFileSync(main, saved);
+    }
+  });
 });

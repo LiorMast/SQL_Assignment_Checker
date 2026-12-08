@@ -95,10 +95,15 @@ export async function pushAndOpen(ex: string, id: string, pdf: string): Promise<
   return { opened, path: remote, pushedAt };
 }
 
-/** The newest file in SAVED_DIRS whose name contains the submission's name and that changed after `since`; undefined when none. */
+/**
+ * The newest PDF in SAVED_DIRS named for the submission and changed after `since`; undefined when none. The name must
+ * stand on its own ("ex1-123456 (1).pdf" counts, "ex1-1234567.pdf" — another submission — doesn't).
+ */
 export async function findSaved(ex: string, id: string, since: Date): Promise<string | undefined> {
   await requireDevice();
   const name = remoteName(ex, id);
+  // name holds only [a-z0-9-]: safe in a pattern as it is.
+  const ours = new RegExp(`(^|[^a-z0-9])${name}([^a-z0-9][^/]*)?\\.pdf$`, 'i');
   let newest: { path: string; mtime: number } | undefined;
   for (const dir of SAVED_DIRS) {
     let stdout: string;
@@ -109,7 +114,7 @@ export async function findSaved(ex: string, id: string, since: Date): Promise<st
     }
     for (const line of stdout.split('\n')) {
       const m = /^(\d+):(.+)$/.exec(line.trim());
-      if (!m || !/\.pdf$/i.test(m[2])) continue;
+      if (!m || !ours.test(m[2].slice(m[2].lastIndexOf('/') + 1))) continue;
       const mtime = Number(m[1]) * 1000;
       if (mtime > since.getTime() && (!newest || mtime > newest.mtime)) newest = { path: m[2], mtime };
     }

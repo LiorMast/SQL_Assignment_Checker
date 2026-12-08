@@ -100,8 +100,9 @@ export async function exportAnnotated(ex: string, id: string): Promise<string> {
   const result = applyEdits(readRawResults(ex) ?? [], exercise.comments, loadEdits(ex)).results.find((r) => r.id === id);
   if (!result) throw new HttpError(404, 'אין תוצאה להגשה זו (יש להריץ בדיקה)');
   const base = basePdf(ex, id);
-  if (!base) throw new HttpError(404, 'אין קובץ PDF להגשה זו');
-  const info = { ...(await docInfo(ex, id)), layer: base.layer };
+  const doc = await docInfo(ex, id);
+  if (!base || !doc.pdf || (base.layer === 'tablet' && !doc.tabletPages)) throw new HttpError(404, 'אין קובץ PDF להגשה זו');
+  const info = { ...doc, layer: base.layer };
   const pages = (base.layer === 'tablet' ? info.tabletPages : info.pages) ?? [];
   const dir = renderDir(ex, id);
   const images: string[] = [];
