@@ -1,0 +1,73 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A grader for the Ruppin "Database Management" course's SQL exercises (currently Ex1: ERD, 3NF tables, constraints and SQL Server DDL, submitted as PDF). It runs the students' DDL on SQL Server in Docker, asks Claude Code (`claude -p`, the user's subscription, no API key) for judgment-call *suggestions*, and serves a Hebrew RTL GUI where the grader accepts or rejects them. The full design and the decisions behind it are in `docs/superpowers/specs/2026-12-06-sql-assignment-checker-design.md`; the Ex1 rubric sign-off and grading checklist are in `docs/signoff/ex1.md`.
+
+## Hard rules
+
+- **Never notify students.** Nothing may send email or trigger a Moodle notification. Moodle's "Upload grading worksheet" always notifies students and is never used. Any Moodle write must go through quick grading with `sendstudentnotifications=0` forced. For Ex1, grades are typed in by hand from the GUI's "רשימה להזנה במודל" page.
+- **AI suggestions cost nothing until the grader accepts them** in the GUI (`grade-edits.json`). Running SQL stays deterministic.
+- **A failure is a review reason, never a deduction.** An error inside a `Grader.check`, a missing artifact, an unavailable AI or OCR'd SQL all become review reasons.
+- **The AI may never silently "fix" student SQL.** Extracted SQL must be found verbatim in the PDF text (`grader/ai/verbatim.ts`). SQL that isn't found is marked unverified and gets no automatic deductions.
+- Student data (`exercises/*/הגשות/`, `exercises/*/moodle/`, `manual-submissions/*`, `reference material/`, `.work/`, `results/`) is git-ignored and must stay that way.
+
+## Commands
+
+Prerequisites: Node >= 20.12, Docker, Python 3, poppler-utils, tesseract with `heb`, libreoffice and the `claude` CLI. Copy `.env.example` to `.env` and set `MSSQL_SA_PASSWORD`.
+
+```bash
+npm run setup:py                       # .venv with sqlglot (used by tools/transpile.py)
+npm run db:up / npm run db:down        # SQL Server 2022 container on 127.0.0.1:14330
+
+npm run grade -- ex1                   # full run: prepare → extract → members → sql → review → Playwright
+npm run grade -- ex1 --student <id>    # re-grade one already-prepared submission (does not re-prepare)
+npm run grade -- ex1 --skip-ai         # no AI; --refresh-ai ignores cached AI answers; --workers=N
+npm run report -- ex1                  # rewrite grades.xlsx / feedback / summary from results.json + grade-edits.json
+npm run calibrate -- ex1               # per-comment accepted/rejected/pending counts of AI suggestions
+npm run gui                            # GUI on http://127.0.0.1:5180 ([--port N] [--dev] [--lan])
+
+npm run selftest                       # all self-tests (Playwright project "selftest")
+npx playwright test --project=selftest grader/text.selftest.spec.ts      # one file
+npx playwright test --project=selftest -g "<test title>"                 # one test
+npx tsc --noEmit                       # typecheck (TypeScript 7); there is no linter
+```
+
+`exercises/ex1/selftest.spec.ts` (the DDL cases) and `grader/sql/*.selftest.spec.ts` need the SQL Server container and `.venv`. The other self-tests fake the AI and Moodle and need neither. A grading run exits with Playwright status 1 whenever any deduction exists: `grader/cli.ts` treats that as success once `results.json` has been written.
+
+## Architecture
+
+**Pipeline (`grader/cli.ts`).** One run of `npm run grade -- <ex>`:
+1. `prepare` (`grader/prepare/`) unpacks the Moodle download and `manual-submissions/` into `.work/<ex>/<subId>/`, converts files, extracts page text (with OCR fallback) and writes `.work/<ex>/manifest.json`.
+2. `extract` (`grader/ai/extract.ts`) asks the AI for members, section pages and verbatim SQL.
+3. Members are resolved against the Moodle worksheets (`grader/moodle/`).
+4. The exercise's `runSql` runs the SQL in a sandbox database.
+5. `review` (`grader/ai/review.ts`) asks the AI for suggested comments.
+6. Playwright runs `exercises/<ex>/grade.spec.ts`: one test per submission, which grades purely from the artifacts in the work folder (`extract.json`, `ddl-run.json`, `review.json`).
+7. `grader/reporter.ts` writes `results/<ex>/results.json` plus the reports. Hand edits from `manual-submissions/<ex>/grade-edits.json` are applied on top whenever reports are written (`grader/apply-edits.ts`). `results.json` always stays the automatic result.
+
+A lock (`grader/lock.ts`) keeps a grade run and the GUI's jobs from running at the same time.
+
+**Grading model.** `grader/grader.ts` (`Grader`): `flag` records a comment from the table, `suggest` records an AI suggestion (it costs nothing until accepted), and `review` records a manual-review reason. Comments come from a versioned table: `exercises/<ex>/comments/vN.ts`, with `comments.ts` selecting the active version. Comments have numbers and sections. Deductions are capped per section (`sections.ts`), and the grade is 100 − Σ. Number ranges: 1+ belong to the exercise, 101+ to the shared procedure comments (`grader/procedure-comments.ts`), and 201+ to comments added by hand. Once grades have been published with a version, it is frozen: add a new `vN+1.ts` and a CHANGELOG entry instead of editing it.
+
+**Adding an exercise** touches these places: `exercises/registry.ts` (metadata, comments, sections), `exercises/pipelines.ts` (`runSql`, `review`, `submissionSql`), a Playwright project in `playwright.config.ts`, and `exercises/<ex>/{grade.spec.ts, exercise.ts, comments/, reference/, ai/*.md, selftest.spec.ts}`. The exercise's `ai/*.md` files are the system prompts for its AI tasks.
+
+**AI layer (`grader/ai/`).** `claude-code.ts` spawns `claude -p` with `--json-schema`, Read-only tools and the submission folder as `--add-dir`. It removes `ANTHROPIC_API_KEY` from the child's environment so the subscription is used. Output is validated with zod. Answers are cached by input hash under `.work/<ex>/<id>/ai/`. In tests, `GRADER_CLAUDE_BIN` points at `fake-claude.ts`, which replays `FAKE_CLAUDE_RESPONSES`.
+
+**SQL (`grader/sql/`).** Each run gets its own sandbox database, run by the low-privilege login `runner`. Statements are split on `GO`, and `USE` / `CREATE DATABASE` are dropped and recorded. On parse or unknown-type errors, `dialects.ts` transpiles the SQL from mysql, postgres, oracle or sqlite to T-SQL through `.venv` + `tools/transpile.py`, run as `python3 -I` with JSON over stdin/stdout. Valid SQL written in another dialect loses no points. `catalog.ts` reads the `sys.*` tables, which the Ex1 checks (`exercises/ex1/ddl-checks.ts`) compare against `reference/model.ts`.
+
+**Data roots (`grader/paths.ts`).** Code and exercise material live at `ROOT`. Data folders (`exercises/<ex>/הגשות|moodle`, `.work`, `.cache`, `results`, `manual-submissions`) resolve under `DATA_ROOT`, which is `GRADER_DATA_ROOT` when that is set. Tests and the test GUI server (`gui/test-server.ts`) run against a temp data root, so they never touch real data. Always build data paths with the `paths.ts` helpers.
+
+**GUI (`gui/`).**
+- `server.ts` is a plain `node:http` server. Every request passes `checkRequest` in `http.ts`: a Host header check, plus an `X-Grader` header on requests that change data.
+- Routes are registered per area in `gui/api/*.ts`. Pages get live updates over SSE (`events.ts`).
+- Long steps (grade, report, selftest) run as child processes through `jobs.ts`, from an allowlisted argv, with no shell.
+- The browser code in `gui/client/` is bundled by esbuild on startup (per request with `--dev`). It must not import `node:` modules. `gui/shared/` holds code used by both the server and the client.
+
+## Conventions
+
+- Text the grader or students see (comments, review reasons, feedback, GUI and HTTP error messages) is in Hebrew. CLI output and code comments are in English.
+- Self-test files are named `*.selftest.spec.ts`, next to the code they test. `exercises/<ex>/grade.spec.ts` is the real grading run, not a test.
+- Moodle courses: 2577 (department folder `מדעי המחשב`) and 2561 (`הנדסת מחשבים`). The submissions layout is `exercises/<ex>/הגשות/<dept>/<Full name>_<participantId>_assignsubmission_file/`. Manual submissions follow `manual-submissions/README.md` (in Hebrew).
