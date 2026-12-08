@@ -255,6 +255,21 @@ test.describe('grades tab', () => {
     expect(errors).toEqual([]);
   });
 
+  test('a group shows its ID numbers (ת״ז), and the search finds the group by one', async ({ page }, info) => {
+    const { root, item, errors } = await open(page, info, undefined);
+    // Synthetic, valid check digit.
+    const ID = '123456782';
+    const [first, ...rest] = twoResults();
+    writeResults(root, [{ ...first, idNumbers: [ID] }, ...rest]);
+    await page.reload();
+    await expect(item(SUB_ID).locator('[data-k="id-numbers"]')).toHaveText(`ת״ז ${ID}`);
+    await expect(item(OTHER).locator('[data-k="id-numbers"]')).toHaveCount(0);
+    await page.locator('#search').fill(ID);
+    await expect(page.locator('.item')).toHaveCount(1);
+    await expect(page.locator('.item .name')).toContainText(SUB_ID);
+    expect(errors).toEqual([]);
+  });
+
   test('with a section cap binding, the formula, the total and the typed-grade rule agree with the grade', async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
     // ERD asks 16 + 12 + 4 = 32 but counts 30 (the section's cap); DDL 2: the grade is 68, not the naive 66.
@@ -678,7 +693,8 @@ test.describe('moodle tab and members editor', () => {
     // Only the members changed in results.json: the grading itself was not redone.
     const after = JSON.parse(fs.readFileSync(path.join(root, 'results/ex1/results.json'), 'utf8'))[0];
     const before = JSON.parse(resultsBefore)[0];
-    expect({ ...after, group: undefined, students: undefined, memberNames: undefined }).toEqual({ ...before, group: undefined, students: undefined, memberNames: undefined });
+    const memberFields = { group: undefined, students: undefined, memberNames: undefined, idNumbers: undefined };
+    expect({ ...after, ...memberFields }).toEqual({ ...before, ...memberFields });
     await page.goto(`${server.url}/#/ex/ex1/moodle`);
     await expect(page.locator('[data-k="moodle-row"][data-id="777001"]')).toBeVisible();
     await expect(page.locator('[data-k="no-submission"]')).toHaveCount(0);

@@ -326,6 +326,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
           g.edited ? el('span', { class: 'tag edit' }, 'נערך') : null,
         ),
         g.students.length ? el('span', { class: 'ids num' }, g.students.join(' · ')) : null,
+        g.idNumbers.length ? el('span', { class: 'ids num', 'data-k': 'id-numbers' }, `ת״ז ${g.idNumbers.join(' · ')}`) : null,
       ),
       el('span', { class: 'brief' }, comments ? plural(comments, 'הערה אחת', 'הערות') : 'ללא הערות', g.deducted ? ' · ' : null, g.deducted ? num(`−${fmt(g.deducted)}`, 'minus') : null),
       el('span', { class: 'end' }, num(g.grade === undefined ? '–' : fmt(g.grade), `grade ${gradeClass(g.grade)} ${g.r.manualGrade !== undefined ? 'manual' : ''}`), icon('chevron', 'chev')),

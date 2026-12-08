@@ -469,7 +469,7 @@ test('student in two submissions is flagged on both', () => {
   }
 });
 
-test('pairs.json overrides members', () => {
+test('pairs.json overrides members, keeping the ID numbers the PDF gives', () => {
   const s = scenario();
   try {
     s.roster([['900001', DANA], ['900002', YOAV], ['900003', NOA]]);
@@ -478,7 +478,7 @@ test('pairs.json overrides members', () => {
     s.pairs({ '900001': ['900001', '900003'] });
     const sub = byId(s.run(), '900001');
     expect(sub.members).toEqual([
-      { participantId: '900001', name: DANA, dept: 'מחלקה', matched: true },
+      { participantId: '900001', name: DANA, dept: 'מחלקה', matched: true, idNumber: ID_A },
       { participantId: '900003', name: NOA, dept: 'מחלקה', matched: true },
     ]);
     expect(sub.reviews ?? []).toEqual([]);

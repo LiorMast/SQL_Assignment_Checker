@@ -160,7 +160,7 @@ a.view-link:hover { color: var(--accent); background: var(--accent-soft); }
 .item.checked .name > span:first-child { color: var(--muted); }
 .who { min-width: 0; }
 .name { font-weight: 650; font-size: 17px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ids { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.ids { display: block; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .tag { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
 .tag.edit { background: var(--edit-soft); color: var(--edit); }
 .tag.done { background: var(--good-soft); color: var(--good); }

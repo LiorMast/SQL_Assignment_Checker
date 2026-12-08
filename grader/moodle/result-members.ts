@@ -22,10 +22,11 @@ export const MEMBERS_CHANGED = 'חברי הקבוצה שונו – יש להרי
 const isMembersReview = (reason: string) => reason === NO_IDS || Object.values(MEMBER_REVIEWS).some((p) => reason.startsWith(p));
 const studentsOf = (sub: Submission) => (sub.members ?? []).map((m) => m.participantId).filter((id): id is string => !!id);
 
-/** Gives the result the submission's members (group, students, memberNames: grades.xlsx has a row per student), with NO_IDS added or removed. */
-export function applyMembers(r: Pick<StudentResult, 'graded' | 'review' | 'group' | 'students' | 'memberNames'>, sub: Submission): void {
+/** Gives the result the submission's members (group, students, memberNames, idNumbers: grades.xlsx has a row per student), with NO_IDS added or removed. */
+export function applyMembers(r: Pick<StudentResult, 'graded' | 'review' | 'group' | 'students' | 'memberNames' | 'idNumbers'>, sub: Submission): void {
   const students = studentsOf(sub);
-  Object.assign(r, { group: sub.id, students, memberNames: (sub.members ?? []).map((m) => m.name) });
+  const members = sub.members ?? [];
+  Object.assign(r, { group: sub.id, students, memberNames: members.map((m) => m.name), idNumbers: members.flatMap((m) => (m.idNumber ? [m.idNumber] : [])) });
   const noIds = r.graded && !students.length;
   if (noIds && !r.review.includes(NO_IDS)) r.review.push(NO_IDS);
   else if (!noIds && r.review.includes(NO_IDS)) r.review = r.review.filter((x) => x !== NO_IDS);

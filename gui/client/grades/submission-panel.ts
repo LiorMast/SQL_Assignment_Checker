@@ -126,6 +126,7 @@ function membersEditor(exercise: string, id: string, members: SubmissionDetails[
                   'li',
                   { class: 'chip', 'data-matched': 'true', 'data-id': m.participantId },
                   el('span', { dir: 'auto' }, m.name),
+                  m.idNumber ? el('span', { class: 'num label' }, ` ${m.idNumber}`) : null,
                   el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'member-remove', 'aria-label': `הסרת ${m.name}`, disabled: current.length < 2, onclick: () => void save(current.filter((x) => x !== m.participantId)) }, '✕'),
                 )
               : el(

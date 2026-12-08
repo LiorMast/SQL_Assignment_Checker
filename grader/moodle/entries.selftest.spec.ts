@@ -179,7 +179,7 @@ test.describe('set members', () => {
     expect(out).toEqual({ stale: [] });
     const after = JSON.parse(fs.readFileSync(file, 'utf8'));
     expect(after).toHaveLength(before.length);
-    expect(after[1]).toEqual({ ...before[1], group: '222222', students: ['1002', '1003'], memberNames: [NAMES.a2, NAMES.a3] });
+    expect(after[1]).toEqual({ ...before[1], group: '222222', students: ['1002', '1003'], memberNames: [NAMES.a2, NAMES.a3], idNumbers: [] });
     expect(after[3]).toBe('not a result');
     expect(JSON.parse(fs.readFileSync(path.join(root, 'manual-submissions/ex1/pairs.json'), 'utf8'))).toEqual({ '222222': ['1002', '1003'] });
   });

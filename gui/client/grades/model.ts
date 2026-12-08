@@ -27,6 +27,8 @@ export interface GroupView {
   suggestions: (Suggestion & { status: 'pending' | 'accepted' | 'rejected' })[];
   aiPending: number;
   students: string[];
+  /** The members' ID numbers (ת״ז) from the PDF. */
+  idNumbers: string[];
   /** The deductions that count (each section capped), as `gradeOf` takes them. */
   deducted: number;
   /** The grade the comments give, whatever was typed: what "follow the deductions" means. */
@@ -97,16 +99,17 @@ export function buildView(base: GradesBase, edits: GradeEdits): GradesView {
     const removed = autoFlags.filter((f) => ge?.flags?.[f.no] === null);
     const suggestions = (r.suggestions ?? []).map((s) => ({ ...s, status: s.status ?? 'pending' }));
     const students = r.group ? (r.students ?? []) : [r.id];
+    const idNumbers = r.idNumbers ?? [];
     const deducted = deductionsOf(r);
     const stale = base.stale.includes(r.id);
     return {
-      name, r, auto, ge, autoFlags, removed, suggestions, aiPending: suggestions.filter((s) => s.status === 'pending').length, students, deducted, computed: computedGradeOf(r),
+      name, r, auto, ge, autoFlags, removed, suggestions, aiPending: suggestions.filter((s) => s.status === 'pending').length, students, idNumbers, deducted, computed: computedGradeOf(r),
       grade: gradeOf(r),
       stale,
       needsReview: !r.graded || r.review.length > 0 || stale,
       edited: !!r.edited,
       checked: !!r.checked,
-      haystack: [name, ...students, ...r.flags.flatMap((f) => [f.text, f.detail ?? '']), ...r.review].join('\n').toLowerCase(),
+      haystack: [name, ...students, ...idNumbers, ...r.flags.flatMap((f) => [f.text, f.detail ?? '']), ...r.review].join('\n').toLowerCase(),
     };
   });
   const uses = new Map<number, number>();

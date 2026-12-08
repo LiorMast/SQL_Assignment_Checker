@@ -51,7 +51,17 @@ function resolveOne(ex: string, sub: Submission, byParticipant: Map<string, Rost
   /** People on the submission; undefined = unknown (no AI extract). */
   let size: number | undefined;
   if (pairIds) {
-    members = pairIds.map(byId);
+    // The grader chose the members; their ID numbers still come from the PDF's names.
+    const idOf = new Map<string, string>();
+    for (const s of extract?.ai ? extract.submitters : []) {
+      const match = matchName(s.name, students);
+      if ('student' in match && s.id && israeliIdValid(s.id)) idOf.set(match.student.participantId, s.id);
+    }
+    members = pairIds.map((pid) => {
+      const m = byId(pid);
+      const id = idOf.get(pid);
+      return id ? { ...m, idNumber: id } : m;
+    });
     for (const m of members.filter((x) => !x.matched)) reviews.push(`${PAIRS_UNKNOWN}${m.participantId}`);
     size = members.length;
   } else {
