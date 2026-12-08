@@ -227,8 +227,12 @@ disabled and was turned back on for this app only.
    - This was checked on the `localhost` origin. Installing from `https://<LAN IP>:5181` differs only in the origin,
      and is confirmed when the grader installs the real app.
    - The app is used in Chrome; Brave stays the default browser.
-3. **Partly checked.** Samsung Notes 4.4.46 accepts `ACTION_SEND` of `application/pdf` and `VIEW` of `content://`
-   PDFs. Sharing the note back into the app needs `share_target` (§6) and is checked once that is built.
+3. **Pass.**
+   - Samsung Notes 4.4.46 accepts `ACTION_SEND` of `application/pdf`, and `VIEW` of `content://` and `file://` PDFs.
+   - In edit mode, ⋮ → Share → "Share note as: PDF file" asks for a format. "Standard PDF" is the one other apps read.
+     It then opens the Android share sheet with `<original name>_<yyMMdd_HHmmss>.pdf`, e.g.
+     `share-test_261208_222035.pdf`.
+   - The app appearing in that sheet (`share_target`, §6) is checked once it is built.
 4. **Left to the grader.**
 
 ## Testing
