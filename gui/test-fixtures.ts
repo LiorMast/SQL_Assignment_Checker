@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { C } from '../exercises/ex1/comments';
@@ -140,4 +141,10 @@ export function runInDataRoot<T>(root: string, modules: Record<string, string>, 
   const script = `${requires}\n(async () => { ${code} })().then((v) => console.log('@@' + JSON.stringify(v ?? null)), (e) => { console.error(e); process.exit(1); });`;
   const out = execFileSync(process.execPath, ['--import', 'tsx', '-e', script], { cwd: ROOT, env: { ...process.env, GRADER_DATA_ROOT: root }, encoding: 'utf8' });
   return JSON.parse(out.slice(out.lastIndexOf('@@') + 2)) as T;
+}
+
+/** A PDF printed by Chromium from `html` (A4; a `break-after: page` element starts a new page), for tests that need real text. */
+export async function textPdf(page: Page, html: string): Promise<Buffer> {
+  await page.setContent(`<!doctype html><meta charset="utf-8"><body style="font: 24px sans-serif">${html}</body>`);
+  return page.pdf({ format: 'A4' });
 }
