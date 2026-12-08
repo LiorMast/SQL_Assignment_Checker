@@ -18,7 +18,7 @@ test.describe('tablet round trip', () => {
   });
 
   /** A data root with a 2-page main.pdf, a fake tablet folder and a server whose adb is the fake (or `bin`). */
-  async function setup(page: Page, info: TestInfo, state = 'one', bin?: string) {
+  async function setup(page: Page, info: TestInfo, state = 'one', bin?: string, args: string[] = []) {
     const root = makeDataRoot(info.outputPath('data'));
     const main = path.join(root, '.work/ex1', SUB_ID, 'main.pdf');
     fs.writeFileSync(main, await textPdf(page, PAGES));
@@ -27,7 +27,7 @@ test.describe('tablet round trip', () => {
     fs.mkdirSync(path.join(sdcard, 'Download'), { recursive: true });
     const adb = path.join(root, 'adb');
     fs.writeFileSync(adb, `#!/bin/sh\nexec "${process.execPath}" --import "${pathToFileURL(require.resolve('tsx')).href}" "${FAKE_ADB}" "$@"\n`, { mode: 0o755 });
-    const server = await startTestServer(root, { GRADER_ADB_BIN: bin ?? adb, FAKE_ADB_DIR: sdcard, FAKE_ADB_STATE: state });
+    const server = await startTestServer(root, { GRADER_ADB_BIN: bin ?? adb, FAKE_ADB_DIR: sdcard, FAKE_ADB_STATE: state }, args);
     servers.push(server);
     const sub = `${server.url}/api/exercises/ex1/submissions/${SUB_ID}`;
     const tabletCopy = path.join(root, 'manual-submissions/ex1/annotations', `${SUB_ID}.tablet.pdf`);
@@ -209,5 +209,17 @@ test.describe('tablet round trip', () => {
     page.once('dialog', (d) => void d.accept());
     await view.locator('[data-k="tablet-drop"]').click();
     await expect(view.locator('[data-k="layer-tablet"]')).toBeHidden(slow);
+  });
+  test("the CA is pushed to the tablet's Download folder", async ({ page }, info) => {
+    const { root, sdcard, server } = await setup(page, info, 'one', undefined, ['--https']);
+    const res = await fetch(`${server.url}/api/tablet/ca`, POST);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ path: '/sdcard/Download/sql-checker-ca.crt' });
+    expect(fs.readFileSync(path.join(sdcard, 'Download/sql-checker-ca.crt')).equals(fs.readFileSync(path.join(root, '.cache/tls/ca.crt')))).toBe(true);
+  });
+
+  test('pushing the CA without a tablet is refused', async ({ page }, info) => {
+    const { server } = await setup(page, info, 'none', undefined, ['--https']);
+    expect((await fetch(`${server.url}/api/tablet/ca`, POST)).status).toBe(409);
   });
 });

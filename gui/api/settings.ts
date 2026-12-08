@@ -7,6 +7,7 @@ import { moodleDir, ROOT } from '../../grader/paths';
 import { ensureServer } from '../../grader/sql/server';
 import { sendJson, type Router } from '../http';
 import { isWslNat, lanIPv4 } from '../server';
+import { isPrivateIPv4 } from '../tls';
 
 const run = promisify(execFile);
 const PROBE_TIMEOUT_MS = 3000;
@@ -69,18 +70,29 @@ function worksheets(): { exercise: string; files: string[] }[] {
   });
 }
 
+/** The addresses other devices use: HTTP for the PC, HTTPS (when it listens) for the tablet app. */
+export function lanUrls(ips: string[], port: number, httpsPort?: number): { http: string[]; https: string[] } {
+  return {
+    http: ips.map((ip) => `http://${ip}:${port}`),
+    // The certificate covers private addresses only (gui/tls.ts).
+    https: httpsPort === undefined ? [] : ips.filter(isPrivateIPv4).map((ip) => `https://${ip}:${httpsPort}`),
+  };
+}
+
 /** `GET /api/settings`: what the grader needs on this machine, and the addresses the GUI answers on. */
-export function registerSettingsApi(router: Router, server: { port(): number; lan: boolean }): void {
+export function registerSettingsApi(router: Router, server: { port(): number; httpsPort(): number | undefined; lan: boolean }): void {
   router.add('GET', '/api/settings', async (_req, res) => {
     const port = server.port();
     const [claude, sql, sqlglot] = await Promise.all([claudeVersion(), sqlStatus(), sqlglotPresent()]);
+    // The addresses other devices would use, only when the server listens on them (`npm run gui -- --lan`).
+    const urls = server.lan ? lanUrls(lanIPv4(), port, server.httpsPort()) : { http: [], https: [] };
     sendJson(res, 200, {
       claude,
       sql,
       sqlglot,
       worksheets: worksheets(),
-      // The addresses other devices would use, only when the server listens on them (`npm run gui -- --lan`).
-      urls: server.lan ? lanIPv4().map((ip) => `http://${ip}:${port}`) : [],
+      urls: urls.http,
+      httpsUrls: urls.https,
       wslNat: server.lan && isWslNat(),
       port,
     });

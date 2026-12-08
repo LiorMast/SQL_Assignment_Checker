@@ -16,7 +16,7 @@ A grader for the Ruppin "Database Management" course's SQL exercises (currently 
 
 ## Commands
 
-Prerequisites: Node >= 20.12, Docker, Python 3, poppler-utils, tesseract with `heb`, libreoffice and the `claude` CLI; `adb` (package `adb`) only for the tablet round trip. Copy `.env.example` to `.env` and set `MSSQL_SA_PASSWORD`.
+Prerequisites: Node >= 20.12, Docker, Python 3, poppler-utils, tesseract with `heb`, libreoffice, `openssl` (3.x) and the `claude` CLI; `adb` (package `adb`) only for the tablet round trip. Copy `.env.example` to `.env` and set `MSSQL_SA_PASSWORD`.
 
 ```bash
 npm run setup:py                       # .venv with sqlglot (used by tools/transpile.py)
@@ -27,7 +27,7 @@ npm run grade -- ex1 --student <id>    # re-grade one already-prepared submissio
 npm run grade -- ex1 --skip-ai         # no AI; --refresh-ai ignores cached AI answers; --workers=N
 npm run report -- ex1                  # rewrite grades.xlsx / feedback / summary from results.json + grade-edits.json
 npm run calibrate -- ex1               # per-comment accepted/rejected/pending counts of AI suggestions
-npm run gui                            # GUI on http://127.0.0.1:5180 ([--port N] [--dev] [--lan])
+npm run gui                            # GUI on http://127.0.0.1:5180 ([--port N] [--dev] [--lan] [--https])
 
 npm run selftest                       # all self-tests (Playwright project "selftest")
 npx playwright test --project=selftest grader/text.selftest.spec.ts      # one file
@@ -62,6 +62,7 @@ A lock (`grader/lock.ts`) keeps a grade run and the GUI's jobs from running at t
 
 **GUI (`gui/`).**
 - `server.ts` is a plain `node:http` server. Every request passes `checkRequest` in `http.ts`: a Host header check, plus an `X-Grader` header on requests that change data.
+- `--lan` (or `--https`) also serves HTTPS on port+1 for the tablet app (`gui/tls.ts`: a local CA in `.cache/tls/`, limited to private IPv4 addresses and `localhost`; the server certificate is reissued on every start). Plain HTTP stays as it is for the PC.
 - Routes are registered per area in `gui/api/*.ts`. Pages get live updates over SSE (`events.ts`).
 - Long steps (grade, report, selftest) run as child processes through `jobs.ts`, from an allowlisted argv, with no shell.
 - The grades tab's document view (`gui/client/doc/`, API in `gui/api/doc.ts`) shows a submission's pages as PNGs rendered by poppler, with AI pins, ink, boxes and an annotated-PDF export. Its tablet buttons (`gui/tablet.ts`) push the clean PDF to Samsung Notes over adb and pull the handwritten copy back: connect by USB debugging, or pair wireless debugging once with `adb pair` / `adb connect`. Tests use `gui/fake-adb.ts` through `GRADER_ADB_BIN`.

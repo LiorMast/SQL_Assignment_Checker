@@ -9,7 +9,8 @@ import { loadMarks, setTablet } from '../doc/marks';
 import type { EventHub } from '../events';
 import { HttpError, sendJson, type Router } from '../http';
 import type { TabletState } from '../shared/doc';
-import { deviceState, findSaved, pull, pushAndOpen } from '../tablet';
+import { CA_REMOTE, deviceState, findSaved, pull, pushAndOpen, pushFile } from '../tablet';
+import { caFile, NO_CA } from '../tls';
 import { submissionParams } from './doc';
 
 /** A temp file next to the tablet copy (same folder, so a rename moves it in place). */
@@ -37,6 +38,13 @@ export function registerTabletApi(router: Router, hub: EventHub): void {
 
   router.add('GET', '/api/tablet', async (_req, res) => {
     sendJson(res, 200, await deviceState());
+  });
+
+  // The local CA to the tablet's Download folder, for its one-time install.
+  router.add('POST', '/api/tablet/ca', async (_req, res) => {
+    if (!fs.existsSync(caFile())) throw new HttpError(404, NO_CA);
+    await pushFile(caFile(), CA_REMOTE);
+    sendJson(res, 200, { path: CA_REMOTE });
   });
 
   router.add('POST', '/api/exercises/:ex/submissions/:id/tablet/push', async (_req, res, params) => {

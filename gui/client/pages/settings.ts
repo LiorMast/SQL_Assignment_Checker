@@ -8,6 +8,8 @@ interface Settings {
   sqlglot: boolean;
   worksheets: { exercise: string; files: string[] }[];
   urls: string[];
+  /** The tablet app's addresses (HTTPS), with `--lan`. */
+  httpsUrls: string[];
   wslNat: boolean;
   port: number;
 }
@@ -29,6 +31,18 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       toast(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(selftest, false);
+    }
+  });
+  const pushCa = el('button', { class: 'btn small', type: 'button', 'data-k': 'push-ca' }, 'שליחת התעודה לטאבלט (adb)');
+  pushCa.addEventListener('click', async () => {
+    setBusy(pushCa, true);
+    try {
+      const { path } = await api<{ path: string }>('POST', '/api/tablet/ca');
+      toast(`התעודה נשלחה לטאבלט: ${path}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(pushCa, false);
     }
   });
   main.append(
@@ -65,6 +79,20 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
             el('code', {}, 'npm run gui -- --lan'),
             ' (אין בממשק סיסמה: כל מי שברשת יוכל לראות את נתוני הסטודנטים ולערוך ציונים).',
           ),
+      s.httpsUrls.length > 0 &&
+        el(
+          'div',
+          { class: 'note', 'data-tablet-app': '' },
+          el('p', {}, el('strong', {}, 'אפליקציית הטאבלט'), ' (HTTPS):'),
+          el('ul', {}, s.httpsUrls.map((u) => el('li', {}, el('code', {}, u)))),
+          el('p', {}, el('a', { href: '/ca.crt', download: 'sql-checker-ca.crt' }, 'הורדת תעודת האבטחה'), ' ', pushCa),
+          el(
+            'ol',
+            {},
+            el('li', {}, 'בטאבלט, פעם אחת: הגדרות ← אבטחה ופרטיות ← הגדרות אבטחה נוספות ← התקנה מאחסון המכשיר ← תעודת CA, ולבחור את ', el('code', {}, 'sql-checker-ca.crt'), ' מתיקיית ההורדות'),
+            el('li', {}, 'לפתוח את כתובת ה-HTTPS ב-Chrome ← תפריט ← התקנת אפליקציה'),
+          ),
+        ),
       s.wslNat &&
         el(
           'div',

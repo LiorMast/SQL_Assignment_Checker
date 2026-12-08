@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +19,7 @@ import { registerFileRoutes, serveFile } from './files';
 import { checkRequest, HttpError, Router, sendJson } from './http';
 import { JobRunner } from './jobs';
 import { Rebuilder } from './rebuild';
+import { caFile, ensureTls, isPrivateIPv4, NO_CA } from './tls';
 
 /**
  * The control panel's server (`npm run gui`): the shell page, the client bundle, the JSON API and
@@ -41,6 +43,11 @@ function registerShellRoutes(router: Router, ctx: AppContext): void {
   // The app may frame its own pages (the PDF viewer), but no other site may frame the app.
   router.add('GET', '/', (_req, res) => serveFile(res, path.join(PUBLIC, 'index.html'), { csp: "frame-ancestors 'self'" }));
   router.add('GET', '/app.css', (_req, res) => serveFile(res, path.join(PUBLIC, 'app.css')));
+  // The local CA, for the tablet's one-time install (also over plain HTTP: it isn't trusted yet).
+  router.add('GET', '/ca.crt', (_req, res) => {
+    if (!fs.existsSync(caFile())) throw new HttpError(404, NO_CA);
+    serveFile(res, caFile(), { type: 'application/x-x509-ca-cert', download: 'sql-checker-ca.crt' });
+  });
   router.add('GET', '/app.js', async (_req, res) => {
     const code = await ctx.client();
     res.writeHead(200, {
@@ -92,7 +99,22 @@ function displayHost(host: string): string {
   return host.includes(':') ? `[${host}]` : host;
 }
 
-export async function startServer(opts: { port: number; host: string; dev?: boolean }): Promise<{ url: string; close(): Promise<void> }> {
+/** Listens; resolves with the bound port, rejects on a listen error (EADDRINUSE). */
+function listen(server: http.Server, port: number, host: string): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      resolve((server.address() as AddressInfo).port);
+    });
+  });
+}
+
+/**
+ * The GUI server: HTTP on `host:port`, and with `https` also HTTPS on `host:port+1` (any free port when `port` is 0)
+ * for the tablet app, with a certificate from the local CA (gui/tls.ts).
+ */
+export async function startServer(opts: { port: number; host: string; dev?: boolean; https?: boolean }): Promise<{ url: string; httpsUrl?: string; close(): Promise<void> }> {
   const dev = !!opts.dev;
   // Built before listening, so a broken client fails the start instead of the first page load.
   const built = dev ? undefined : await buildClient();
@@ -103,8 +125,9 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   const router = new Router();
   registerShellRoutes(router, ctx);
   let boundPort = opts.port;
+  let boundHttpsPort: number | undefined;
   registerOverviewApi(router, hub);
-  registerSettingsApi(router, { port: () => boundPort, lan: opts.host !== '127.0.0.1' });
+  registerSettingsApi(router, { port: () => boundPort, httpsPort: () => boundHttpsPort, lan: opts.host !== '127.0.0.1' });
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
   registerSubmissionsApi(router, rebuilder);
@@ -115,29 +138,34 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   const stopWatching = watchFiles(hub);
 
   const extraHosts = guiHosts();
-  const server = http.createServer(requestHandler(router, extraHosts));
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(opts.port, opts.host, () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
-  const { port } = server.address() as AddressInfo;
-  boundPort = port;
+  const handler = requestHandler(router, extraHosts);
+  // Made before listening, so a missing or failing openssl fails the start with its message.
+  const tls = opts.https ? await ensureTls({ ips: lanIPv4() }) : undefined;
+  const servers = [http.createServer(handler)];
+  boundPort = await listen(servers[0], opts.port, opts.host);
+  if (tls) {
+    servers.push(https.createServer({ key: tls.key, cert: tls.cert }, handler));
+    boundHttpsPort = await listen(servers[1], opts.port ? opts.port + 1 : 0, opts.host);
+  }
   return {
-    url: `http://${displayHost(opts.host)}:${port}`,
+    url: `http://${displayHost(opts.host)}:${boundPort}`,
+    ...(boundHttpsPort === undefined ? {} : { httpsUrl: `https://${displayHost(opts.host)}:${boundHttpsPort}` }),
     close: async () => {
       stopWatching();
       rebuilder.close();
       // A running step is stopped with the server.
       await runner.close();
-      await new Promise<void>((resolve, reject) => {
-        hub.close();
-        server.close((error) => (error ? reject(error) : resolve()));
-        // Long-lived connections (keep-alive, event streams) would keep close() waiting.
-        server.closeAllConnections();
-      });
+      hub.close();
+      await Promise.all(
+        servers.map(
+          (server) =>
+            new Promise<void>((resolve, reject) => {
+              server.close((error) => (error ? reject(error) : resolve()));
+              // Long-lived connections (keep-alive, event streams) would keep close() waiting.
+              server.closeAllConnections();
+            }),
+        ),
+      );
     },
   };
 }
@@ -184,19 +212,22 @@ export function wslNatHint(procVersion: string, ips: string[], port: number): st
   ].join('\n');
 }
 
-const USAGE = 'usage: npm run gui -- [--port N] [--lan] [--dev]';
+const USAGE = 'usage: npm run gui -- [--port N] [--lan] [--https] [--dev]';
 
 /**
  * `--port N` (else GUI_PORT, else 5180), `--lan` (every address, not only 127.0.0.1: the GUI has no login, so anyone on
- * the network could read the students' data and edit grades), `--dev` (rebuild the client per request).
+ * the network could read the students' data and edit grades; it implies `--https`), `--https` (also HTTPS on port+1, for
+ * the tablet app), `--dev` (rebuild the client per request).
  */
-export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): { port: number; host: string; dev: boolean } {
+export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): { port: number; host: string; dev: boolean; https: boolean } {
   let port: string | undefined;
   let lan = false;
+  let secure = false;
   let dev = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--lan') lan = true;
+    else if (arg === '--https') secure = true;
     else if (arg === '--dev') dev = true;
     else if (arg === '--port') port = argv[++i];
     else if (arg.startsWith('--port=')) port = arg.slice('--port='.length);
@@ -205,7 +236,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   const value = port ?? env.GUI_PORT ?? String(DEFAULT_PORT);
   const n = Number(value);
   if (!/^\d+$/.test(value) || n > 65535) throw new Error(`invalid port "${value}"`);
-  return { port: n, host: lan ? '0.0.0.0' : '127.0.0.1', dev };
+  return { port: n, host: lan ? '0.0.0.0' : '127.0.0.1', dev, https: lan || secure };
 }
 
 async function main(): Promise<void> {
@@ -217,12 +248,13 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   let url: string;
+  let httpsUrl: string | undefined;
   let close: () => Promise<void>;
   try {
-    ({ url, close } = await startServer(options));
+    ({ url, httpsUrl, close } = await startServer(options));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'EADDRINUSE') console.error(`Port ${options.port} is in use (another checker on 5170 uses its own port). Pick another with --port or GUI_PORT.`);
+    if (code === 'EADDRINUSE') console.error(`Port ${options.port}${options.https ? ` or ${options.port + 1}` : ''} is in use (another checker on 5170 uses its own port). Pick another with --port or GUI_PORT.`);
     else console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   }
@@ -232,11 +264,18 @@ async function main(): Promise<void> {
   }
   const port = Number(new URL(url).port);
   console.log(`GUI listening on ${url}`);
+  if (httpsUrl) console.log(`GUI listening on ${httpsUrl} (tablet app)`);
   if (options.dev) console.log('  dev mode: the client is rebuilt on every load of /app.js');
   if (options.host !== '127.0.0.1') {
     console.warn('Warning: --lan exposes student data and grade editing to everyone on this network.');
     const ips = lanIPv4();
-    for (const ip of ips) console.log(`  on the LAN: http://${ip}:${port}`);
+    for (const ip of ips) console.log(`  on the LAN: http://${ip}:${port} (PC)`);
+    if (httpsUrl) {
+      const httpsPort = Number(new URL(httpsUrl).port);
+      const covered = ips.filter(isPrivateIPv4);
+      for (const ip of covered) console.log(`  on the LAN: https://${ip}:${httpsPort} (tablet app)`);
+      if (covered[0]) console.log(`  tablet: install the certificate once from http://${covered[0]}:${port}/ca.crt (or the settings page)`);
+    }
     const hint = wslNatHint(readProcVersion(), ips, port);
     if (hint) console.log(hint);
   }

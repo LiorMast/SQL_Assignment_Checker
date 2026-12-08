@@ -244,7 +244,9 @@ test.describe('server', () => {
 test.describe('port', () => {
   test('starts on 5180 by default', () => {
     expect(DEFAULT_PORT).toBe(5180);
-    expect(parseArgs([], {})).toEqual({ port: 5180, host: '127.0.0.1', dev: false });
+    expect(parseArgs([], {})).toEqual({ port: 5180, host: '127.0.0.1', dev: false, https: false });
+    expect(parseArgs(['--lan'], {})).toMatchObject({ host: '0.0.0.0', https: true });
+    expect(parseArgs(['--https'], {})).toMatchObject({ host: '127.0.0.1', https: true });
     expect(parseArgs([], { GUI_PORT: '5200' }).port).toBe(5200);
     expect(parseArgs(['--port', '5201'], { GUI_PORT: '5200' }).port).toBe(5201);
     expect(() => parseArgs(['--port', 'x'], {})).toThrow('invalid port');

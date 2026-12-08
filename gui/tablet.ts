@@ -16,6 +16,8 @@ export const NOTES_PACKAGE = 'com.samsung.android.app.notes';
 export const PUSH_DIR = '/sdcard/Documents/Grading';
 /** Where Samsung Notes may save the handwritten copy: over the pushed file, or a "save as" copy elsewhere. */
 export const SAVED_DIRS = [PUSH_DIR, '/sdcard/Documents', '/sdcard/Download'];
+/** Where the local CA is pushed for its one-time install (Settings → install a CA certificate from device storage). */
+export const CA_REMOTE = '/sdcard/Download/sql-checker-ca.crt';
 /** How the pushed file is handed to Samsung Notes: a file:// URI (it works on Android 14 / One UI 6.1). */
 export const OPEN_URI = 'file' as const;
 
@@ -120,6 +122,12 @@ export async function findSaved(ex: string, id: string, since: Date): Promise<st
     }
   }
   return newest?.path;
+}
+
+/** Copies a file to the tablet (`remote` is one of this module's constant paths). */
+export async function pushFile(local: string, remote: string): Promise<void> {
+  await requireDevice();
+  await adb(['push', local, remote], 180_000);
 }
 
 export async function pull(remote: string, local: string): Promise<void> {

@@ -47,6 +47,17 @@ test.describe('local CA and server certificate', () => {
     expect(verify(path.join(dir, 'ca.crt'), path.join(dir, 'server.crt')).stdout).toContain(': OK');
   });
 
+  test('an address outside the private ranges (e.g. Tailscale) is left out, so the certificate still verifies', ({}, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    ensure(root, ['192.168.1.20', '100.79.78.80', '172.17.0.1']);
+    const dir = path.join(root, '.cache/tls');
+    const server = text(path.join(dir, 'server.crt'));
+    expect(server).toContain('IP Address:192.168.1.20');
+    expect(server).toContain('IP Address:172.17.0.1');
+    expect(server).not.toContain('100.79.78.80');
+    expect(verify(path.join(dir, 'ca.crt'), path.join(dir, 'server.crt')).stdout).toContain(': OK');
+  });
+
   test('the CA cannot vouch for other names', ({}, info) => {
     const root = makeDataRoot(info.outputPath('data'));
     ensure(root, ['192.168.1.20']);

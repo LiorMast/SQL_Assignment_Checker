@@ -4,19 +4,22 @@ import { ROOT } from '../grader/paths';
 export interface TestServer {
   /** http://127.0.0.1:<port> */
   url: string;
+  /** https://127.0.0.1:<port>, when started with `--https`. */
+  httpsUrl?: string;
   stop(): Promise<void>;
 }
 
 const READY = /GUI listening on (http:\/\/127\.0\.0\.1:\d+)/;
+const READY_HTTPS = /GUI listening on (https:\/\/127\.0\.0\.1:\d+) \(tablet app\)/;
 
 /**
  * Starts `gui/server.ts --port 0` (127.0.0.1 only) in a child process whose data folders are `dataRoot`
  * (GRADER_DATA_ROOT), so a test never reads or writes the real data. Resolves with its URL once it
  * prints the "GUI listening on" line. The child's stderr goes to the test's stderr. `env` adds
- * variables.
+ * variables; `args` adds options (e.g. `--https`).
  */
-export function startTestServer(dataRoot: string, env: Record<string, string> = {}): Promise<TestServer> {
-  const child = spawn(process.execPath, [require.resolve('tsx/cli'), 'gui/server.ts', '--port', '0'], {
+export function startTestServer(dataRoot: string, env: Record<string, string> = {}, args: string[] = []): Promise<TestServer> {
+  const child = spawn(process.execPath, [require.resolve('tsx/cli'), 'gui/server.ts', '--port', '0', ...args], {
     cwd: ROOT,
     env: { ...process.env, GRADER_DATA_ROOT: dataRoot, GUI_REBUILD_DELAY_MS: '300', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -41,9 +44,10 @@ export function startTestServer(dataRoot: string, env: Record<string, string> = 
     child.stdout!.on('data', (d: Buffer) => {
       out = (out + d.toString()).slice(-10_000);
       const ready = READY.exec(out);
-      if (ready) {
+      const secure = READY_HTTPS.exec(out);
+      if (ready && (secure || !args.includes('--https'))) {
         clearTimeout(timer);
-        resolve({ url: ready[1], stop });
+        resolve({ url: ready[1], ...(secure ? { httpsUrl: secure[1] } : {}), stop });
       }
     });
     child.once('error', (error) => {

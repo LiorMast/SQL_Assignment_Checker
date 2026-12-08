@@ -28,7 +28,14 @@ const NAME_CONSTRAINTS = [
 ].join(',');
 const NEW_KEY = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes'];
 
+/** Inside the CA's name constraints: 10/8, 172.16/12, 192.168/16, 127/8. Others (a Tailscale 100.x) would void the certificate. */
+export function isPrivateIPv4(ip: string): boolean {
+  const [a, b] = ip.split('.').map(Number);
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 export const caFile = () => path.join(tlsDir, 'ca.crt');
+export const NO_CA = 'אין תעודה (השרת לא הופעל עם --lan)';
 
 async function openssl(args: string[]): Promise<void> {
   try {
@@ -54,7 +61,7 @@ async function issue(name: string, args: string[]): Promise<void> {
   }
 }
 
-/** The CA (made once) and a server certificate for `localhost`, 127.0.0.1 and `ips` (made now). */
+/** The CA (made once) and a server certificate for `localhost`, 127.0.0.1 and the private addresses of `ips` (made now). */
 export async function ensureTls(addresses: { ips: string[] }): Promise<TlsFiles> {
   fs.mkdirSync(tlsDir, { recursive: true, mode: 0o700 });
   if (!fs.existsSync(caFile()) || !fs.existsSync(path.join(tlsDir, 'ca.key'))) {
@@ -66,10 +73,11 @@ export async function ensureTls(addresses: { ips: string[] }): Promise<TlsFiles>
       '-addext', `nameConstraints=critical,${NAME_CONSTRAINTS}`,
     ]);
   }
-  const ips = [...new Set(['127.0.0.1', ...addresses.ips])];
+  const lan = addresses.ips.filter(isPrivateIPv4);
+  const ips = [...new Set(['127.0.0.1', ...lan])];
   await issue('server', [
     '-days', String(SERVER_DAYS),
-    '-subj', `/CN=${addresses.ips[0] ?? 'localhost'}`,
+    '-subj', `/CN=${lan[0] ?? 'localhost'}`,
     '-CA', caFile(),
     '-CAkey', path.join(tlsDir, 'ca.key'),
     '-addext', 'basicConstraints=critical,CA:FALSE',
