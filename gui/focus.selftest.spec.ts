@@ -73,8 +73,14 @@ test.describe('focus: the group open on the PC', () => {
     const s = await start(info.outputPath('data'));
     const puts = countPuts(page);
     await page.goto(`${s.url}/#/ex/ex1/grades`);
-    await item(page, SUB_ID).locator('.head').click();
-    await item(page, GROUP_B).locator('.head').click();
+    await expect(item(page, GROUP_B)).toBeVisible();
+    // Both rows in one task, so they are quick steps however loaded the machine is.
+    await page.evaluate((names) => {
+      for (const name of names) {
+        const row = [...document.querySelectorAll('.item')].find((i) => i.querySelector('.name')?.textContent?.includes(name));
+        row?.querySelector<HTMLElement>('.head')?.click();
+      }
+    }, [SUB_ID, GROUP_B]);
     await page.waitForTimeout(600);
     expect(puts()).toBe(1);
     expect((await getFocus(s.url))?.group).toBe(GROUP_B);
