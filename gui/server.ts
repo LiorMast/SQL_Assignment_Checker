@@ -39,10 +39,19 @@ export interface AppContext {
   hub: EventHub;
 }
 
+const ICONS = new Set(['icon-192.png', 'icon-512.png', 'maskable-512.png']);
+
 function registerShellRoutes(router: Router, ctx: AppContext): void {
   // The app may frame its own pages (the PDF viewer), but no other site may frame the app.
   router.add('GET', '/', (_req, res) => serveFile(res, path.join(PUBLIC, 'index.html'), { csp: "frame-ancestors 'self'" }));
   router.add('GET', '/app.css', (_req, res) => serveFile(res, path.join(PUBLIC, 'app.css')));
+  // The tablet app's shell (gui/client/app-mode.ts).
+  router.add('GET', '/manifest.webmanifest', (_req, res) => serveFile(res, path.join(PUBLIC, 'manifest.webmanifest'), { type: 'application/manifest+json' }));
+  router.add('GET', '/sw.js', (_req, res) => serveFile(res, path.join(PUBLIC, 'sw.js'), { type: 'text/javascript; charset=utf-8' }));
+  router.add('GET', '/icons/:file', (_req, res, { file }) => {
+    if (!ICONS.has(file)) throw new HttpError(404, 'הקובץ לא נמצא');
+    serveFile(res, path.join(PUBLIC, 'icons', file));
+  });
   // The local CA, for the tablet's one-time install (also over plain HTTP: it isn't trusted yet).
   router.add('GET', '/ca.crt', (_req, res) => {
     if (!fs.existsSync(caFile())) throw new HttpError(404, NO_CA);

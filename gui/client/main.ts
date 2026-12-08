@@ -2,6 +2,7 @@
  * The control panel's browser entry: the top bar (navigation plus a slot for the running job) and a
  * hash router over the page table below. Pages live in gui/client/pages/ and are added to ROUTES.
  */
+import { startAppMode } from './app-mode';
 import { $, el } from './dom';
 import { startJobIndicator } from './job-indicator';
 import { exercisePage as renderExercise } from './pages/exercise';
@@ -120,4 +121,5 @@ function showError(main: HTMLElement, error: unknown): void {
 document.body.append(topBar(), el('main', { id: 'main', class: 'wrap' }));
 window.addEventListener('hashchange', render);
 startJobIndicator();
+startAppMode();
 render();
