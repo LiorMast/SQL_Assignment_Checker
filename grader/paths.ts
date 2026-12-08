@@ -18,6 +18,9 @@ export const moodleDir = (exercise: string) => path.join(DATA_ROOT, 'exercises',
 /** Caches that survive `prepare` (AI answers). */
 export const cacheDir = path.join(DATA_ROOT, '.cache');
 
+/** The local CA and the HTTPS server certificate of `npm run gui -- --lan` (gui/tls.ts). */
+export const tlsDir = path.join(cacheDir, 'tls');
+
 /** The SQL Server login `runner`'s password. It belongs to the server, not to a data root, so it stays at ROOT:
  *  processes with different GRADER_DATA_ROOTs would otherwise keep resetting each other's password. */
 export const runnerPasswordFile = path.join(ROOT, '.cache', 'runner-password');
