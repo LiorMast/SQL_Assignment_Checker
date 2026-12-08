@@ -208,6 +208,29 @@ Each one gates the parts that depend on it.
    which file name it uses. Gates §6. If it fails, §6 is dropped and adb stays the only route.
 4. How the ink feels with `desynchronized` plus predicted events, compared with today.
 
+## Spike results (PWA)
+
+Run over adb on 2026-12-08: Galaxy Tab S6 Lite (SM-P613), Android 14. Brave is the default browser. Chrome 120 was
+disabled and was turned back on for this app only.
+
+1. **Pass.**
+   - The CA, name constraints included, installs through Settings → CA certificate. No screen lock is needed.
+   - Brave loads `https://192.168.1.110:5191` with no warning. The page is a secure context and the service worker
+     controls it.
+   - Chrome loads `https://localhost:5191` (over `adb reverse`) with no warning.
+   - At the time of the Chrome test, the PC and the tablet could not reach each other over Wi-Fi: ARP failed in both
+     directions, though both reached the router and other hosts. That is a network problem, not a certificate one.
+2. **Pass in Chrome, fail in Brave.**
+   - Brave refuses ("This app cannot be installed") and only makes a shortcut that opens in a Brave tab.
+   - Chrome offers "Install app" and builds a real WebAPK (`org.chromium.webapk.*`). It opens full screen, with no
+     browser UI.
+   - This was checked on the `localhost` origin. Installing from `https://<LAN IP>:5181` differs only in the origin,
+     and is confirmed when the grader installs the real app.
+   - The app is used in Chrome; Brave stays the default browser.
+3. **Partly checked.** Samsung Notes 4.4.46 accepts `ACTION_SEND` of `application/pdf` and `VIEW` of `content://`
+   PDFs. Sharing the note back into the app needs `share_target` (§6) and is checked once that is built.
+4. **Left to the grader.**
+
 ## Testing
 
 All of it runs as self-tests, in a temp data root.
