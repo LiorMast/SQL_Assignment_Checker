@@ -2,7 +2,8 @@
 // the copy Samsung Notes saved and pull it back. adb runs through execFile (no shell here), but `adb shell` joins its
 // arguments into one command line for the device's shell: the paths on the device are built only from constants and a
 // validated exercise key and submission id.
-// The constants are the plan's defaults; the spike on the real tablet (spec, "Spike results (tablet)") may change them.
+// The constants were checked on the grader's tablet (spec, "Spike results (tablet)"): Samsung Notes opens the file://
+// URI and saves the handwriting over the pushed file.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { SUBMISSION_ID } from '../grader/manifest';
@@ -13,9 +14,9 @@ const execFileAsync = promisify(execFile);
 
 export const NOTES_PACKAGE = 'com.samsung.android.app.notes';
 export const PUSH_DIR = '/sdcard/Documents/Grading';
-/** Where Samsung Notes may save the handwritten copy. */
+/** Where Samsung Notes may save the handwritten copy: over the pushed file, or a "save as" copy elsewhere. */
 export const SAVED_DIRS = [PUSH_DIR, '/sdcard/Documents', '/sdcard/Download'];
-/** How the pushed file is handed to Samsung Notes: a file:// URI (a MediaStore content:// URI is the spike's alternative). */
+/** How the pushed file is handed to Samsung Notes: a file:// URI (it works on Android 14 / One UI 6.1). */
 export const OPEN_URI = 'file' as const;
 
 

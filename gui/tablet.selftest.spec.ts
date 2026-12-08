@@ -153,19 +153,21 @@ test.describe('tablet round trip', () => {
     await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}/doc`);
     const view = page.locator('.doc-view');
     await expect(view.locator('.doc-page')).toHaveCount(2);
-    await expect(view.locator('[data-k="tablet-push"]')).toHaveAttribute('title', /SM P613/);
+    await expect(view.locator('[data-k="tablet-push"]')).toHaveAttribute('title', /SM P613/, { timeout: 30_000 });
     await expect(view.locator('[data-k="layer-tablet"]')).toBeHidden();
     await view.locator('[data-k="tablet-push"]').click();
-    await expect(page.locator('#toast')).toContainText('Samsung Notes');
+    // Each fake adb call is a new Node process: slow under a full test run.
+    const slow = { timeout: 30_000 };
+    await expect(page.locator('#toast')).toContainText('Samsung Notes', slow);
     saved(`Documents/Grading/ex1-${SUB_ID} (1).pdf`, handwritten, 60);
     await view.locator('[data-k="tablet-pull"]').click();
-    await expect(view.locator('[data-k="layer-tablet"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(view.locator('[data-k="layer-tablet"]')).toHaveAttribute('aria-pressed', 'true', slow);
     await expect(view.locator('.doc-page')).toHaveCount(1);
     await expect.poll(() => view.locator('.doc-page img').first().evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
     await view.locator('[data-k="layer-main"]').click();
     await expect(view.locator('.doc-page')).toHaveCount(2);
     page.once('dialog', (d) => void d.accept());
     await view.locator('[data-k="tablet-drop"]').click();
-    await expect(view.locator('[data-k="layer-tablet"]')).toBeHidden();
+    await expect(view.locator('[data-k="layer-tablet"]')).toBeHidden(slow);
   });
 });

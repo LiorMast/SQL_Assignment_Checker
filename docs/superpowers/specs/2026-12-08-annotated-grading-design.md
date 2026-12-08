@@ -187,4 +187,17 @@ The tablet step (6) waits for the spike, which needs the grader with the tablet 
 
 ## Spike results (tablet)
 
-To be filled in after step 0.
+Run on 2026-12-08 with a generated two-page test PDF (no student data), over USB.
+
+- Device: Galaxy Tab S6 Lite SM-P613, Android 14, One UI 6.1; `adb devices -l` lists it as `model:SM_P613`.
+- Opening: `am start -a android.intent.action.VIEW -t application/pdf -p com.samsung.android.app.notes -d file:///sdcard/Documents/Grading/<name>.pdf`
+  works: Samsung Notes opens it in its PDF reader (`PdfWriterActivity`). The file:// form is enough; no MediaStore
+  content:// URI is needed.
+- Saving: writing on the PDF (the edit icon) and saving **overwrites the pushed file in place**: same path, newer
+  modification time, larger file. No copy appears elsewhere.
+- The saved PDF keeps the original's page count and page sizes (A4 stayed 595.92 × 842.88 pt), with the ink in the
+  page content: the GUI's marks line up over it.
+- `adb push` keeps the local file's modification time; `date +%s`, and `stat -c %Y:%n` with a glob, work on the device's
+  shell. A glob that matches nothing makes `stat` exit 1.
+- So the defaults stand: `OPEN_URI = file`, `PUSH_DIR = /sdcard/Documents/Grading`. `SAVED_DIRS` also looks in
+  `/sdcard/Documents` and `/sdcard/Download`, for a "save as" copy.
