@@ -1,0 +1,76 @@
+import { expect, test } from '@playwright/test';
+import { evidenceSegments, placeAnchors, tokens } from './anchors';
+import type { Line } from './render';
+
+const line = (y: number, words: string[], x1 = 0.8): Line => ({ x0: 0.1, y0: y, x1, y1: y + 0.02, words });
+
+test.describe('anchors', () => {
+  test('segments by page marker', () => {
+    expect(evidenceSegments(`עמ' 4: "x y"; עמ' 2: "z w"`, 4)).toEqual([
+      { page: 4, text: '"x y"' },
+      { page: 2, text: '"z w"' },
+    ]);
+  });
+
+  test('text before any marker gets the suggestion page; "; " splits', () => {
+    expect(evidenceSegments('first part; second part', 3)).toEqual([
+      { page: 3, text: 'first part' },
+      { page: 3, text: 'second part' },
+    ]);
+    expect(evidenceSegments('no page at all', undefined)).toEqual([{ page: 1, text: 'no page at all' }]);
+    expect(evidenceSegments(`ראו בעמ' 5: "abc def"`, 2)).toEqual([
+      { page: 2, text: 'ראו' },
+      { page: 5, text: '"abc def"' },
+    ]);
+  });
+
+  test('gershayim inside words', () => {
+    expect(tokens('מספר יצרן (מ"ז)')).toEqual(['מספר', 'יצרן', 'מז']);
+    expect(tokens('CREATE TABLE Trip(tripID int)')).toEqual(['create', 'table', 'trip', 'tripid', 'int']);
+  });
+
+  test('English DDL quote finds its line', () => {
+    const lines = [line(0.1, ['CREATE', 'TABLE', 'Driver']), line(0.2, ['CREATE', 'TABLE', 'Trip', '(tripID', 'int'], 0.6)];
+    const anchors = placeAnchors([{ no: 7, segments: evidenceSegments(`עמ' 7: "CREATE TABLE Trip"`, 7) }], (p) => (p === 7 ? lines : undefined));
+    expect(anchors['7']).toEqual({ page: 7, x: 0.61, y: 0.2, found: true });
+  });
+
+  test('Hebrew evidence, visual word order', () => {
+    const lines = [line(0.3, ['אחר', 'משהו']), line(0.5, ['נסיעה', 'טבלת'])];
+    const anchors = placeAnchors([{ no: 3, segments: [{ page: 2, text: 'טבלת נסיעה חסרה' }] }], () => lines);
+    expect(anchors['3']).toMatchObject({ page: 2, y: 0.5, found: true });
+  });
+
+  test('one shared word is not enough', () => {
+    const lines = [line(0.3, ['CREATE', 'TABLE', 'Driver'])];
+    const anchors = placeAnchors([{ no: 3, segments: [{ page: 1, text: 'Trip table is missing columns entirely now' }] }], () => lines);
+    expect(anchors['3'].found).toBe(false);
+  });
+
+  test('no match → stacked margin', () => {
+    const lines = [line(0.3, ['nothing', 'here'])];
+    const anchors = placeAnchors(
+      [
+        { no: 1, segments: [{ page: 2, text: 'alpha beta' }] },
+        { no: 2, segments: [{ page: 2, text: 'gamma delta' }] },
+      ],
+      () => lines,
+    );
+    expect(anchors['1']).toEqual({ page: 2, x: 0.97, y: 0.05, found: false });
+    expect(anchors['2']).toEqual({ page: 2, x: 0.97, y: 0.12, found: false });
+  });
+
+  test('OCR page (no lines) → margin', () => {
+    const anchors = placeAnchors([{ no: 9, segments: [{ page: 4, text: 'CREATE TABLE Trip' }] }], () => undefined);
+    expect(anchors['9']).toEqual({ page: 4, x: 0.97, y: 0.05, found: false });
+  });
+
+  test('second segment used when the first fails', () => {
+    const page2 = [line(0.4, ['רכב', 'בנזין', 'סוג', 'השמן'])];
+    const anchors = placeAnchors(
+      [{ no: 5, segments: evidenceSegments(`עמ' 4: "nothing matches"; עמ' 2: "רכב בנזין" עם סוג השמן`, 4) }],
+      (p) => (p === 2 ? page2 : []),
+    );
+    expect(anchors['5']).toMatchObject({ page: 2, y: 0.4, found: true });
+  });
+});
