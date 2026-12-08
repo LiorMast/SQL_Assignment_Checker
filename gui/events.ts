@@ -20,7 +20,8 @@ export interface JobSummary {
 
 /** What the server pushes to open pages over /api/events. */
 export type GuiEvent =
-  | { type: 'changed'; what: 'results' | 'edits' | 'submissions' | 'excel'; exercise?: string }
+  /** `id`: the submission, for 'marks' (a submission's marks or its tablet copy changed). */
+  | { type: 'changed'; what: 'results' | 'edits' | 'submissions' | 'excel' | 'marks'; exercise?: string; id?: string }
   | { type: 'job'; job: JobSummary }
   | { type: 'job-line'; id: string; line: string }
   | { type: 'rebuild'; exercise: string; state: 'pending' | 'done' | 'blocked' | 'failed'; message?: string };

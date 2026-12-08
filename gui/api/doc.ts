@@ -1,0 +1,61 @@
+// The document view's API: a submission's pages and anchors, the page images, and the grader's marks.
+import { loadManifest, SUBMISSION_ID } from '../../grader/manifest';
+import { docInfo, layerPdf } from '../doc/doc-info';
+import { deleteMark, upsertMark } from '../doc/marks';
+import { renderDir, renderPage } from '../doc/render';
+import type { EventHub } from '../events';
+import { serveFile } from '../files';
+import { exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
+import { markProblem, type Layer, type Mark } from '../shared/doc';
+
+const NO_SUBMISSION = 'אין הגשה כזו';
+const NO_PAGE = 'אין עמוד כזה';
+
+/** The exercise and a submission of its manifest (404 otherwise). */
+export function submissionParams(params: Record<string, string>): { ex: string; id: string } {
+  const ex = exerciseParam(params.ex);
+  if (!SUBMISSION_ID.test(params.id) || !loadManifest(ex).some((s) => s.id === params.id)) throw new HttpError(404, NO_SUBMISSION);
+  return { ex, id: params.id };
+}
+
+export function registerDocApi(router: Router, hub: EventHub): void {
+  const marksChanged = (ex: string, id: string) => hub.broadcast({ type: 'changed', what: 'marks', exercise: ex, id });
+
+  router.add('GET', '/api/exercises/:ex/submissions/:id/doc', async (_req, res, params) => {
+    const { ex, id } = submissionParams(params);
+    sendJson(res, 200, await docInfo(ex, id));
+  });
+
+  router.add('GET', '/api/exercises/:ex/submissions/:id/pages/:layer/:file', async (_req, res, params) => {
+    const { ex, id } = submissionParams(params);
+    const page = /^(\d{1,4})\.png$/.exec(params.file)?.[1];
+    if (!page || (params.layer !== 'main' && params.layer !== 'tablet')) throw new HttpError(404, NO_PAGE);
+    const pdf = layerPdf(ex, id, params.layer as Layer);
+    if (!pdf) throw new HttpError(404, NO_PAGE);
+    let png: string;
+    try {
+      png = await renderPage(pdf, renderDir(ex, id), params.layer as Layer, Number(page));
+    } catch {
+      throw new HttpError(404, NO_PAGE);
+    }
+    serveFile(res, png);
+  });
+
+  router.add('PUT', '/api/exercises/:ex/submissions/:id/marks/:markId', async (req, res, params) => {
+    const { ex, id } = submissionParams(params);
+    const mark = await readJson<Mark>(req);
+    const problem = markProblem(mark);
+    if (problem) throw new HttpError(400, `סימון לא תקין: ${problem}`);
+    if (mark.id !== params.markId) throw new HttpError(400, 'מזהה הסימון אינו תואם לכתובת');
+    const file = upsertMark(ex, id, mark);
+    marksChanged(ex, id);
+    sendJson(res, 200, { marks: file.marks });
+  });
+
+  router.add('DELETE', '/api/exercises/:ex/submissions/:id/marks/:markId', (_req, res, params) => {
+    const { ex, id } = submissionParams(params);
+    const file = deleteMark(ex, id, params.markId);
+    marksChanged(ex, id);
+    sendJson(res, 200, { marks: file.marks });
+  });
+}
