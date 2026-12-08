@@ -232,7 +232,14 @@ disabled and was turned back on for this app only.
    - In edit mode, ⋮ → Share → "Share note as: PDF file" asks for a format. "Standard PDF" is the one other apps read.
      It then opens the Android share sheet with `<original name>_<yyMMdd_HHmmss>.pdf`, e.g.
      `share-test_261208_222035.pdf`.
-   - The app appearing in that sheet (`share_target`, §6) is checked once it is built.
+   - The app as a share target (§6) passes end to end, against a test data root over `adb reverse`:
+     - In the app, "פתיחה ב-Samsung Notes (שיתוף)" opens the share sheet with `ex1-<id>.pdf`.
+     - In Notes, "Add to new note" makes a note with no title. Its share back is named `Notes_<yyMMdd_HHmmss>.pdf`,
+       which carries no submission id.
+     - The app ("בודק SQL") is under "More" in the share sheet, not in the first row.
+     - The share page asks which group the file belongs to, with the group open on the PC preselected. "שמירה" stores
+       it as `<id>.tablet.pdf` and opens the document view on the tablet layer.
+     - A note opened from a pushed file keeps its file name, so the share page names the group itself.
 4. **Left to the grader.**
 
 ## Testing
