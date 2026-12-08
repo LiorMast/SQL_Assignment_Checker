@@ -39,6 +39,12 @@ export function pointsFor(comment: Comment, times = 1): number {
   return comment.max === undefined ? points : Math.min(points, comment.max);
 }
 
+/** The comment's section and the section's points, as a flag carries them (absent when the comment has none). */
+export const sectionOf = (c: Comment): { section?: string; sectionPoints?: number } => ({
+  ...(c.section ? { section: c.section } : {}),
+  ...(c.sectionPoints !== undefined ? { sectionPoints: c.sectionPoints } : {}),
+});
+
 /** Value for the "ניקוד להפחתה" column of the comments table. */
 export function pointsLabel(comment: Comment): string | number {
   if (!comment.perUnit) return comment.points;

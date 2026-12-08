@@ -141,8 +141,8 @@ function endOfQuoted(text: string, from: number, close: string): number {
   return text.length;
 }
 
-/** A statement without its comments. */
-const code = (sql: string) => sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
+/** SQL text with its /* … *\/ and -- comments replaced by a space. */
+export const withoutComments = (sql: string): string => sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
 
 const NAME = '(?:\\[[^\\]]+\\]|"[^"]+"|`[^`]+`|[\\p{L}\\p{N}_#@$]+)';
 const TARGET = new RegExp(`\\b(?:create|alter)\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:${NAME}\\s*\\.\\s*)*(${NAME})`, 'giu');
@@ -154,7 +154,7 @@ const unquote = (name: string) => name.replace(/^[[`"]|[\]`"]$/g, '');
  * splitter kept together (text taken out of a PDF, statements on one line) may hold several.
  */
 export function targetTables(sql: string): string[] {
-  return [...code(sql).matchAll(TARGET)].map((m) => unquote(m[1]));
+  return [...withoutComments(sql).matchAll(TARGET)].map((m) => unquote(m[1]));
 }
 
 /** A table name without its schema or quotes: "[dbo].[tblSensor]", "dbo.tblSensor" → "tblSensor". */
@@ -171,5 +171,5 @@ export function statementLabel(index: number, sql: string): string {
 
 /** A statement that reads or changes data (INSERT, UPDATE, DELETE, SELECT, EXEC, MERGE, a CTE) rather than the schema. */
 export function isDml(sql: string): boolean {
-  return /^\s*(?:insert|update|delete|select|exec|execute|merge|with)\b/i.test(code(sql));
+  return /^\s*(?:insert|update|delete|select|exec|execute|merge|with)\b/i.test(withoutComments(sql));
 }

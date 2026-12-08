@@ -4,6 +4,7 @@ import { sha256 } from '../files';
 import { writeManifest } from '../manifest';
 import { submissionsDir, manualDir, workDir } from '../paths';
 import { loadRoster, isLate, type Roster } from '../moodle/roster';
+import { runPool } from '../pool';
 import type { Submission } from '../types';
 import { collect, type RawEntry } from './collect';
 import { checkTools, convertToPdf, extractPdf } from './pdf';
@@ -27,21 +28,6 @@ interface Unpacked {
   /** The original main document (PDF or Word) and its hash. */
   main?: string;
   hash?: string;
-}
-
-/** Runs `fn` over `items` with at most `limit` in flight; results keep the order of `items`. */
-async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) {
-        const i = next++;
-        results[i] = await fn(items[i]);
-      }
-    }),
-  );
-  return results;
 }
 
 const add = (list: string[] | undefined, value: string) => [...new Set([...(list ?? []), value])];
@@ -131,7 +117,7 @@ export async function prepare(ex: string): Promise<PrepareReport> {
 
   const byId = new Map<string, RawEntry[]>();
   for (const e of entries) byId.set(e.id, [...(byId.get(e.id) ?? []), e]);
-  const unpacked = await pool([...byId], CONCURRENCY, async ([id, list]) => unpackEntry(work, id, list));
+  const unpacked = await runPool([...byId], CONCURRENCY, async ([id, list]) => unpackEntry(work, id, list));
 
   // Byte-identical main documents (two partners uploading the same file): keep the lowest ID.
   const kept: Unpacked[] = [];
@@ -149,7 +135,7 @@ export async function prepare(ex: string): Promise<PrepareReport> {
     warnings.push(`${u.submission.id}: same file as ${first.submission.id}, merged`);
   }
 
-  await pool(kept, CONCURRENCY, (u) => finish(u, roster));
+  await runPool(kept, CONCURRENCY, (u) => finish(u, roster));
   const submissions = kept.map((u) => u.submission);
   for (const s of submissions) {
     if (s.error) warnings.push(`${s.id}: cannot be graded automatically (${s.error})`);

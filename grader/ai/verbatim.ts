@@ -12,6 +12,7 @@
 // way each one faces, still counts). Everything else must match: keywords, names, numbers, and commas and parentheses
 // away from Hebrew.
 
+import { withoutComments } from '../sql/split';
 import { normalizeSql } from '../text';
 
 /** A line that is only a page number: "3", "- 3 -", "Page 3 of 8", "עמוד 3 מתוך 8". */
@@ -32,8 +33,7 @@ const sorted = (run: string) => `\u0001${[...run.replace(/\s+/g, '')].sort().joi
 /** SQL text as the check compares it: no comments, whitespace collapsed and dropped next to punctuation, each Hebrew
  *  run (with the quotes, N prefix, brackets and parentheses at its edges) as its sorted characters. */
 export function comparable(text: string): string {
-  const code = text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
-  return normalizeSql(code).replace(LOOSE_SPACE, '').replace(HEBREW_RUN, sorted).replace(LOOSE_SPACE, '');
+  return normalizeSql(withoutComments(text)).replace(LOOSE_SPACE, '').replace(HEBREW_RUN, sorted).replace(LOOSE_SPACE, '');
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { Comment } from './comments';
+import { sectionOf, type Comment } from './comments';
 import type { Flag, StudentResult, Suggestion } from './types';
 
 /**
@@ -120,8 +120,6 @@ function editedComments(comments: Record<string, Comment>, edits: GradeEdits, wa
   }
   return table;
 }
-
-const sectionOf = (c: Comment) => ({ ...(c.section ? { section: c.section } : {}), ...(c.sectionPoints !== undefined ? { sectionPoints: c.sectionPoints } : {}) });
 
 /**
  * The flags an edit starts from: the automatic ones plus the AI suggestions the grader accepted (`decisions` is the

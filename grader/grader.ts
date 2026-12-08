@@ -1,5 +1,5 @@
 import { expect, test, type TestInfo } from '@playwright/test';
-import { pointsFor, type Comment } from './comments';
+import { pointsFor, sectionOf, type Comment } from './comments';
 import type { Flag, StudentResult, Submission, Suggestion } from './types';
 
 export interface GraderOptions {
@@ -104,8 +104,6 @@ export class Grader {
     if (this.options.softAssert !== false) expect.soft(false, message).toBe(true);
   }
 }
-
-const sectionOf = (c: Comment) => ({ ...(c.section ? { section: c.section } : {}), ...(c.sectionPoints !== undefined ? { sectionPoints: c.sectionPoints } : {}) });
 
 export function firstLine(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
