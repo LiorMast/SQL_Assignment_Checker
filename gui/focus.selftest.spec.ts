@@ -199,6 +199,29 @@ test.describe('the tablet app follows the PC', () => {
       .toEqual(['הערה']);
   });
 
+  test('in the list, a focus while typing a note waits until the field is left', async ({ page }, info) => {
+    const { s, root } = await start(info.outputPath('data'));
+    await page.goto(`${s.url}/?app=1#/ex/ex1/grades/${SUB_ID}`);
+    const note = item(page, SUB_ID).locator('[data-k="note"]');
+    await note.fill('הערה');
+    await putFocus(s.url, { exercise: 'ex1', group: GROUP_B });
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${SUB_ID}$`));
+    await expect(note).toBeFocused();
+    await note.press('Enter');
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(page).toHaveURL(docOf(GROUP_B));
+    await expect
+      .poll(() => {
+        try {
+          return (JSON.parse(fs.readFileSync(path.join(root, 'manual-submissions/ex1/grade-edits.json'), 'utf8')) as GradeEdits).groups?.[SUB_ID]?.notes;
+        } catch {
+          return undefined;
+        }
+      })
+      .toEqual(['הערה']);
+  });
+
   test('a focus closes the comment picker', async ({ page }, info) => {
     const { s } = await start(info.outputPath('data'));
     await openApp(page, s.url);

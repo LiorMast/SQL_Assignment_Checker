@@ -6,7 +6,7 @@ import type { Focus } from '../../shared/focus';
 import type { ExerciseOverview } from '../../status';
 import { api, ApiError } from '../api';
 import { el, setBusy, toast } from '../dom';
-import { lastFocus } from '../focus';
+import { followTarget, lastFocus } from '../focus';
 import type { GradesResponse } from '../grades/sync';
 
 const SHARE_CACHE = 'share';
@@ -35,7 +35,7 @@ async function sharedFile(): Promise<{ blob: Blob; name: string } | undefined> {
 
 const enc = encodeURIComponent;
 
-export async function sharePage(main: HTMLElement): Promise<void> {
+export async function sharePage(main: HTMLElement): Promise<void | (() => void)> {
   document.title = 'קובץ מהטאבלט · לוח בקרה';
   main.append(el('h1', {}, 'קובץ מהטאבלט'));
   const shared = await sharedFile();
@@ -83,4 +83,7 @@ export async function sharePage(main: HTMLElement): Promise<void> {
     }
   });
   main.append(save);
+  // A file waits to be saved: a focus from the PC keeps the app here (gui/client/focus.ts).
+  followTarget(() => true);
+  return () => followTarget(undefined);
 }

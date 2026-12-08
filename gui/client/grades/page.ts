@@ -8,7 +8,7 @@ import { api, ApiError } from '../api';
 import { el, fmt, icon, loading as loadingLine, num, plural, scheduleRender, setBusy, swap, toast } from '../dom';
 import { onEvent } from '../events';
 import { createDocView } from '../doc/view';
-import { announceFocus, followTarget } from '../focus';
+import { announceFocus, followTarget, typingIn } from '../focus';
 import { groupBody, REVIEW, type GroupBodyDeps } from './group-body';
 import { GradesModel, type GroupView } from './model';
 import { createPool } from './pool';
@@ -438,11 +438,13 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     shown: (n) => announceFocus(exercise, n),
   });
   listArea.after(doc.element);
-  // The tablet app follows the PC's group (gui/client/focus.ts): shown in this tab, unless it is another exercise's.
+  // The tablet app follows the PC's group (gui/client/focus.ts): shown in this tab, unless it is another exercise's,
+  // and never while a field is being typed in.
   followTarget((f) => {
     if (f.exercise !== exercise) return false;
-    if (ui.view === 'doc') doc.follow(f.group);
-    else setView('doc', f.group);
+    if (ui.view === 'doc') return doc.follow(f.group);
+    if (typingIn(listArea)) return 'later';
+    setView('doc', f.group);
     return true;
   });
 

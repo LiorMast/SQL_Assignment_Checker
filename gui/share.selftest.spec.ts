@@ -35,7 +35,8 @@ test.describe('Samsung Notes through the share sheet', () => {
   /** Shares `buffer` as `name` to the app, the way Android's share sheet does: a multipart POST to the share target, answered by the service worker. */
   async function shareToApp(page: Page, url: string, name: string, buffer: Buffer) {
     await page.goto(`${url}/?app=1#/`);
-    await page.evaluate(() => navigator.serviceWorker.ready);
+    // The app registers the worker and ignores a failure; registering here too makes one show (pwa.selftest checks the app's own).
+    await page.evaluate(() => navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(() => navigator.serviceWorker.ready).then(() => undefined));
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     await page.evaluate(() => {
       const form = document.createElement('form');
@@ -123,6 +124,20 @@ test.describe('Samsung Notes through the share sheet', () => {
     const select = page.locator('main select');
     await expect(select).toBeVisible();
     await expect(select).toHaveValue(OTHER);
+    await page.locator('[data-k="share-save"]').click();
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${GROUP_B}/doc$`));
+    expect(fs.existsSync(copyFile(OTHER))).toBe(true);
+  });
+
+  test('a focus from the PC leaves a shared file waiting on the share page', async ({ page }, info) => {
+    const { s, copyFile } = await start(info.outputPath('data'));
+    await shareToApp(page, s.url, 'note.pdf', Buffer.from(tinyPdf()));
+    const select = page.locator('main select');
+    await expect(select).toBeVisible();
+    await select.selectOption(OTHER);
+    await fetch(`${s.url}/api/focus`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Grader': '1' }, body: JSON.stringify({ exercise: 'ex1', group: SUB_ID }) });
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(/#\/share$/);
     await page.locator('[data-k="share-save"]').click();
     await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${GROUP_B}/doc$`));
     expect(fs.existsSync(copyFile(OTHER))).toBe(true);

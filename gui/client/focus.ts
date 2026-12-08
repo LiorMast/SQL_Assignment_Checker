@@ -13,7 +13,11 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let latest: Focus | undefined;
 /** The focus last offered to the page: a catch-up that finds the same one leaves the page where the grader took it. */
 let applied: string | undefined;
-let target: ((f: Focus) => boolean) | undefined;
+/** What a page did with a focus: showed it (or kept the grader where they are), can't show it, or not now. */
+export type Followed = boolean | 'later';
+let target: ((f: Focus) => Followed) | undefined;
+/** A focus the page answered 'later' to: offered again when the grader is free. */
+let waiting: Focus | undefined;
 
 const keyOf = (f: Focus) => JSON.stringify([f.exercise, f.group]);
 
@@ -49,11 +53,24 @@ export function setFollow(on: boolean): void {
 }
 
 /**
- * The page that can show a focus in place (the grades tab, while mounted). It returns false for a focus it can't show
- * (another exercise); the app then changes the address.
+ * The page that takes a focus in place (the grades tab, while mounted). It returns false for a focus it can't show
+ * (another exercise; the app then changes the address), or 'later' while the grader is in the middle of something
+ * (writing in a field, drawing): the focus is offered again when a field is left, or on `followWaiting`.
  */
-export function followTarget(fn: ((f: Focus) => boolean) | undefined): void {
+export function followTarget(fn: ((f: Focus) => Followed) | undefined): void {
   target = fn;
+  waiting = undefined;
+}
+
+/** The grader is free again (a stroke ended): offers the focus that had to wait, if any. */
+export function followWaiting(): void {
+  if (waiting) offer(waiting);
+}
+
+/** A field in `scope` has the focus: the grader is writing there (a note, a detail, a search). */
+export function typingIn(scope: Element): boolean {
+  const active = document.activeElement;
+  return !!active && scope.contains(active) && active.matches('input, textarea, [contenteditable]:not([contenteditable="false"])');
 }
 
 /** The newest focus heard of, if any. */
@@ -63,9 +80,15 @@ export function lastFocus(): Focus | undefined {
 
 function offer(f: Focus): void {
   latest = f;
+  waiting = undefined;
   if (!followEnabled()) return;
+  const followed = target?.(f);
+  if (followed === 'later') {
+    waiting = f;
+    return;
+  }
   applied = keyOf(f);
-  if (target?.(f)) return;
+  if (followed) return;
   location.hash = `#/ex/${encodeURIComponent(f.exercise)}/grades/${encodeURIComponent(f.group)}/doc`;
 }
 
@@ -90,4 +113,6 @@ export function startFollowing(): void {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void catchUp(false);
   });
+  // Leaving a field (the check waits for the focus to land: a redraw puts it back on the same field).
+  document.addEventListener('focusout', () => setTimeout(followWaiting, 0));
 }

@@ -6,7 +6,7 @@ import { INK_COLORS, type DeviceState, type DocInfo, type Layer, type Mark } fro
 import { api, ApiError } from '../api';
 import { isApp } from '../app-mode';
 import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
-import { followEnabled, setFollow } from '../focus';
+import { followEnabled, followWaiting, setFollow, typingIn, type Followed } from '../focus';
 import { groupBody, type GroupBodyDeps } from '../grades/group-body';
 import type { GroupView } from '../grades/model';
 import { MarksStore, newMarkId } from './marks-store';
@@ -31,10 +31,10 @@ export interface DocView {
   /** Shows that group (loads its submission's pages) and puts it in the address. */
   show(name: string): void;
   /**
-   * Shows that group for the tablet app following the PC: now, or once no gesture is in progress and no field of the
-   * panel is being typed in. The latest call wins.
+   * Shows that group for the tablet app following the PC (closing a pin's card or the picker), unless a gesture is in
+   * progress or a field of the panel is being typed in: then 'later' (gui/client/focus.ts offers it again).
    */
-  follow(name: string): void;
+  follow(name: string): Exclude<Followed, false>;
   /** After a change of the model: the panel and the pins. */
   redraw(): void;
   /** A submission's marks changed (another device, or the tablet). */
@@ -73,8 +73,6 @@ export function createDocView(deps: DocViewDeps): DocView {
   let card: HTMLElement | undefined;
   /** adb's state is asked when the view first shows a group (and again after a tablet action fails). */
   let deviceChecked = false;
-  /** The group to follow to once the view is idle. */
-  let pendingFollow: string | undefined;
   /** The shown group's PDF for the share sheet, fetched when it is shown so that the tap can share it at once. */
   let shareBlob: Blob | undefined;
 
@@ -136,21 +134,6 @@ export function createDocView(deps: DocViewDeps): DocView {
     followToggle?.setAttribute('aria-pressed', String(followEnabled()));
   }
   drawFollow();
-
-  /** A field of the panel has the focus (a note or a detail being written). */
-  const typing = () => {
-    const active = document.activeElement;
-    return !!active && side.contains(active) && active.matches('input, textarea, [contenteditable]:not([contenteditable="false"])');
-  };
-  /** Follows to the pending group, unless the grader is in the middle of something. */
-  function followNow(): void {
-    if (!pendingFollow || marking.busy() || typing()) return;
-    const target = pendingFollow;
-    pendingFollow = undefined;
-    if (target !== name) view.show(target);
-  }
-  // Leaving a field of the panel (the check waits for the focus to land: a redraw puts it back on the same field).
-  element.addEventListener('focusout', () => setTimeout(followNow, 0));
 
   function setColor(c: string): void {
     color = c;
@@ -340,7 +323,7 @@ export function createDocView(deps: DocViewDeps): DocView {
       if (stored?.kind === 'pin') void store?.update({ ...stored, ...to });
       else void store?.add({ id: newMarkId(), kind: 'pin', ...to, no: pin.no });
     },
-    onIdle: () => followNow(),
+    onIdle: () => followWaiting(),
   });
 
   // ---------- the pin's card
@@ -479,10 +462,11 @@ export function createDocView(deps: DocViewDeps): DocView {
       drawPins();
     },
     follow(target) {
-      pendingFollow = target;
       closeCard();
       closePicker();
-      followNow();
+      if (marking.busy() || typingIn(side)) return 'later';
+      if (target !== name) view.show(target);
+      return true;
     },
     onMarksChanged(id) {
       if (group()?.r.id === id) void store?.reload();
@@ -493,7 +477,6 @@ export function createDocView(deps: DocViewDeps): DocView {
       store = undefined;
       closeCard();
       closePicker();
-      pendingFollow = undefined;
       marking.detach();
     },
   };
