@@ -26,6 +26,7 @@ const USAGE = `Usage: npm run grade -- <exercise> [--student <subId>] [--refresh
   npm run grade -- ex1 --refresh-ai         ask the AI again instead of using its cached answers
   npm run grade -- ex1 --skip-ai            no AI: the DDL is taken from the pages, and the AI's part goes to manual review
   npm run grade -- ex1 --workers=4          Playwright's number of workers`;
+
 /** SQL runs in flight (the sandbox itself runs one at a time; this overlaps the reading and the dialect fallback). */
 const SQL_CONCURRENCY = 4;
 
@@ -59,7 +60,7 @@ async function main(): Promise<number> {
   }
   const options = parseOptions(args);
   if ('unknown' in options) {
-    console.error(`Unknown argument: ${options.unknown}\n\n${USAGE}`);
+    console.error(`Invalid argument: ${options.unknown}\n\n${USAGE}`);
     return 1;
   }
 
@@ -114,7 +115,7 @@ function preparedOne(exercise: string, id: string): Submission | { refused: stri
   if (!sub) return { refused: `Submission ${id} has not been prepared` };
   const folder = id.replace(/^m/, '');
   const manual = path.join(manualDir(exercise), folder);
-  if (fs.existsSync(manual) && newestChange(manual) > fs.statSync(dir).mtimeMs) {
+  if (fs.statSync(manual, { throwIfNoEntry: false })?.isDirectory() && newestChange(manual) > fs.statSync(dir).mtimeMs) {
     return { refused: `manual-submissions/${exercise}/${folder}/ changed after submission ${id} was prepared` };
   }
   return sub;
