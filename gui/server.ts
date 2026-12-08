@@ -102,7 +102,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerShellRoutes(router, ctx);
   let boundPort = opts.port;
   registerOverviewApi(router, hub);
-  registerSettingsApi(router, { port: () => boundPort, local: opts.host === '127.0.0.1' });
+  registerSettingsApi(router, { port: () => boundPort, lan: opts.host !== '127.0.0.1' });
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
   registerSubmissionsApi(router, rebuilder);
@@ -180,16 +180,19 @@ export function wslNatHint(procVersion: string, ips: string[], port: number): st
   ].join('\n');
 }
 
-const USAGE = 'usage: npm run gui -- [--port N] [--local] [--dev]';
+const USAGE = 'usage: npm run gui -- [--port N] [--lan] [--dev]';
 
-/** `--port N` (else GUI_PORT, else 5180), `--local` (127.0.0.1 only), `--dev` (rebuild the client per request). */
+/**
+ * `--port N` (else GUI_PORT, else 5180), `--lan` (every address, not only 127.0.0.1: the GUI has no login, so anyone on
+ * the network could read the students' data and edit grades), `--dev` (rebuild the client per request).
+ */
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): { port: number; host: string; dev: boolean } {
   let port: string | undefined;
-  let local = false;
+  let lan = false;
   let dev = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--local') local = true;
+    if (arg === '--lan') lan = true;
     else if (arg === '--dev') dev = true;
     else if (arg === '--port') port = argv[++i];
     else if (arg.startsWith('--port=')) port = arg.slice('--port='.length);
@@ -198,7 +201,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   const value = port ?? env.GUI_PORT ?? String(DEFAULT_PORT);
   const n = Number(value);
   if (!/^\d+$/.test(value) || n > 65535) throw new Error(`invalid port "${value}"`);
-  return { port: n, host: local ? '127.0.0.1' : '0.0.0.0', dev };
+  return { port: n, host: lan ? '0.0.0.0' : '127.0.0.1', dev };
 }
 
 async function main(): Promise<void> {
@@ -227,6 +230,7 @@ async function main(): Promise<void> {
   console.log(`GUI listening on ${url}`);
   if (options.dev) console.log('  dev mode: the client is rebuilt on every load of /app.js');
   if (options.host !== '127.0.0.1') {
+    console.warn('Warning: --lan exposes student data and grade editing to everyone on this network.');
     const ips = lanIPv4();
     for (const ip of ips) console.log(`  on the LAN: http://${ip}:${port}`);
     const hint = wslNatHint(readProcVersion(), ips, port);

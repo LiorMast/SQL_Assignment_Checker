@@ -2,7 +2,10 @@
  *  statement runs and fails on its own. When in doubt it keeps text together: SQL Server runs two statements
  *  sent as one just as well, while a statement cut in the wrong place becomes a syntax error. */
 
-const GO_LINE = /^\s*GO\s*;?\s*$/im;
+/** A line of GO, an optional count, an optional ';' and an optional -- comment, all on that line (the comment on the
+ *  next line stays with its statement). `GO 2` runs its batch twice in SSMS; here it is only a separator, so the batch
+ *  runs once (a student's DDL has no reason to repeat a batch). */
+const GO_LINE = /^\s*GO(?:[ \t]+\d+)?[ \t]*;?[ \t]*(?:--.*)?$/im;
 
 /** Words that start a new statement when they begin a line at depth 0. */
 const STARTERS = new Set(['CREATE', 'ALTER', 'INSERT', 'DROP', 'UPDATE', 'DELETE', 'USE', 'IF']);

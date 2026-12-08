@@ -20,6 +20,6 @@ Copy `.env.example` to `.env` and fill in `MSSQL_SA_PASSWORD` (and optionally `G
 - `npm run report` - build reports (`tsx grader/report.ts`)
 - `npm run calibrate -- <exercise>` - per comment, how many AI suggestions were accepted, rejected or are pending in the grades tab (`tsx grader/calibrate.ts`)
 - `npm run selftest` - run the self-tests (Playwright project `selftest`)
-- `npm run gui` - start the grading GUI
+- `npm run gui` - start the grading GUI on http://127.0.0.1:5180, for this machine only. `npm run gui -- --lan` also serves it to the network: the GUI has no login, so everyone on that network can read the students' data and edit grades.
 - `npm run db:up` / `npm run db:down` - start / stop SQL Server in Docker
 - `npm run setup:py` - create `.venv` and install `requirements.txt`

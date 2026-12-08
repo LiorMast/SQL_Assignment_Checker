@@ -70,7 +70,7 @@ function worksheets(): { exercise: string; files: string[] }[] {
 }
 
 /** `GET /api/settings`: what the grader needs on this machine, and the addresses the GUI answers on. */
-export function registerSettingsApi(router: Router, server: { port(): number; local: boolean }): void {
+export function registerSettingsApi(router: Router, server: { port(): number; lan: boolean }): void {
   router.add('GET', '/api/settings', async (_req, res) => {
     const port = server.port();
     const [claude, sql, sqlglot] = await Promise.all([claudeVersion(), sqlStatus(), sqlglotPresent()]);
@@ -79,8 +79,9 @@ export function registerSettingsApi(router: Router, server: { port(): number; lo
       sql,
       sqlglot,
       worksheets: worksheets(),
-      urls: server.local ? [] : lanIPv4().map((ip) => `http://${ip}:${port}`),
-      wslNat: !server.local && isWslNat(),
+      // The addresses other devices would use, only when the server listens on them (`npm run gui -- --lan`).
+      urls: server.lan ? lanIPv4().map((ip) => `http://${ip}:${port}`) : [],
+      wslNat: server.lan && isWslNat(),
       port,
     });
   });

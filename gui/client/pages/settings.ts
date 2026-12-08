@@ -58,7 +58,13 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       'כתובות ברשת',
       s.urls.length
         ? el('ul', {}, s.urls.map((u) => el('li', {}, el('code', {}, u))))
-        : el('p', { class: 'placeholder' }, 'השרת פועל במחשב הזה בלבד.'),
+        : el(
+            'p',
+            { class: 'placeholder' },
+            'השרת פועל במחשב הזה בלבד. לגישה ממכשירים אחרים ברשת: ',
+            el('code', {}, 'npm run gui -- --lan'),
+            ' (אין בממשק סיסמה: כל מי שברשת יוכל לראות את נתוני הסטודנטים ולערוך ציונים).',
+          ),
       s.wslNat &&
         el(
           'div',

@@ -43,6 +43,12 @@ test('splits on GO and statements', () => {
   });
 });
 
+test('GO with a count or a trailing comment separates statements', () => {
+  const script = ['CREATE TABLE A (x int)', 'GO -- next table', 'CREATE TABLE B (x int)', '  go 2  ', 'CREATE TABLE C (x int)', 'GO 3; -- three times', '-- D', 'CREATE TABLE D (x int)'].join('\n');
+  // GO 2 runs its batch twice in SSMS; here it is a separator, and the batch runs once. The comment on the next line stays.
+  expect(splitStatements(script).statements).toEqual(['CREATE TABLE A (x int)', 'CREATE TABLE B (x int)', 'CREATE TABLE C (x int)', '-- D\nCREATE TABLE D (x int)']);
+});
+
 test('keeps IF bodies, ALTER TABLE clauses and module bodies whole', () => {
   const script = [
     "IF OBJECT_ID('dbo.T', 'U') IS NOT NULL",

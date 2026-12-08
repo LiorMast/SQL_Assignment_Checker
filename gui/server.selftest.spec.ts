@@ -244,10 +244,18 @@ test.describe('server', () => {
 test.describe('port', () => {
   test('starts on 5180 by default', () => {
     expect(DEFAULT_PORT).toBe(5180);
-    expect(parseArgs([], {}).port).toBe(5180);
+    expect(parseArgs([], {})).toEqual({ port: 5180, host: '127.0.0.1', dev: false });
     expect(parseArgs([], { GUI_PORT: '5200' }).port).toBe(5200);
     expect(parseArgs(['--port', '5201'], { GUI_PORT: '5200' }).port).toBe(5201);
     expect(() => parseArgs(['--port', 'x'], {})).toThrow('invalid port');
+  });
+
+  test('listens on 127.0.0.1 by default; the LAN only with --lan', () => {
+    expect(parseArgs([], {}).host).toBe('127.0.0.1');
+    expect(parseArgs(['--port', '5201', '--dev'], {}).host).toBe('127.0.0.1');
+    expect(parseArgs(['--lan'], {}).host).toBe('0.0.0.0');
+    // The default now: the old flag is gone.
+    expect(() => parseArgs(['--local'], {})).toThrow('unknown option --local');
   });
 
   test('port in use prints the message and exits 1', async () => {
@@ -256,7 +264,7 @@ test.describe('port', () => {
     const port = (taken.address() as AddressInfo).port;
     try {
       // The data root is a temp folder, as for every GUI child.
-      const child = spawn(process.execPath, [require.resolve('tsx/cli'), 'gui/server.ts', '--port', String(port), '--local'], {
+      const child = spawn(process.execPath, [require.resolve('tsx/cli'), 'gui/server.ts', '--port', String(port)], {
         cwd: ROOT,
         env: { ...process.env, GRADER_DATA_ROOT: test.info().outputPath('data') },
         stdio: ['ignore', 'pipe', 'pipe'],
