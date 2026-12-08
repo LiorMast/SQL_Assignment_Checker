@@ -523,6 +523,8 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-pages:is([data-tool=pen], [data-tool=box], [data-tool=eraser]) .doc-sheet { touch-action: none; }
 .doc-pages:is([data-tool=pen], [data-tool=box]) .doc-sheet { cursor: crosshair; }
 .doc-pages[data-tool=eraser] .doc-sheet { cursor: cell; }
+.swatches, .doc-tablet, .doc-layers { display: flex; gap: 4px; align-items: center; }
+.doc-tablet[hidden], .doc-layers[hidden], .doc-toolbar .btn[hidden] { display: none !important; }
 .swatches { display: flex; gap: 4px; }
 .swatch { width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--surface); background: var(--swatch); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
 .swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--text); }

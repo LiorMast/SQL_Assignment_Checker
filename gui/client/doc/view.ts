@@ -2,7 +2,7 @@
 // apply, and the group's panel (the same as an open row of the list) beside them. Prev/next follow the list's filter
 // and sort. It shares the grades tab's model, saving and undo; the address follows with replaceState (not the router,
 // which would rebuild the tab).
-import { INK_COLORS, type DocInfo, type Layer, type Mark } from '../../shared/doc';
+import { INK_COLORS, type DeviceState, type DocInfo, type Layer, type Mark } from '../../shared/doc';
 import { api, ApiError } from '../api';
 import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
 import { groupBody, type GroupBodyDeps } from '../grades/group-body';
@@ -43,6 +43,7 @@ const TOOLS: [Tool, string, string][] = [
   ['eraser', 'מחק', 'מחק'],
 ];
 const COLOR_NAMES = ['כתום', 'כחול', 'ירוק'];
+const DEVICE_TEXT: Record<DeviceState['state'], string> = { none: 'לא מחובר טאבלט', one: 'מחובר', unauthorized: 'יש לאשר את החיבור בטאבלט', several: 'מחוברים כמה מכשירים' };
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const messageOf = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
 
@@ -61,6 +62,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   /** Counts the loads, so an answer for a group no longer shown is dropped. */
   let seq = 0;
   let card: HTMLElement | undefined;
+  /** adb's state is asked when the view first shows a group (and again after a tablet action fails). */
+  let deviceChecked = false;
 
   const group = (): GroupView | undefined => (name ? model.view.byName.get(name) : undefined);
   const neighbours = () => {
@@ -85,8 +88,15 @@ export function createDocView(deps: DocViewDeps): DocView {
   );
   const markUndo = button('mark-undo', 'ביטול הסימון האחרון', () => void store?.undo(), [icon('undo'), 'ביטול סימון']);
   const tools = el('div', { class: 'doc-tools' }, ...toolButtons, el('div', { class: 'swatches' }, ...swatches), markUndo);
+  const pushButton = button('tablet-push', 'שליחה לטאבלט', () => void tabletPush(), [icon('upload'), 'שליחה לטאבלט']);
+  const pullButton = button('tablet-pull', 'משיכה מהטאבלט', () => void tabletPull(), [icon('download'), 'משיכה מהטאבלט']);
+  const layerMain = button('layer-main', 'הקובץ המקורי', () => setLayer('main'), ['מקור']);
+  const layerTablet = button('layer-tablet', 'העותק מהטאבלט', () => setLayer('tablet'), ['מהטאבלט']);
+  const layers = el('div', { class: 'doc-layers', role: 'group', 'aria-label': 'איזה עותק מוצג' }, layerMain, layerTablet);
+  const dropButton = button('tablet-drop', 'מחיקת עותק הטאבלט', () => void tabletDrop(), [icon('trash')]);
+  const tablet = el('div', { class: 'doc-tablet', hidden: true }, pushButton, pullButton, layers, dropButton);
   const exportButton = button('export', 'ייצוא PDF מוער לסטודנט (העמודים עם ההערות, והמשוב בסוף)', () => void exportPdf(), [icon('download'), 'ייצוא PDF מוער']);
-  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, panelToggle);
+  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, panelToggle);
   let side: HTMLElement = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' });
   const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
 
@@ -103,6 +113,72 @@ export function createDocView(deps: DocViewDeps): DocView {
     swatches.forEach((s, i) => s.setAttribute('aria-pressed', String(INK_COLORS[i] === c)));
   }
 
+  const submissionUrl = (g: GroupView) => `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(g.r.id)}`;
+
+  // ---------- the tablet (adb + Samsung Notes)
+
+  /** The tablet buttons show when adb is installed; their titles say what adb sees. */
+  function checkDevice(): void {
+    api<DeviceState>('GET', '/api/tablet').then(
+      (s) => {
+        tablet.hidden = !s.adb;
+        const text = s.state === 'one' ? `${DEVICE_TEXT.one}: ${s.model ?? 'טאבלט'}` : DEVICE_TEXT[s.state];
+        pushButton.title = `שליחה לטאבלט (${text})`;
+        pullButton.title = `משיכה מהטאבלט (${text})`;
+      },
+      () => {},
+    );
+  }
+
+  function drawLayers(): void {
+    const has = !!info?.tabletPages;
+    layers.hidden = !has;
+    dropButton.hidden = !has;
+    layerMain.setAttribute('aria-pressed', String(layer === 'main'));
+    layerTablet.setAttribute('aria-pressed', String(layer === 'tablet'));
+  }
+
+  function setLayer(l: Layer): void {
+    const g = group();
+    if (!g || !info?.pdf || (l === 'tablet' && !info.tabletPages)) return;
+    layer = l;
+    pages.setDoc(exercise, g.r.id, info, l);
+    drawPins();
+    drawLayers();
+  }
+
+  /** Runs a tablet action with `button` busy; a failure is a toast (and adb's state is asked again). */
+  async function tabletAction(button: HTMLButtonElement, fallback: string, action: (g: GroupView) => Promise<void>): Promise<void> {
+    const g = group();
+    if (!g || !info?.pdf) return;
+    setBusy(button, true);
+    try {
+      await action(g);
+    } catch (error) {
+      toast(messageOf(error, fallback));
+      checkDevice();
+    } finally {
+      setBusy(button, false);
+    }
+  }
+  const tabletPush = () =>
+    tabletAction(pushButton, 'השליחה לטאבלט נכשלה', async (g) => {
+      const r = await api<{ opened: boolean; path: string }>('POST', `${submissionUrl(g)}/tablet/push`);
+      toast(r.opened ? 'הקובץ נפתח ב-Samsung Notes בטאבלט' : `הקובץ נשלח ל-${r.path} – פתחו אותו מ"הקבצים שלי" ב-Samsung Notes`);
+    });
+  const tabletPull = () =>
+    tabletAction(pullButton, 'המשיכה מהטאבלט נכשלה', async (g) => {
+      await api('POST', `${submissionUrl(g)}/tablet/pull`);
+      toast('העותק מהטאבלט נטען');
+      load(g);
+    });
+  const tabletDrop = () =>
+    tabletAction(dropButton, 'המחיקה נכשלה', async (g) => {
+      if (!confirm('למחוק את העותק שנמשך מהטאבלט? הסימונים שבממשק נשארים.')) return;
+      await api('DELETE', `${submissionUrl(g)}/tablet`);
+      load(g);
+    });
+
   /** Saves what is waiting, has the server write the PDF, and downloads it. */
   async function exportPdf(): Promise<void> {
     const g = group();
@@ -111,7 +187,7 @@ export function createDocView(deps: DocViewDeps): DocView {
     try {
       await deps.flush();
       await store?.settled();
-      const { file } = await api<{ file: string }>('POST', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(g.r.id)}/annotated`);
+      const { file } = await api<{ file: string }>('POST', `${submissionUrl(g)}/annotated`);
       const link = el('a', { href: `/files/results/${encodeURIComponent(exercise)}/${file.split('/').map(encodeURIComponent).join('/')}`, download: '' });
       document.body.append(link);
       link.click();
@@ -284,16 +360,18 @@ export function createDocView(deps: DocViewDeps): DocView {
     info = undefined;
     store = undefined;
     closePicker();
-    exportButton.disabled = true;
+    exportButton.disabled = pushButton.disabled = pullButton.disabled = true;
+    drawLayers();
     pages.setMessage('טוען את הקובץ…');
-    api<DocInfo>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(g.r.id)}/doc`).then(
+    api<DocInfo>('GET', `${submissionUrl(g)}/doc`).then(
       (i) => {
         if (my !== seq) return;
         info = i;
         layer = i.layer;
-        exportButton.disabled = !i.pdf;
+        exportButton.disabled = pushButton.disabled = pullButton.disabled = !i.pdf;
         if (!i.pdf) pages.setMessage('אין קובץ PDF להגשה זו');
         else pages.setDoc(exercise, g.r.id, i, layer);
+        drawLayers();
         const s = new MarksStore(exercise, g.r.id, () => {
           if (s === store) drawPins();
         });
@@ -309,6 +387,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   const view: DocView = {
     element,
     show(target) {
+      if (!deviceChecked) checkDevice();
+      deviceChecked = true;
       closeCard();
       name = target;
       const hash = `#/ex/${encodeURIComponent(exercise)}/grades/${encodeURIComponent(target)}/doc`;

@@ -38,6 +38,14 @@ export interface DocInfo {
   anchors: Record<string, Anchor>;
 }
 
+/** GET /api/tablet: whether adb is installed and what it sees. */
+export interface DeviceState {
+  adb: boolean;
+  state: 'none' | 'one' | 'unauthorized' | 'several';
+  /** The connected tablet's model, when there is one. */
+  model?: string;
+}
+
 export const MARK_ID = /^[a-z0-9]{8,32}$/;
 export const INK_COLORS = ['#d9480f', '#1c7ed6', '#2b8a3e'] as const;
 export const BOX_COLOR = '#f59f00';

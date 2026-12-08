@@ -16,7 +16,7 @@ A grader for the Ruppin "Database Management" course's SQL exercises (currently 
 
 ## Commands
 
-Prerequisites: Node >= 20.12, Docker, Python 3, poppler-utils, tesseract with `heb`, libreoffice and the `claude` CLI. Copy `.env.example` to `.env` and set `MSSQL_SA_PASSWORD`.
+Prerequisites: Node >= 20.12, Docker, Python 3, poppler-utils, tesseract with `heb`, libreoffice and the `claude` CLI; `adb` (package `adb`) only for the tablet round trip. Copy `.env.example` to `.env` and set `MSSQL_SA_PASSWORD`.
 
 ```bash
 npm run setup:py                       # .venv with sqlglot (used by tools/transpile.py)
@@ -64,6 +64,7 @@ A lock (`grader/lock.ts`) keeps a grade run and the GUI's jobs from running at t
 - `server.ts` is a plain `node:http` server. Every request passes `checkRequest` in `http.ts`: a Host header check, plus an `X-Grader` header on requests that change data.
 - Routes are registered per area in `gui/api/*.ts`. Pages get live updates over SSE (`events.ts`).
 - Long steps (grade, report, selftest) run as child processes through `jobs.ts`, from an allowlisted argv, with no shell.
+- The grades tab's document view (`gui/client/doc/`, API in `gui/api/doc.ts`) shows a submission's pages as PNGs rendered by poppler, with AI pins, ink, boxes and an annotated-PDF export. Its tablet buttons (`gui/tablet.ts`) push the clean PDF to Samsung Notes over adb and pull the handwritten copy back: connect by USB debugging, or pair wireless debugging once with `adb pair` / `adb connect`. Tests use `gui/fake-adb.ts` through `GRADER_ADB_BIN`.
 - The browser code in `gui/client/` is bundled by esbuild on startup (per request with `--dev`). It must not import `node:` modules. `gui/shared/` holds code used by both the server and the client.
 
 ## Conventions
