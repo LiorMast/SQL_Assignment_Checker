@@ -4,7 +4,7 @@
 // which would rebuild the tab).
 import { INK_COLORS, type DocInfo, type Layer, type Mark } from '../../shared/doc';
 import { api, ApiError } from '../api';
-import { el, fmt, icon, num, swap } from '../dom';
+import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
 import { groupBody, type GroupBodyDeps } from '../grades/group-body';
 import type { GroupView } from '../grades/model';
 import { MarksStore, newMarkId } from './marks-store';
@@ -85,7 +85,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   );
   const markUndo = button('mark-undo', 'ביטול הסימון האחרון', () => void store?.undo(), [icon('undo'), 'ביטול סימון']);
   const tools = el('div', { class: 'doc-tools' }, ...toolButtons, el('div', { class: 'swatches' }, ...swatches), markUndo);
-  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), panelToggle);
+  const exportButton = button('export', 'ייצוא PDF מוער לסטודנט (העמודים עם ההערות, והמשוב בסוף)', () => void exportPdf(), [icon('download'), 'ייצוא PDF מוער']);
+  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, panelToggle);
   let side: HTMLElement = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' });
   const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
 
@@ -100,6 +101,26 @@ export function createDocView(deps: DocViewDeps): DocView {
   function setColor(c: string): void {
     color = c;
     swatches.forEach((s, i) => s.setAttribute('aria-pressed', String(INK_COLORS[i] === c)));
+  }
+
+  /** Saves what is waiting, has the server write the PDF, and downloads it. */
+  async function exportPdf(): Promise<void> {
+    const g = group();
+    if (!g || !info?.pdf) return;
+    setBusy(exportButton, true);
+    try {
+      await deps.flush();
+      await store?.settled();
+      const { file } = await api<{ file: string }>('POST', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(g.r.id)}/annotated`);
+      const link = el('a', { href: `/files/results/${encodeURIComponent(exercise)}/${file.split('/').map(encodeURIComponent).join('/')}`, download: '' });
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } catch (error) {
+      toast(messageOf(error, 'הייצוא נכשל'));
+    } finally {
+      setBusy(exportButton, false);
+    }
   }
 
   function go(which: 'prev' | 'next'): void {
@@ -263,12 +284,14 @@ export function createDocView(deps: DocViewDeps): DocView {
     info = undefined;
     store = undefined;
     closePicker();
+    exportButton.disabled = true;
     pages.setMessage('טוען את הקובץ…');
     api<DocInfo>('GET', `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(g.r.id)}/doc`).then(
       (i) => {
         if (my !== seq) return;
         info = i;
         layer = i.layer;
+        exportButton.disabled = !i.pdf;
         if (!i.pdf) pages.setMessage('אין קובץ PDF להגשה זו');
         else pages.setDoc(exercise, g.r.id, i, layer);
         const s = new MarksStore(exercise, g.r.id, () => {

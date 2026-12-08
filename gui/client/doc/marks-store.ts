@@ -58,6 +58,11 @@ export class MarksStore {
     return old ? this.change(undefined, markId, { put: old }) : Promise.resolve();
   }
 
+  /** Resolves once every change made so far was saved (or failed). */
+  settled(): Promise<void> {
+    return this.queue.then(() => undefined);
+  }
+
   canUndo(): boolean {
     return this.undos.length > 0;
   }

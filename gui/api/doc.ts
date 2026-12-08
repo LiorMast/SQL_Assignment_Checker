@@ -1,11 +1,15 @@
 // The document view's API: a submission's pages and anchors, the page images, and the grader's marks.
+import path from 'node:path';
+import { lockedBy } from '../../grader/lock';
 import { loadManifest, SUBMISSION_ID } from '../../grader/manifest';
+import { resultsDir } from '../../grader/paths';
 import { docInfo, layerPdf } from '../doc/doc-info';
+import { exportAnnotated } from '../doc/export';
 import { deleteMark, upsertMark } from '../doc/marks';
 import { renderDir, renderPage } from '../doc/render';
 import type { EventHub } from '../events';
 import { serveFile } from '../files';
-import { exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
+import { EXERCISE_BUSY, exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
 import { markProblem, type Layer, type Mark } from '../shared/doc';
 
 const NO_SUBMISSION = 'אין הגשה כזו';
@@ -50,6 +54,14 @@ export function registerDocApi(router: Router, hub: EventHub): void {
     const file = upsertMark(ex, id, mark);
     marksChanged(ex, id);
     sendJson(res, 200, { marks: file.marks });
+  });
+
+  // The annotated PDF for the student: written under results/<ex>/annotated/, downloaded through /files/results/.
+  router.add('POST', '/api/exercises/:ex/submissions/:id/annotated', async (_req, res, params) => {
+    const { ex, id } = submissionParams(params);
+    if (lockedBy(ex)) throw EXERCISE_BUSY;
+    const file = await exportAnnotated(ex, id);
+    sendJson(res, 200, { file: path.relative(resultsDir(ex), file).split(path.sep).join('/') });
   });
 
   router.add('DELETE', '/api/exercises/:ex/submissions/:id/marks/:markId', (_req, res, params) => {

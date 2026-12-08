@@ -360,4 +360,12 @@ test.describe('document view', () => {
     await expect(docView(page).locator('.doc-page[data-page="1"] .doc-overlay g.ink')).toHaveCount(1);
     await expect(docView(page).locator('.doc-page[data-page="2"] .doc-overlay rect.box')).toHaveCount(1);
   });
+  test('export downloads the annotated PDF', async ({ page }, info) => {
+    const { root, server } = await setup(page, info);
+    await openDoc(page, server);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-k="export"]').click()]);
+    expect(download.suggestedFilename()).toBe(`${SUB_ID}.pdf`);
+    expect(fs.existsSync(path.join(root, 'results/ex1/annotated', `${SUB_ID}.pdf`))).toBe(true);
+    await expect(page.locator('[data-k="export"]')).toBeEnabled();
+  });
 });
