@@ -135,6 +135,9 @@ export function setBusy(button: HTMLButtonElement, on: boolean): void {
   else button.removeAttribute('aria-busy');
 }
 
+/** Where a floating element (a toast, a picker) goes: inside the full-screen element if there is one, since only it shows then. */
+export const overlayRoot = (): Element => document.fullscreenElement ?? document.body;
+
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** A short message at the bottom of the screen (the element is created on first use). */
@@ -142,8 +145,8 @@ export function toast(text: string): void {
   let t = document.getElementById('toast');
   if (!t) {
     t = el('div', { class: 'toast', id: 'toast', role: 'status' });
-    document.body.append(t);
   }
+  if (t.parentElement !== overlayRoot()) overlayRoot().append(t);
   const node = t;
   node.textContent = text;
   node.hidden = false;

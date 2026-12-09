@@ -520,7 +520,6 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-live .live-box { fill: rgb(245 159 0 / 0.18); stroke: #f59f00; stroke-width: 2px; }
 .doc-pins { position: absolute; inset: 0; pointer-events: none; }
 .doc-sheet { user-select: none; -webkit-user-select: none; }
-/* A drawing tool: the pen draws and a finger scrolls (in code), so the sheet takes no native touch gestures. */
 /* Fingers move and pinch-zoom the pages in code (gui/client/doc/tools.ts), in every tool. */
 .doc-sheet { touch-action: none; }
 .doc-pages:is([data-tool=pen], [data-tool=box]) .doc-sheet { cursor: crosshair; }
@@ -545,7 +544,14 @@ main.doc-mode .top { margin-bottom: 8px; }
 .pick-side { color: var(--muted); }
 .doc-side { overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .doc-side .body { padding: 12px; }
-[data-k=doc-panel] { display: none !important; }
+/* The full-screen document view: the toolbar on top, the pages and the side panel below. */
+.doc-view:fullscreen { background: var(--bg); padding: 8px; }
+/* The side panel collapsed to a strip with one button that opens it again. */
+.doc-expand { display: none; }
+.doc-view.side-collapsed .doc-layout { grid-template-columns: minmax(0, 1fr) 44px; }
+.doc-view.side-collapsed .doc-side { overflow: hidden; }
+.doc-view.side-collapsed .doc-side > :not(.doc-expand) { display: none; }
+.doc-view.side-collapsed .doc-expand { display: flex; writing-mode: vertical-rl; width: 100%; height: 100%; min-width: 0; border: 0; border-radius: 0; }
 .pin {
   position: absolute; transform: translate(-50%, -50%); pointer-events: auto; min-width: 30px; height: 30px; padding: 0 6px;
   border-radius: 15px; border: 2px solid var(--bad); background: var(--bad); color: #fff; font: 600 14px/26px system-ui, sans-serif;
@@ -565,8 +571,9 @@ main.doc-mode .top { margin-bottom: 8px; }
 .card-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .card-actions .num { margin-inline-end: auto; }
 @media (max-aspect-ratio: 1/1) {
-  .doc-layout { grid-template-columns: minmax(0, 1fr); }
-  .doc-side { display: none; }
-  [data-k=doc-panel] { display: inline-flex !important; }
+  .doc-layout, .doc-view.side-collapsed .doc-layout { grid-template-columns: minmax(0, 1fr); }
+  .doc-side, .doc-view.side-collapsed .doc-side { display: none; }
+  .doc-view.side-collapsed .doc-side > :not(.doc-expand) { display: revert; }
+  .doc-view.side-collapsed .doc-expand { display: none; }
   .doc-view.panel-open .doc-side { display: block; position: fixed; z-index: 20; inset-inline: 0; bottom: 0; height: 55dvh; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2); }
 }

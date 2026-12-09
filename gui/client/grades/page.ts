@@ -461,6 +461,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
       doc.show(target!);
       return;
     }
+    // The list is not part of the full-screen document view.
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     renderList();
     ui.openName = null;
     setOpen(target ?? null);

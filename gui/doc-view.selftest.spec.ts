@@ -611,4 +611,42 @@ test.describe('document view', () => {
     await docView(page).locator('[data-k="zoom-out"]').click();
     await expect(zoomLabel(page)).toHaveText('150%');
   });
+
+  // ---------- full screen and the side panel
+
+  test('the full-screen button puts the document view in full screen; the picker and toasts show inside it', async ({ page }, info) => {
+    const { server, errors } = await setup(page, info);
+    await openDoc(page, server);
+    const button = docView(page).locator('[data-k="doc-fullscreen"]');
+    await button.click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.classList.contains('doc-view') ?? false)).toBe(true);
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await tool(page, 'pin');
+    const p = await at(page, 1, 0.5, 0.6);
+    await page.mouse.click(p.x, p.y);
+    await expect(docView(page).locator('.picker')).toHaveCount(1);
+    await docView(page).locator('[data-k="pick-cancel"]').click();
+    await docView(page).locator('.doc-side [data-k="copy"]').click();
+    await expect(docView(page).locator('#toast')).toContainText('הועתק');
+    // Back to the list leaves full screen.
+    await docView(page).locator('[data-k="doc-back"]').click();
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('"הערות" collapses the side panel on a wide screen, and it stays collapsed after a reload', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openDoc(page, server);
+    const side = docView(page).locator('.doc-side');
+    await expect(side.locator('[data-k="grade"]')).toBeVisible();
+    await docView(page).locator('[data-k="doc-panel"]').click();
+    await expect(side.locator('[data-k="grade"]')).toBeHidden();
+    expect((await side.boundingBox())!.width).toBeLessThan(60);
+    await page.reload();
+    await expect(docView(page).locator('.doc-page')).toHaveCount(2);
+    await expect(side.locator('[data-k="grade"]')).toBeHidden();
+    await side.locator('[data-k="doc-expand"]').click();
+    await expect(side.locator('[data-k="grade"]')).toBeVisible();
+  });
 });

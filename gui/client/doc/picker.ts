@@ -1,7 +1,7 @@
 // The document view's comment picker: which comment a pin or a box is for. The group's comments come first, then its
 // pending AI suggestions (placing one never accepts it), then a search of the comments table.
 import type { Comment } from '../../../grader/comments';
-import { el, fmt, num } from '../dom';
+import { el, fmt, num, overlayRoot } from '../dom';
 import { searchComments } from '../grades/group-body';
 import type { GroupView } from '../grades/model';
 
@@ -56,7 +56,7 @@ export function openPicker(at: DOMRect, opts: PickerOptions): void {
       el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'pick-cancel', onclick: closePicker }, 'ביטול'),
     ),
   );
-  document.body.append(box);
+  overlayRoot().append(box);
   const width = Math.min(380, innerWidth - 16);
   box.style.width = `${width}px`;
   box.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, at.left + at.width / 2 - width / 2))}px`;

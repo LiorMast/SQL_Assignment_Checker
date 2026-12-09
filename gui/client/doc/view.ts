@@ -44,6 +44,9 @@ export interface DocView {
   dispose(): void;
 }
 
+/** The layout where the side panel is a bottom sheet (app.css has the same query). */
+const NARROW = '(max-aspect-ratio: 1/1)';
+const COLLAPSED_KEY = 'doc-side-collapsed';
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6];
 const MIN_ZOOM = ZOOMS[0];
 const MAX_ZOOM = ZOOMS[ZOOMS.length - 1];
@@ -97,7 +100,10 @@ export function createDocView(deps: DocViewDeps): DocView {
   const zoomOut = button('zoom-out', 'הקטנה', () => setZoom(zoomStep(zoom, -1)), ['−']);
   const zoomFit = button('zoom-fit', 'התאמה לרוחב', () => setZoom(1), ['100%']);
   const zoomIn = button('zoom-in', 'הגדלה', () => setZoom(zoomStep(zoom, 1)), ['+']);
-  const panelToggle = button('doc-panel', 'הערות הקבוצה', () => element.classList.toggle('panel-open'), ['הערות']);
+  // Wide screens: collapses the side panel to a strip (remembered); narrow ones: opens it as a bottom sheet.
+  const panelToggle = button('doc-panel', 'הערות הקבוצה', () => togglePanel(), ['הערות']);
+  const fullscreenButton = button('doc-fullscreen', 'מסך מלא', () => toggleFullscreen(), ['מסך מלא']);
+  fullscreenButton.hidden = !document.fullscreenEnabled;
   const followToggle = isApp()
     ? button('follow-pc', 'מעקב אחרי המחשב', () => {
         setFollow(!followEnabled());
@@ -123,9 +129,29 @@ export function createDocView(deps: DocViewDeps): DocView {
   pushButton.hidden = pullButton.hidden = true;
   const tablet = el('div', { class: 'doc-tablet' }, pushButton, pullButton, shareButton, layers, dropButton);
   const exportButton = button('export', 'ייצוא PDF מוער לסטודנט (העמודים עם ההערות, והמשוב בסוף)', () => void exportPdf(), [icon('download'), 'ייצוא PDF מוער']);
-  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, followToggle, panelToggle);
-  let side: HTMLElement = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' });
+  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, followToggle, panelToggle, fullscreenButton);
+  /** The group's panel, drawn again on each change; the side panel around it stays. */
+  let groupBox: HTMLElement = el('div', { class: 'doc-group' });
+  const expand = el('button', { class: 'btn doc-expand', type: 'button', 'data-k': 'doc-expand', 'aria-label': 'פתיחת ההערות', title: 'פתיחת ההערות', onclick: () => togglePanel() }, 'הערות');
+  const side = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' }, expand, groupBox);
   const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
+  element.classList.toggle('side-collapsed', localStorage.getItem(COLLAPSED_KEY) === '1');
+
+  function togglePanel(): void {
+    if (matchMedia(NARROW).matches) {
+      element.classList.toggle('panel-open');
+      return;
+    }
+    const collapsed = element.classList.toggle('side-collapsed');
+    localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
+  }
+  function toggleFullscreen(): void {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else element.requestFullscreen().catch(() => toast('לא ניתן לעבור למסך מלא'));
+  }
+  const onFullscreen = () => fullscreenButton.setAttribute('aria-pressed', String(document.fullscreenElement === element));
+  document.addEventListener('fullscreenchange', onFullscreen);
+  onFullscreen();
 
   function setTool(t: Tool): void {
     tool = t;
@@ -465,9 +491,9 @@ export function createDocView(deps: DocViewDeps): DocView {
     redraw() {
       const g = group();
       drawTitle(g);
-      const nextSide = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' }, g ? groupBody(g, bodyDeps) : null);
-      swap(side, nextSide);
-      side = nextSide;
+      const next = el('div', { class: 'doc-group' }, g ? groupBody(g, bodyDeps) : null);
+      swap(groupBox, next);
+      groupBox = next;
       drawPins();
     },
     follow(target) {
@@ -482,6 +508,8 @@ export function createDocView(deps: DocViewDeps): DocView {
     },
     current: () => name,
     dispose() {
+      document.removeEventListener('fullscreenchange', onFullscreen);
+      if (document.fullscreenElement === element) void document.exitFullscreen().catch(() => {});
       seq++;
       store = undefined;
       closeCard();
