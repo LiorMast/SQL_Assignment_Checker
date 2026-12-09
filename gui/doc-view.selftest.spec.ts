@@ -662,6 +662,9 @@ test.describe('document view', () => {
     await expect(bank(page).locator(`[data-k="bank-${no('ERD_ISA')}"] .bank-on`)).toHaveText('הצעת AI');
     await expect(bank(page).locator(`[data-k="bank-add-${no('DDL_ERRORS')}"]`)).toHaveCount(0);
     await expect(bank(page).locator(`[data-k="bank-add-${no('MISSING_FK')}"]`)).toBeVisible();
+    // A note without points shows 0, not −0.
+    const note = Object.values(C).find((c) => c.points === 0 && !c.perUnit)!;
+    await expect(bank(page).locator(`[data-k="bank-${note.no}"] .bank-points`)).toHaveText('0');
     // The group's own panel comes first.
     const order = await docView(page).locator('.doc-side').evaluate((side) => [...side.querySelectorAll('[data-k="grade"], .bank')].map((e) => e.className || 'grade'));
     expect(order[order.length - 1]).toBe('bank');

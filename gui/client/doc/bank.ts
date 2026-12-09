@@ -54,7 +54,7 @@ export function createBank(opts: BankOptions): Bank {
       grip,
       num(c.no, 'no'),
       el('span', { class: 'bank-text', dir: 'auto' }, c.text),
-      el('span', { class: 'num bank-points' }, typeof points === 'number' ? `−${points}` : points),
+      el('span', { class: 'num bank-points' }, typeof points !== 'number' ? points : points ? `−${points}` : '0'),
       flagged || pending ? el('span', { class: 'bank-on' }, flagged ? 'בקבוצה' : 'הצעת AI') : null,
       g && !flagged && !pending
         ? el('button', { class: 'icon-btn', type: 'button', 'data-k': `bank-add-${c.no}`, 'aria-label': `הוספת הערה ${c.no} לקבוצה`, title: 'הוספה לקבוצה', onclick: () => opts.add(c.no) }, icon('plus'))
