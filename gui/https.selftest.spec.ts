@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
+import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import path from 'node:path';
 import { lanUrls } from './api/settings';
 import { makeDataRoot } from './test-fixtures';
@@ -15,6 +17,18 @@ function getTls(url: string, ca: Buffer): Promise<{ status: number; type: string
         res.setEncoding('utf8');
         res.on('data', (d) => (body += d));
         res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type']), body }));
+      })
+      .on('error', reject);
+  });
+}
+
+/** A plain-HTTP GET that does not follow a redirect; `host` replaces the Host header. */
+function getPlain(url: string, host?: string): Promise<{ status: number; location?: string }> {
+  return new Promise((resolve, reject) => {
+    http
+      .get(url, host ? { headers: { Host: host } } : {}, (res) => {
+        res.resume();
+        resolve({ status: res.statusCode ?? 0, location: res.headers.location });
       })
       .on('error', reject);
   });
@@ -52,6 +66,25 @@ test.describe('HTTPS for the tablet app', () => {
     expect(secure.status).toBe(200);
     expect(secure.type).toBe('application/x-x509-ca-cert');
     expect(secure.body).toBe(ca.toString('utf8'));
+  });
+
+  // Chrome does not upgrade an IP address typed without https://: the port answered nothing ("empty response").
+  test('plain HTTP on the HTTPS port is sent to the same address over https://', async ({}, info) => {
+    const s = await start(makeDataRoot(info.outputPath('data')), ['--https']);
+    const plain = s.httpsUrl!.replace('https:', 'http:');
+    expect(await getPlain(`${plain}/?app=1`)).toEqual({ status: 301, location: `${s.httpsUrl}/?app=1` });
+    expect((await getPlain(`${plain}/`, 'evil.example')).status).toBe(403);
+  });
+
+  test('a connection to the HTTPS port that sends nothing does not hold up stopping the server', async ({}, info) => {
+    const s = await startTestServer(makeDataRoot(info.outputPath('data')), {}, ['--https']);
+    const socket = net.connect(Number(new URL(s.httpsUrl!).port), '127.0.0.1');
+    await new Promise((resolve) => socket.once('connect', resolve));
+    const started = Date.now();
+    await s.stop();
+    socket.destroy();
+    // stop() kills the server after 5 s; a clean stop is far quicker.
+    expect(Date.now() - started).toBeLessThan(4000);
   });
 
   test('without --https there is no HTTPS listener and no CA', async ({}, info) => {

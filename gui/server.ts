@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import https from 'node:https';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../grader/paths';
@@ -103,6 +103,36 @@ function sendError(req: IncomingMessage, res: ServerResponse, error: unknown): v
   else sendJson(res, 500, { error: 'internal error' });
 }
 
+/** Answers a plain-HTTP request on the HTTPS port: after the usual request checks, the same address over https://. */
+function redirectToHttps(extraHosts: string[]): http.RequestListener {
+  return (req, res) => {
+    const refused = checkRequest(req, extraHosts);
+    if (refused) return sendError(req, res, refused);
+    res.writeHead(301, { Location: `https://${req.headers.host}${req.url ?? '/'}` }).end();
+  };
+}
+
+/**
+ * The tablet's port. A connection goes by its first byte: a TLS handshake record (22) to `secure`, anything else (an
+ * address typed without https://, which Chrome does not upgrade for an IP address) to `plain`, instead of a dropped
+ * connection ("empty response"). `destroyAll` ends every connection, also one that never sent a byte (a preconnect).
+ */
+function tlsFront(secure: https.Server, plain: http.Server): { server: net.Server; destroyAll(): void } {
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+    socket.on('error', () => socket.destroy());
+    socket.once('data', (first) => {
+      socket.pause();
+      socket.unshift(first);
+      (first[0] === 22 ? secure : plain).emit('connection', socket);
+      process.nextTick(() => socket.resume());
+    });
+  });
+  return { server, destroyAll: () => sockets.forEach((socket) => socket.destroy()) };
+}
+
 /** The URL to print for a listening address: `localhost` for the wildcard addresses. */
 function displayHost(host: string): string {
   if (host === '0.0.0.0' || host === '::' || host === '') return 'localhost';
@@ -110,7 +140,7 @@ function displayHost(host: string): string {
 }
 
 /** Listens; resolves with the bound port, rejects on a listen error (EADDRINUSE). */
-function listen(server: http.Server, port: number, host: string): Promise<number> {
+function listen(server: net.Server, port: number, host: string): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => {
@@ -152,12 +182,10 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   const handler = requestHandler(router, extraHosts);
   // Made before listening, so a missing or failing openssl fails the start with its message.
   const tls = opts.https ? await ensureTls({ ips: lanIPv4() }) : undefined;
-  const servers = [http.createServer(handler)];
-  boundPort = await listen(servers[0], opts.port, opts.host);
-  if (tls) {
-    servers.push(https.createServer({ key: tls.key, cert: tls.cert }, handler));
-    boundHttpsPort = await listen(servers[1], opts.port ? opts.port + 1 : 0, opts.host);
-  }
+  const main = http.createServer(handler);
+  boundPort = await listen(main, opts.port, opts.host);
+  const front = tls ? tlsFront(https.createServer({ key: tls.key, cert: tls.cert }, handler), http.createServer(redirectToHttps(extraHosts))) : undefined;
+  if (front) boundHttpsPort = await listen(front.server, opts.port ? opts.port + 1 : 0, opts.host);
   return {
     url: `http://${displayHost(opts.host)}:${boundPort}`,
     ...(boundHttpsPort === undefined ? {} : { httpsUrl: `https://${displayHost(opts.host)}:${boundHttpsPort}` }),
@@ -167,16 +195,13 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
       // A running step is stopped with the server.
       await runner.close();
       hub.close();
-      await Promise.all(
-        servers.map(
-          (server) =>
-            new Promise<void>((resolve, reject) => {
-              server.close((error) => (error ? reject(error) : resolve()));
-              // Long-lived connections (keep-alive, event streams) would keep close() waiting.
-              server.closeAllConnections();
-            }),
-        ),
+      const closed = [main, ...(front ? [front.server] : [])].map(
+        (server) => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
       );
+      // Long-lived connections (keep-alive, event streams) would keep close() waiting.
+      main.closeAllConnections();
+      front?.destroyAll();
+      await Promise.all(closed);
     },
   };
 }
