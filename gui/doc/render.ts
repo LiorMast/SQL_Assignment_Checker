@@ -70,14 +70,14 @@ async function checkPage(pdf: string, page: number): Promise<DocPage> {
   return pages[page - 1];
 }
 
-/** The page as a PNG at RENDER_DPI; its path. */
-export function renderPage(pdf: string, dir: string, layer: Layer, page: number): Promise<string> {
-  const file = path.join(dir, `${baseName(pdf, layer, page)}.png`);
+/** The page as a PNG at RENDER_DPI times `scale` (2: for reading small text zoomed in); its path. */
+export function renderPage(pdf: string, dir: string, layer: Layer, page: number, scale: 1 | 2 = 1): Promise<string> {
+  const file = path.join(dir, `${baseName(pdf, layer, page)}${scale === 2 ? '@2x' : ''}.png`);
   return cached(file, async (temp) => {
     await checkPage(pdf, page);
     // pdftoppm adds the extension itself: write to <temp>.png, then move it to the temp name.
     try {
-      await run('pdftoppm', ['-cropbox', '-r', String(RENDER_DPI), '-png', '-singlefile', '-f', String(page), '-l', String(page), pdf, temp]);
+      await run('pdftoppm', ['-cropbox', '-r', String(RENDER_DPI * scale), '-png', '-singlefile', '-f', String(page), '-l', String(page), pdf, temp]);
       fs.renameSync(`${temp}.png`, temp);
     } finally {
       fs.rmSync(`${temp}.png`, { force: true });

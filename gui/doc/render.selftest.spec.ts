@@ -49,6 +49,16 @@ test.describe('page rendering', () => {
   });
   test.afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+  test('a page at scale 2 has twice the pixel width, in its own cache file', async () => {
+    const out = path.join(dir, 'render');
+    const one = await renderPage(pdf, out, 'main', 1);
+    const two = await renderPage(pdf, out, 'main', 1, 2);
+    expect(two).not.toBe(one);
+    expect(two).toMatch(/@2x\.png$/);
+    const width = (file: string) => fs.readFileSync(file).readUInt32BE(16);
+    expect(width(two) / width(one)).toBeCloseTo(2, 1);
+  });
+
   test('rotated and cropped pages: the sizes, the images and the word boxes agree with what is shown', async () => {
     fs.writeFileSync(pdf, geometryPdf([
       { media: [595, 842], rotate: 90, text: 'Rotated page' },

@@ -32,13 +32,13 @@ export function registerDocApi(router: Router, hub: EventHub): void {
 
   router.add('GET', '/api/exercises/:ex/submissions/:id/pages/:layer/:file', async (_req, res, params) => {
     const { ex, id } = submissionParams(params);
-    const page = /^(\d{1,4})\.png$/.exec(params.file)?.[1];
+    const [, page, sharp] = /^(\d{1,4})(@2x)?\.png$/.exec(params.file) ?? [];
     if (!page || (params.layer !== 'main' && params.layer !== 'tablet')) throw new HttpError(404, NO_PAGE);
     const pdf = layerPdf(ex, id, params.layer as Layer);
     if (!pdf) throw new HttpError(404, NO_PAGE);
     let png: string;
     try {
-      png = await renderPage(pdf, renderDir(ex, id), params.layer as Layer, Number(page));
+      png = await renderPage(pdf, renderDir(ex, id), params.layer as Layer, Number(page), sharp ? 2 : 1);
     } catch {
       throw new HttpError(404, NO_PAGE);
     }

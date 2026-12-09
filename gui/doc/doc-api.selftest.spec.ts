@@ -79,6 +79,10 @@ test.describe('document API', () => {
     expect(Buffer.from(await ok.arrayBuffer()).subarray(1, 4).toString()).toBe('PNG');
     expect((await fetch(api(`${SUB_ID}/pages/main/3.png`))).status).toBe(404);
     expect((await fetch(api(`${SUB_ID}/pages/main/x.png`))).status).toBe(404);
+    const sharp = await fetch(api(`${SUB_ID}/pages/main/1@2x.png`));
+    expect(sharp.status).toBe(200);
+    expect(sharp.headers.get('content-type')).toBe('image/png');
+    expect((await fetch(api(`${SUB_ID}/pages/main/1@3x.png`))).status).toBe(404);
     expect((await fetch(api(`${SUB_ID}/pages/other/1.png`))).status).toBe(404);
     expect((await fetch(api(`${SUB_ID}/pages/tablet/1.png`))).status).toBe(404);
     expect((await fetch(api('999999/pages/main/1.png'))).status).toBe(404);
