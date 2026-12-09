@@ -11,6 +11,7 @@ import { groupBody, type GroupBodyDeps } from '../grades/group-body';
 import type { GroupView } from '../grades/model';
 import { MarksStore, newMarkId } from './marks-store';
 import { createPagesView, pinsFor, type PinView } from './pages';
+import { createBank } from './bank';
 import { closePicker, openPicker } from './picker';
 import { attachTools, type Tool } from './tools';
 
@@ -133,7 +134,21 @@ export function createDocView(deps: DocViewDeps): DocView {
   /** The group's panel, drawn again on each change; the side panel around it stays. */
   let groupBox: HTMLElement = el('div', { class: 'doc-group' });
   const expand = el('button', { class: 'btn doc-expand', type: 'button', 'data-k': 'doc-expand', 'aria-label': 'פתיחת ההערות', title: 'פתיחת ההערות', onclick: () => togglePanel() }, 'הערות');
-  const side = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' }, expand, groupBox);
+  const bank = createBank({
+    model,
+    pool: deps.pool,
+    add: (no) => {
+      const g = group();
+      if (g) after(ops.add(g.name, no), g.name);
+    },
+    dropAt: (no, x, y) => {
+      const hit = pages.pageAt(x, y);
+      const s = store;
+      if (!hit || !s) return;
+      void s.add({ id: newMarkId(), kind: 'pin', page: hit.page, x: round4(hit.x), y: round4(hit.y), no }, ensureFlag(no));
+    },
+  });
+  const side = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' }, expand, groupBox, bank.element);
   const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
   element.classList.toggle('side-collapsed', localStorage.getItem(COLLAPSED_KEY) === '1');
 
@@ -494,6 +509,7 @@ export function createDocView(deps: DocViewDeps): DocView {
       const next = el('div', { class: 'doc-group' }, g ? groupBody(g, bodyDeps) : null);
       swap(groupBox, next);
       groupBox = next;
+      bank.render(g);
       drawPins();
     },
     follow(target) {

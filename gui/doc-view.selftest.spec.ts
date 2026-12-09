@@ -649,4 +649,87 @@ test.describe('document view', () => {
     await side.locator('[data-k="doc-expand"]').click();
     await expect(side.locator('[data-k="grade"]')).toBeVisible();
   });
+
+  // ---------- the comment bank
+
+  const bank = (page: Page) => docView(page).locator('.doc-side .bank');
+
+  test('the bank lists the whole comments table, marking what the group has', async ({ page }, info) => {
+    const { server, errors } = await setup(page, info);
+    await openDoc(page, server);
+    await expect(bank(page).locator('.bank-group-title')).toContainText(['הערות התרגיל', 'הערות נוהל']);
+    await expect(bank(page).locator(`[data-k="bank-${no('DDL_ERRORS')}"] .bank-on`)).toHaveText('בקבוצה');
+    await expect(bank(page).locator(`[data-k="bank-${no('ERD_ISA')}"] .bank-on`)).toHaveText('הצעת AI');
+    await expect(bank(page).locator(`[data-k="bank-add-${no('DDL_ERRORS')}"]`)).toHaveCount(0);
+    await expect(bank(page).locator(`[data-k="bank-add-${no('MISSING_FK')}"]`)).toBeVisible();
+    // The group's own panel comes first.
+    const order = await docView(page).locator('.doc-side').evaluate((side) => [...side.querySelectorAll('[data-k="grade"], .bank')].map((e) => e.className || 'grade'));
+    expect(order[order.length - 1]).toBe('bank');
+    expect(errors).toEqual([]);
+  });
+
+  test('+ in the bank adds the comment to the group', async ({ page }, info) => {
+    const { server, edits } = await setup(page, info);
+    await openDoc(page, server);
+    await bank(page).locator(`[data-k="bank-add-${no('MISSING_FK')}"]`).click();
+    await expect(docView(page).locator(`.doc-side [data-k="pts-${no('MISSING_FK')}"]`)).toBeVisible();
+    await expect(bank(page).locator(`[data-k="bank-${no('MISSING_FK')}"] .bank-on`)).toHaveText('בקבוצה');
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toEqual({});
+  });
+
+  test('dragging a comment from the bank onto a page pins it there and adds it', async ({ page }, info) => {
+    const { server, edits, marks } = await setup(page, info);
+    await openDoc(page, server);
+    const target = await at(page, 1, 0.4, 0.3);
+    const gripButton = bank(page).locator(`[data-k="bank-grip-${no('MISSING_FK')}"]`);
+    await gripButton.scrollIntoViewIfNeeded();
+    const grip = (await gripButton.boundingBox())!;
+    const from = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+    await page.evaluate(({ from, target }) => {
+      const fire = (type: string, p: { x: number; y: number }, on?: Element) =>
+        (on ?? document.elementFromPoint(p.x, p.y) ?? document.body).dispatchEvent(
+          new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 21, pointerType: 'touch', isPrimary: true, clientX: p.x, clientY: p.y, buttons: type === 'pointerup' ? 0 : 1 }),
+        );
+      const grip = document.elementFromPoint(from.x, from.y)!;
+      fire('pointerdown', from, grip);
+      for (let i = 1; i <= 8; i++) fire('pointermove', { x: from.x + ((target.x - from.x) * i) / 8, y: from.y + ((target.y - from.y) * i) / 8 }, grip);
+      fire('pointerup', target, grip);
+    }, { from, target });
+    await expect(docView(page).locator(`.pin[data-no="${no('MISSING_FK')}"]`)).toHaveCount(1);
+    await expect(page.locator('.bank-ghost')).toHaveCount(0);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toEqual({});
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    const pin = marks()!.marks[0] as { page: number; x: number; y: number };
+    expect(pin.page).toBe(1);
+    expect(pin.x).toBeCloseTo(0.4, 1);
+    expect(pin.y).toBeCloseTo(0.3, 1);
+  });
+
+  test('✎ and "עריכת הטבלה" open the comments table', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await bank(page).locator(`[data-k="bank-edit-${no('MISSING_FK')}"]`).click();
+    await expect(page.locator('#pool')).toBeVisible();
+    await expect(page.locator(`#pool [data-k="ct-${no('MISSING_FK')}"]`)).toBeFocused();
+    await page.locator('#pool-close').click();
+    await bank(page).locator('[data-k="bank-table"]').click();
+    await expect(page.locator('#pool')).toBeVisible();
+  });
+
+  test("the bank's search keeps its text and focus when the group changes on another device", async ({ page }, info) => {
+    const { server, root } = await setup(page, info);
+    await openDoc(page, server);
+    const search = bank(page).locator('[data-k="bank-search"]');
+    await search.fill(String(no('MISSING_FK')));
+    await expect(bank(page).locator(`[data-k="bank-${no('MISSING_FK')}"]`)).toBeVisible();
+    await expect(bank(page).locator(`[data-k="bank-${no('DDL_ERRORS')}"]`)).toHaveCount(0);
+    const file = path.join(root, 'manual-submissions/ex1/grade-edits.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, groups: { [SUB_ID]: { suggestions: { [no('ERD_ISA')]: 'rejected' } } } }));
+    fs.renameSync(`${file}.tmp`, file);
+    await expect(bank(page).locator(`[data-k="bank-${no('ERD_ISA')}"]`)).toHaveCount(0);
+    await expect.poll(() => docView(page).locator('.doc-side .suggestion[data-status="rejected"]').count()).toBe(1);
+    await expect(search).toHaveValue(String(no('MISSING_FK')));
+    await expect(search).toBeFocused();
+  });
 });

@@ -544,6 +544,22 @@ main.doc-mode .top { margin-bottom: 8px; }
 .pick-side { color: var(--muted); }
 .doc-side { overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .doc-side .body { padding: 12px; }
+/* The comment bank: the whole comments table under the group's panel. */
+.bank { border-top: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.bank-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bank-head h3 { margin: 0; font-size: 15px; }
+.bank-group-title { margin: 6px 0 0; color: var(--muted); font-size: 13px; font-weight: 600; }
+.bank-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.bank-row { display: flex; align-items: center; gap: 6px; min-height: 40px; font-size: 14px; border-radius: 8px; padding: 2px 4px; }
+.bank-row:hover { background: var(--sunken); }
+.bank-text { flex: 1; }
+.bank-points { color: var(--muted); white-space: nowrap; }
+.bank-on { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--edit-soft); color: var(--edit); white-space: nowrap; }
+.bank-grip { touch-action: none; cursor: grab; border: 0; background: none; color: var(--muted); font-size: 18px; min-width: 32px; min-height: 40px; padding: 0; }
+.bank-ghost {
+  position: fixed; inset-inline-start: 0; top: 0; left: 0; z-index: 40; pointer-events: none; max-width: 280px; padding: 6px 10px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--accent); box-shadow: 0 8px 28px rgb(0 0 0 / 0.25); font-size: 14px; transform: translate(-50%, -120%);
+}
 /* The full-screen document view: the toolbar on top, the pages and the side panel below. */
 .doc-view:fullscreen { background: var(--bg); padding: 8px; }
 /* The side panel collapsed to a strip with one button that opens it again. */
