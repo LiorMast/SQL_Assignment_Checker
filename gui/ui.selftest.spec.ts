@@ -8,6 +8,7 @@ import { applyEdits, type GradeEdits } from '../grader/apply-edits';
 import { gradeOf } from '../grader/grade';
 import { writeWorkbook } from '../grader/output';
 import { PROCEDURE_C } from '../grader/procedure-comments';
+import { STUDENT_ISSUES } from '../grader/students';
 import type { StudentResult } from '../grader/types';
 import { ex1Results, flag, makeDataRoot, SUB_ID } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
@@ -38,6 +39,13 @@ function gradesTab(page: Page) {
     await field(name, k).press('Tab');
   };
   return { item, field, change, fill };
+}
+
+/** The grades tab opens in the document view: switches it to the list. */
+async function toList(page: Page): Promise<void> {
+  await expect(page.locator('.doc-view')).toBeVisible();
+  await page.locator('#view-toggle').click();
+  await expect(page.locator('#list')).toBeVisible();
 }
 
 const editsFile = (root: string) => path.join(root, 'manual-submissions', 'ex1', 'grade-edits.json');
@@ -93,6 +101,7 @@ test.describe('grades tab', () => {
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(`${server.url}/#/ex/ex1/grades${group ? `/${group}` : ''}`);
     if (group) await expect(gradesTab(page).item(group)).toHaveClass(/open/);
+    else await toList(page);
     return { root, server, errors, ...gradesTab(page) };
   }
   const gradeOfGroup = (item: Locator) => item.locator('.grade');
@@ -241,7 +250,7 @@ test.describe('grades tab', () => {
   test('filter ai lists only groups with pending suggestions', async ({ page }, info) => {
     const { root, server, errors } = await open(page, info, undefined);
     await expect(page.locator('.item')).toHaveCount(2);
-    await page.locator('[data-filter="ai"]').click();
+    await page.locator('#filters [data-filter="ai"]').click();
     await expect(page.locator('.item')).toHaveCount(1);
     await expect(page.locator('.item .name')).toContainText(SUB_ID);
     await expect(page.locator('#count')).toContainText('מוצגות 1 מתוך 2');
@@ -249,7 +258,8 @@ test.describe('grades tab', () => {
     writeEdits(root, { version: 1, groups: { [SUB_ID]: { suggestions: { [no('ERD_MISSING_ENTITY')]: 'rejected', [no('ERD_ISA')]: 'accepted' } } } });
     await page.goto(`${server.url}/#/ex/ex1/grades`);
     await page.reload();
-    await page.locator('[data-filter="ai"]').click();
+    await toList(page);
+    await page.locator('#filters [data-filter="ai"]').click();
     await expect(page.locator('.item')).toHaveCount(0);
     await expect(page.locator('.empty')).toBeVisible();
     expect(errors).toEqual([]);
@@ -738,6 +748,29 @@ test.describe('moodle tab and members editor', () => {
       await expect(row).toHaveAttribute('data-status', 'review');
       await expect(row.locator('[data-k="reason"]')).toHaveText(MEMBERS_CHANGED);
     }
+    expect(errors).toEqual([]);
+  });
+
+  test('the students page lists the group, its problems with a link to the group, and who did not submit', async ({ page }, info) => {
+    const { root, server } = await start(info);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    // The PDF names the uploader and the unlisted partner, without the uploader's ID number.
+    fs.writeFileSync(
+      path.join(root, `.work/ex1/${SUB_ID}/extract.json`),
+      JSON.stringify({ submitters: [{ name: 'Test Student' }, { name: 'Unlisted Partner', id: '123456782' }], approval: { found: false }, sections: [], constraintsListed: 0, answers: [], ai: true, verified: {}, sqlSource: {} }),
+    );
+    await page.goto(`${server.url}/#/students`);
+    await expect(page.locator('.nav a[data-section="students"]')).toHaveAttribute('aria-current', 'page');
+    const row = page.locator(`[data-k="group-row"][data-id="${SUB_ID}"]`);
+    await expect(row.locator('[data-k="member"]')).toHaveCount(2);
+    await expect(row).toHaveClass(/row-warn/);
+    await expect(row).toContainText('123456782');
+    await expect(row.locator('[data-k="reason"]')).toHaveText([`${STUDENT_ISSUES.NO_ID}Test Student`]);
+    const issue = page.locator('[data-k="issues"] li').filter({ hasText: `${STUDENT_ISSUES.NO_ID}Test Student` });
+    await expect(page.locator('[data-k="no-submission"]')).toContainText('Partner One');
+    await issue.locator('[data-k="group-link"]').click();
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${SUB_ID}/doc$`));
     expect(errors).toEqual([]);
   });
 

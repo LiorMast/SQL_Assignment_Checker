@@ -479,11 +479,14 @@ main > h1:first-child { margin-bottom: 16px; }
 /* The Moodle list */
 .moodle-table td.moodle-feedback { white-space: pre-wrap; }
 .moodle-table td .btn { margin-inline-start: 8px; }
-.moodle-table tr.moodle-review td, .moodle-table tr.moodle-ungraded td { background: var(--warn-soft); }
-.moodle-table .mark { font-size: 12px; font-weight: 600; margin-inline-start: 8px; color: var(--warn); }
-.moodle-table .reason { font-size: 12px; color: var(--warn); margin-top: 2px; }
-.moodle-page section { margin-top: 20px; }
-.moodle-page h3 { margin: 0 0 6px; font-size: 16px; }
+.table tr.row-warn td { background: var(--warn-soft); }
+.table .mark { font-size: 12px; font-weight: 600; margin-inline-start: 8px; color: var(--warn); }
+.table .reason { font-size: 12px; color: var(--warn); margin-top: 2px; }
+.list-page section { margin-top: 20px; }
+.list-page h3 { margin: 0 0 6px; font-size: 16px; }
+.list-page .refs a { margin-inline-start: 8px; }
+.students-table .member + .member { margin-top: 4px; }
+.students-table .sub { display: block; }
 
 /* The members editor of the submission panel */
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0 0 8px; list-style: none; }
@@ -494,7 +497,10 @@ main > h1:first-child { margin-bottom: 16px; }
 
 /* The grades tab's document view: the submission's pages with the comments pinned on them, the group's panel beside them. */
 /* In this mode the view fills the screen (a tablet's height is precious): no app bar, no exercise title or tabs. */
-body:has(main.doc-mode) .topbar, main.doc-mode > h1, main.doc-mode > .tabs, main.doc-mode .grades-title, main.doc-mode .top .sub { display: none; }
+body:has(main.doc-mode) .topbar, main.doc-mode > h1, main.doc-mode .grades-title, main.doc-mode .top .sub { display: none; }
+/* The exercise's tabs stay on the PC (to move to another tab from the main view); the tablet app hides them too. */
+main.doc-mode > .tabs { flex: none; margin-bottom: 8px; }
+.app-mode main.doc-mode > .tabs { display: none; }
 main.doc-mode { max-width: none; height: 100dvh; padding: 8px 12px; display: flex; flex-direction: column; }
 main.doc-mode > [role=tabpanel] { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 main.doc-mode .top { margin-bottom: 8px; }
@@ -562,12 +568,51 @@ main.doc-mode .top { margin-bottom: 8px; }
 }
 /* The full-screen document view: the toolbar on top, the pages and the side panel below. */
 .doc-view:fullscreen { background: var(--bg); padding: 8px; }
-/* The side panel collapsed to a strip with one button that opens it again. */
-.doc-expand { display: none; }
+/* The side panel's two panes (the group's comments, the groups), switched by the tabs on top. */
+.side-tabs { position: sticky; top: 0; z-index: 2; display: flex; background: var(--surface); border-bottom: 1px solid var(--line); }
+.side-tab {
+  flex: 1; min-height: 44px; border: 0; border-bottom: 3px solid transparent; background: none; font: inherit; font-weight: 600;
+  color: var(--muted); cursor: pointer;
+}
+.side-tab[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); }
+.doc-side[data-pane=comments] > .side-pane[data-pane=groups], .doc-side[data-pane=groups] > .side-pane[data-pane=comments] { display: none !important; }
+/* The groups pane: the list's search, filter and sort, and one row per group. */
+.groups-pane { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.groups-pane .tools { margin: 0; gap: 8px; }
+.groups-pane .tools input[type=search] { flex-basis: 100%; }
+.groups-pane .tools select { flex: 1; }
+.groups-pane .chips { margin: 0; }
+.groups-pane .count { margin: 0; }
+.groups-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.groups-row { display: flex; align-items: center; gap: 4px; padding-inline-end: 6px; border-radius: 8px; border-inline-start: 3px solid transparent; }
+.groups-row:hover { background: var(--sunken); }
+.groups-row[aria-current=true] { background: var(--accent-soft); border-inline-start-color: var(--accent); }
+.groups-row .check { width: 40px; padding-inline-start: 4px; align-self: stretch; }
+.groups-open { flex: 1; min-width: 0; min-height: 44px; padding: 6px 4px; border: 0; background: none; font: inherit; color: inherit; text-align: start; cursor: pointer; }
+.groups-open .name { font-size: 15px; }
+.groups-row.checked .name > span:first-child { color: var(--muted); }
+.groups-row .grade { min-width: 48px; padding: 3px 8px; font-size: 16px; }
+/* The side panel collapsed to a strip with a button per pane, each opens it again on that pane. */
+.doc-strip { display: none; }
 .doc-view.side-collapsed .doc-layout { grid-template-columns: minmax(0, 1fr) 44px; }
 .doc-view.side-collapsed .doc-side { overflow: hidden; }
-.doc-view.side-collapsed .doc-side > :not(.doc-expand) { display: none; }
-.doc-view.side-collapsed .doc-expand { display: flex; align-items: center; justify-content: center; writing-mode: vertical-rl; width: 100%; height: 100%; min-width: 0; border: 0; border-radius: 0; }
+.doc-view.side-collapsed .doc-side > :not(.doc-strip) { display: none; }
+.doc-view.side-collapsed .doc-strip { display: flex; flex-direction: column; height: 100%; }
+.doc-strip .doc-expand { flex: 1; display: flex; align-items: center; justify-content: center; writing-mode: vertical-rl; min-width: 0; border: 0; border-radius: 0; }
+.doc-strip .doc-expand + .doc-expand { border-top: 1px solid var(--line); }
+/* Full screen: the toolbar collapses to one row of the editing essentials (the button shows only in full screen). */
+.doc-view:not(:fullscreen) [data-k=doc-bar] { display: none; }
+.doc-toolbar [data-k=doc-bar] svg { width: 18px; height: 18px; transform: rotate(180deg); }
+.doc-view.bar-collapsed [data-k=doc-bar] svg { transform: none; }
+.doc-view:fullscreen.bar-collapsed .bar-extra, .doc-view:fullscreen.bar-collapsed .bar-label,
+.doc-view:fullscreen.bar-collapsed .doc-title :is(.ids, .grade) { display: none !important; }
+.doc-view:fullscreen.bar-collapsed .doc-toolbar { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 4px 6px; }
+.doc-view:fullscreen.bar-collapsed .doc-toolbar > * { flex: none; }
+.doc-view:fullscreen.bar-collapsed .doc-toolbar .btn { padding-inline: 8px; min-width: 40px; }
+.doc-view:fullscreen.bar-collapsed .doc-tools, .doc-view:fullscreen.bar-collapsed .doc-zoom { gap: 2px; }
+.doc-view:fullscreen.bar-collapsed .swatch { width: 28px; height: 28px; }
+.doc-view:fullscreen.bar-collapsed .doc-title { flex: 1 1 0; min-width: 60px; overflow: hidden; white-space: nowrap; }
+.doc-view:fullscreen.bar-collapsed .doc-title .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pin {
   position: absolute; transform: translate(-50%, -50%); pointer-events: auto; min-width: 30px; height: 30px; padding: 0 6px;
   border-radius: 15px; border: 2px solid var(--bad); background: var(--bad); color: #fff; font: 600 14px/26px system-ui, sans-serif;
@@ -589,7 +634,8 @@ main.doc-mode .top { margin-bottom: 8px; }
 @media (max-aspect-ratio: 1/1) {
   .doc-layout, .doc-view.side-collapsed .doc-layout { grid-template-columns: minmax(0, 1fr); }
   .doc-side, .doc-view.side-collapsed .doc-side { display: none; }
-  .doc-view.side-collapsed .doc-side > :not(.doc-expand) { display: revert; }
-  .doc-view.side-collapsed .doc-expand { display: none; }
+  .doc-view.side-collapsed .doc-side > :not(.doc-strip) { display: revert; }
+  .doc-view.side-collapsed .doc-side > .side-tabs { display: flex; }
+  .doc-view.side-collapsed .doc-strip { display: none; }
   .doc-view.panel-open .doc-side { display: block; overflow: auto; position: fixed; z-index: 20; inset-inline: 0; bottom: 0; height: 55dvh; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2); }
 }

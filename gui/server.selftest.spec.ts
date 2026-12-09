@@ -218,7 +218,7 @@ test.describe('server', () => {
     await page.goto(`${server.url}/`);
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     const nav = page.getByRole('navigation');
-    await expect(nav.getByRole('link')).toHaveText(['תרגילים', 'הגדרות']);
+    await expect(nav.getByRole('link')).toHaveText(['תרגילים', 'סטודנטים', 'הגדרות']);
     await expect(nav.getByRole('link', { name: 'תרגילים' })).toHaveAttribute('aria-current', 'page');
     await nav.getByRole('link', { name: 'הגדרות' }).click();
     await expect(page).toHaveURL(/#\/settings$/);
@@ -229,7 +229,8 @@ test.describe('server', () => {
     await expect(page).toHaveURL(/#\/ex\/ex1\/steps$/);
     await expect(page.getByRole('tab')).toHaveText(['שלבים', 'ציונים', 'רשימה להזנה במודל', 'דוחות']);
     await page.getByRole('tab', { name: 'ציונים' }).click();
-    await expect(page).toHaveURL(/#\/ex\/ex1\/grades$/);
+    // The grades tab opens in the document view; on the PC the tabs stay.
+    await expect(page).toHaveURL(/#\/ex\/ex1\/grades\/[^/]+\/doc$/);
     await expect(page.getByRole('tab', { name: 'ציונים' })).toHaveAttribute('aria-selected', 'true');
     await page.getByRole('tab', { name: 'דוחות' }).click();
     await expect(page.locator('.reports')).toBeVisible();

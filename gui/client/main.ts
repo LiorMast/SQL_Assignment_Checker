@@ -13,14 +13,16 @@ import { exercisePage as renderExercise } from './pages/exercise';
 import { semesterPage } from './pages/semester';
 import { settingsPage } from './pages/settings';
 import { sharePage } from './pages/share';
+import { studentsPage } from './pages/students';
 
 /** Renders a page into its own `main` element; may return a cleanup that runs when the route changes. */
 export type Page = (main: HTMLElement, params: Record<string, string>) => void | (() => void) | Promise<void | (() => void)>;
 
-type Section = 'semester' | 'settings';
+type Section = 'semester' | 'students' | 'settings';
 
 const NAV: { section: Section; label: string; href: string }[] = [
   { section: 'semester', label: 'תרגילים', href: '#/' },
+  { section: 'students', label: 'סטודנטים', href: '#/students' },
   { section: 'settings', label: 'הגדרות', href: '#/settings' },
 ];
 
@@ -62,6 +64,7 @@ const ROUTES: Route[] = [
   { pattern: '/ex/:ex/:tab/:group', section: 'semester', page: exercisePage },
   // #/ex/<ex>/grades/<group>/doc: the grades tab's document view.
   { pattern: '/ex/:ex/:tab/:group/:view', section: 'semester', page: exercisePage },
+  { pattern: '/students', section: 'students', page: studentsPage },
   { pattern: '/settings', section: 'settings', page: settingsPage },
   { pattern: '/tablet', section: 'semester', page: tabletPage },
   // A PDF shared to the tablet app (gui/public/sw.js keeps it for this page).

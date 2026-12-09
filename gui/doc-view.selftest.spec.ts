@@ -127,19 +127,46 @@ test.describe('document view', () => {
     await expect(docView(page).locator(`.pin[data-no="${no('ERD_MISSING_ENTITY')}"]`)).toHaveCount(0);
   });
 
+  test('the grades tab opens in the document view, on the first group; the list is one click away', async ({ page }, info) => {
+    const { server, errors } = await setup(page, info);
+    await page.goto(`${server.url}/#/ex/ex1/grades`);
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${SUB_ID}/doc$`));
+    await expect(docView(page).locator('.doc-page')).toHaveCount(2);
+    await page.locator('#view-toggle').click();
+    await expect(page.locator('#list')).toBeVisible();
+    await expect(docView(page)).toBeHidden();
+    // A link to a group's row still opens the list.
+    await page.goto(`${server.url}/#/ex/ex1/grades/${OTHER}`);
+    await page.reload();
+    await expect(item(page, OTHER)).toHaveClass(/open/);
+    expect(errors).toEqual([]);
+  });
+
+  test("the exercise's tabs stay on the PC in the document view; the tablet app hides them", async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await expect(page.locator('.tabs')).toBeVisible();
+    await expect(page.locator('.topbar')).toBeHidden();
+    await page.locator('.tabs .tab', { hasText: 'דוחות' }).click();
+    await expect(page).toHaveURL(/#\/ex\/ex1\/reports$/);
+    await page.goto(`${server.url}/?app=1#/ex/ex1/grades/${SUB_ID}/doc`);
+    await expect(docView(page).locator('.doc-page')).toHaveCount(2);
+    await expect(page.locator('.tabs')).toBeHidden();
+  });
+
   test('prev/next follow the list filter; the filter survives', async ({ page }, info) => {
     const { server } = await setup(page, info);
-    await page.goto(`${server.url}/#/ex/ex1/grades`);
-    await page.locator('[data-filter="ai"]').click();
+    await page.goto(`${server.url}/#/ex/ex1/grades/${OTHER}`);
+    await page.locator('#filters [data-filter="ai"]').click();
     await expect(page.locator('.item')).toHaveCount(1);
     await page.locator('#view-toggle').click();
     await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${SUB_ID}/doc$`));
     await expect(page.locator('[data-k="doc-next"]')).toBeDisabled();
     await page.locator('[data-k="doc-back"]').click();
-    await expect(page.locator('[data-filter="ai"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#filters [data-filter="ai"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.item')).toHaveCount(1);
 
-    await page.locator('[data-filter="all"]').click();
+    await page.locator('#filters [data-filter="all"]').click();
     await page.locator('#view-toggle').click();
     await page.locator('[data-k="doc-next"]').click();
     await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${OTHER}/doc$`));
@@ -634,7 +661,7 @@ test.describe('document view', () => {
     expect(errors).toEqual([]);
   });
 
-  test('"הערות" collapses the side panel on a wide screen, and it stays collapsed after a reload', async ({ page }, info) => {
+  test('"חלונית" collapses the side panel on a wide screen, and it stays collapsed after a reload', async ({ page }, info) => {
     const { server } = await setup(page, info);
     await page.setViewportSize({ width: 1280, height: 800 });
     await openDoc(page, server);
@@ -648,6 +675,117 @@ test.describe('document view', () => {
     await expect(side.locator('[data-k="grade"]')).toBeHidden();
     await side.locator('[data-k="doc-expand"]').click();
     await expect(side.locator('[data-k="grade"]')).toBeVisible();
+  });
+
+  test("the strip's second button opens the panel on the groups", async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openDoc(page, server);
+    const side = docView(page).locator('.doc-side');
+    await docView(page).locator('[data-k="doc-panel"]').click();
+    await side.locator('[data-k="doc-expand-groups"]').click();
+    await expect(side.locator(`[data-k="groups-${OTHER}"]`)).toBeVisible();
+    await expect(side.locator('[data-k="grade"]')).toBeHidden();
+  });
+
+  // ---------- the groups pane
+
+  const groupsPane = (page: Page) => docView(page).locator('.doc-side .groups-pane');
+
+  test('the groups pane opens another group without leaving the pages, and is remembered', async ({ page }, info) => {
+    const { server, errors } = await setup(page, info);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openDoc(page, server);
+    await expect(groupsPane(page)).toBeHidden();
+    await docView(page).locator('[data-k="side-groups"]').click();
+    await expect(docView(page).locator('[data-k="side-groups"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(docView(page).locator('.doc-side [data-k="grade"]')).toBeHidden();
+    await expect(groupsPane(page).locator('.groups-row')).toHaveCount(2);
+    await expect(groupsPane(page).locator('[data-k="groups-count"]')).toHaveText('2 קבוצות');
+    await expect(groupsPane(page).locator(`[data-k="groups-${SUB_ID}"]`)).toHaveAttribute('aria-current', 'true');
+    await groupsPane(page).locator(`[data-k="groups-${OTHER}"] [data-k="groups-open"]`).click();
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${OTHER}/doc$`));
+    await expect(docView(page).locator('.doc-title .name')).toHaveText(OTHER);
+    await expect(groupsPane(page).locator(`[data-k="groups-${OTHER}"]`)).toHaveAttribute('aria-current', 'true');
+    await expect(groupsPane(page).locator(`[data-k="groups-${SUB_ID}"]`)).not.toHaveAttribute('aria-current', 'true');
+    // The pane stays the one shown after a reload.
+    await page.reload();
+    await expect(groupsPane(page)).toBeVisible();
+    await docView(page).locator('[data-k="side-comments"]').click();
+    await expect(docView(page).locator('.doc-side [data-k="grade"]')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("the groups pane's filter is the list's: it limits prev/next, and the list shows it", async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await docView(page).locator('[data-k="side-groups"]').click();
+    await expect(page.locator('[data-k="doc-next"]')).toBeEnabled();
+    await groupsPane(page).locator('[data-filter="ai"]').click();
+    await expect(groupsPane(page).locator('.groups-row')).toHaveCount(1);
+    await expect(groupsPane(page).locator('[data-k="groups-count"]')).toHaveText('מוצגות 1 מתוך 2 קבוצות');
+    await expect(page.locator('[data-k="doc-next"]')).toBeDisabled();
+    await page.locator('#view-toggle').click();
+    await expect(page.locator('#filters [data-filter="ai"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.item')).toHaveCount(1);
+    // And back: the list's search shows in the pane.
+    await page.locator('#search').fill(OTHER);
+    await page.locator('#filters [data-filter="all"]').click();
+    await page.locator('#view-toggle').click();
+    await expect(groupsPane(page).locator('[data-k="filter-search"]')).toHaveValue(OTHER);
+    await expect(groupsPane(page).locator('.groups-row')).toHaveCount(1);
+  });
+
+  test('the check box in the groups pane marks the group as checked', async ({ page }, info) => {
+    const { server, edits } = await setup(page, info);
+    await openDoc(page, server);
+    await docView(page).locator('[data-k="side-groups"]').click();
+    const check = groupsPane(page).locator(`[data-k="groups-${OTHER}"] [data-k="check"]`);
+    await check.click();
+    await expect.poll(() => edits()?.groups?.[OTHER]?.checked).toBe(true);
+    await expect(check).toHaveAttribute('aria-pressed', 'true');
+    // The shown group did not change.
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${SUB_ID}/doc$`));
+  });
+
+  test('on a narrow screen the bottom sheet has the same switch, and choosing a group closes it', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await page.setViewportSize({ width: 800, height: 1200 });
+    await openDoc(page, server);
+    await docView(page).locator('[data-k="doc-panel"]').click();
+    await docView(page).locator('[data-k="side-groups"]').click();
+    await groupsPane(page).locator(`[data-k="groups-${OTHER}"] [data-k="groups-open"]`).click();
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${OTHER}/doc$`));
+    await expect(docView(page).locator('.doc-side')).toBeHidden();
+  });
+
+  // ---------- the toolbar collapsed in full screen
+
+  test('in full screen the toolbar collapses to one row of the editing tools, and stays so', async ({ page }, info) => {
+    const { server, errors } = await setup(page, info);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openDoc(page, server);
+    const bar = docView(page).locator('[data-k="doc-bar"]');
+    await expect(bar).toBeHidden();
+    await docView(page).locator('[data-k="doc-fullscreen"]').click();
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
+    await expect(bar).toHaveAttribute('aria-expanded', 'true');
+    await bar.click();
+    await expect(bar).toHaveAttribute('aria-expanded', 'false');
+    for (const k of ['doc-back', 'export', 'doc-fullscreen']) await expect(docView(page).locator(`[data-k="${k}"]`)).toBeHidden();
+    for (const k of ['tool-pin', 'tool-pen', 'mark-undo', 'zoom-in', 'doc-prev', 'doc-next', 'doc-panel']) await expect(docView(page).locator(`[data-k="${k}"]`)).toBeVisible();
+    // One row: the toolbar is no taller than one button and its padding.
+    expect((await docView(page).locator('.doc-toolbar').boundingBox())!.height).toBeLessThan(64);
+    // Still a working tool.
+    await tool(page, 'pen');
+    await expect(docView(page).locator('[data-k="color-0"]')).toBeVisible();
+    // Remembered.
+    await page.reload();
+    await expect(docView(page).locator('.doc-page')).toHaveCount(2);
+    await expect(docView(page)).toHaveClass(/bar-collapsed/);
+    // Out of full screen the whole toolbar shows.
+    await expect(docView(page).locator('[data-k="doc-back"]')).toBeVisible();
+    expect(errors).toEqual([]);
   });
 
   // ---------- the comment bank

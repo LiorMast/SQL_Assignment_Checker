@@ -125,6 +125,11 @@ export function swap(old: Element, next: Element): void {
   }
 }
 
+/** A titled list with its count ("<title> (n)"), or null when there is nothing to list. */
+export function titledList(title: string, k: string, items: Child[]): HTMLElement | null {
+  return items.length ? el('section', { 'data-k': k }, el('h3', {}, `${title} (${items.length})`), el('ul', {}, items.map((item) => el('li', { dir: 'auto' }, item)))) : null;
+}
+
 /** A line saying something is loading, with the spinner (replaced by the content when it arrives). */
 export const loading = (text: string): HTMLParagraphElement => el('p', { class: 'placeholder loading', role: 'status' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), text);
 

@@ -5,7 +5,8 @@ import { loadManifest } from '../manifest';
 import { readRawResults } from '../results';
 import type { Submission } from '../types';
 import { MEMBERS_CHANGED, staleIds } from './result-members';
-import { loadRoster, rosterName, type RosterName } from './roster';
+import { hebrew } from '../text';
+import { loadRoster, unplacedStudents, type RosterName } from './roster';
 
 export interface MoodleRow {
   participantId: string;
@@ -48,8 +49,6 @@ function redactor(names: string[], participantIds: string[]): (text: string) => 
   return (text) => (byName ? text.replace(byName, '…') : text).replace(byNumber, '…');
 }
 
-const hebrew = new Intl.Collator('he');
-
 /** What the grader types into Moodle's quick-grading table, per course: each member of each submission, with the group's grade and feedback. */
 export function moodleEntries(ex: string): MoodleEntries {
   const roster = loadRoster(ex);
@@ -68,7 +67,6 @@ export function moodleEntries(ex: string): MoodleEntries {
 
   const byDept = new Map<string, MoodleRow[]>();
   const unmatched: MoodleEntries['unmatched'] = [];
-  const placed = new Set<string>();
   for (const s of subs) {
     const r = results.get(s.id);
     const members = s.members ?? [];
@@ -79,7 +77,6 @@ export function moodleEntries(ex: string): MoodleEntries {
         unmatched.push({ submissionId: s.id, name: m.name, ...(m.idNumber ? { id: m.idNumber } : {}), reason: NOT_IN_ROSTER });
         continue;
       }
-      placed.add(student.participantId);
       const twice = (groupsOf.get(student.participantId) ?? 0) > 1;
       if (twice) unmatched.push({ submissionId: s.id, name: student.name, reason: IN_TWO_GROUPS });
       // A pending suggestion changes the grade, and the row-level states (stale members, a student in two groups) are
@@ -101,9 +98,5 @@ export function moodleEntries(ex: string): MoodleEntries {
   const courses = [...byDept.entries()]
     .sort(([a], [b]) => hebrew.compare(a, b))
     .map(([dept, rows]) => ({ dept, rows: rows.sort((a, b) => hebrew.compare(a.name, b.name)) }));
-  const noSubmission = roster.students
-    .filter((s) => !placed.has(s.participantId))
-    .sort((a, b) => hebrew.compare(a.name, b.name))
-    .map(rosterName);
-  return { courses, noSubmission, unmatched };
+  return { courses, noSubmission: unplacedStudents(roster, subs), unmatched };
 }

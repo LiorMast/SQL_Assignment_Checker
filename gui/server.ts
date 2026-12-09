@@ -14,6 +14,7 @@ import { registerJobsApi } from './api/jobs';
 import { registerMoodleApi } from './api/moodle';
 import { registerOverviewApi } from './api/overview';
 import { registerSettingsApi } from './api/settings';
+import { registerStudentsApi } from './api/students';
 import { registerSubmissionsApi } from './api/submissions';
 import { EventHub, watchFiles } from './events';
 import { registerFileRoutes, serveFile } from './files';
@@ -175,6 +176,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerFocusApi(router, hub);
   registerTabletApi(router, hub);
   registerMoodleApi(router);
+  registerStudentsApi(router);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);
 

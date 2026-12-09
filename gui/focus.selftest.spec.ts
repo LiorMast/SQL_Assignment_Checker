@@ -76,7 +76,13 @@ test.describe('focus: the group open on the PC', () => {
     const s = await start(info.outputPath('data'));
     const puts = countPuts(page);
     await page.goto(`${s.url}/#/ex/ex1/grades`);
+    // The tab opens in the document view, which announces the group it shows.
+    await expect(page.locator('.doc-view')).toBeVisible();
+    await expect.poll(() => getFocus(s.url).then((f) => f?.group)).toBeTruthy();
+    await page.locator('#view-toggle').click();
     await expect(item(page, GROUP_B)).toBeVisible();
+    await page.waitForTimeout(600);
+    const before = puts();
     // Both rows in one task, so they are quick steps however loaded the machine is.
     await page.evaluate((names) => {
       for (const name of names) {
@@ -85,7 +91,7 @@ test.describe('focus: the group open on the PC', () => {
       }
     }, [SUB_ID, GROUP_B]);
     await page.waitForTimeout(600);
-    expect(puts()).toBe(1);
+    expect(puts() - before).toBe(1);
     expect((await getFocus(s.url))?.group).toBe(GROUP_B);
 
     // The document view announces the group it shows, and the one next/prev moves to.
@@ -99,6 +105,8 @@ test.describe('focus: the group open on the PC', () => {
     const s = await start(info.outputPath('data'));
     const puts = countPuts(page);
     await page.goto(`${s.url}/?app=1#/ex/ex1/grades`);
+    await expect(page.locator('.doc-view')).toBeVisible();
+    await page.locator('#view-toggle').click();
     await item(page, SUB_ID).locator('.head').click();
     await page.waitForTimeout(600);
     expect(puts()).toBe(0);
@@ -155,7 +163,9 @@ test.describe('the tablet app follows the PC', () => {
       const app = await appContext.newPage();
       await openApp(app, s.httpsUrl!);
       await page.goto(`${s.url}/#/ex/ex1/grades`);
-      await item(page, GROUP_B).locator('.head').click();
+      // From the PC's groups pane, without leaving the pages.
+      await page.locator('[data-k="side-groups"]').click();
+      await page.locator(`[data-k="groups-${GROUP_B}"] [data-k="groups-open"]`).click();
       await expect(app).toHaveURL(docOf(GROUP_B));
       await expect(app.locator('.doc-view .doc-title .name')).toHaveText(GROUP_B);
     } finally {
@@ -269,10 +279,10 @@ test.describe('the tablet app follows the PC', () => {
     expect(await page.locator('[data-k="follow-pc"]').count()).toBe(0);
   });
 
-  test("#/tablet opens the PC's group, or the grades list without one", async ({ page, context }, info) => {
+  test("#/tablet opens the PC's group, or the first group's document view without one", async ({ page, context }, info) => {
     const { s } = await start(info.outputPath('data'));
     await page.goto(`${s.url}/?app=1#/tablet`);
-    await expect(page).toHaveURL(/#\/ex\/ex1\/grades$/);
+    await expect(page).toHaveURL(/#\/ex\/ex1\/grades\/[^/]+\/doc$/);
     await putFocus(s.url, { exercise: 'ex1', group: GROUP_B });
     const second = await context.newPage();
     await second.goto(`${s.url}/?app=1#/tablet`);

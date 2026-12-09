@@ -45,6 +45,12 @@ export function normalizeName(s: string): string {
     .trim();
 }
 
+/** A name as a set of tokens (order-free), for exact matching: "לוי דנה" and "דנה לוי" have the same key. */
+export const nameKey = (name: string): string => [...new Set(normalizeName(name).split(' ').filter(Boolean))].sort().join(' ');
+
+/** Sorts names in Hebrew order. */
+export const hebrew = new Intl.Collator('he');
+
 function levenshtein(a: string, b: string): number {
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {

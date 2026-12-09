@@ -2,7 +2,6 @@
 // suggestions, the submission panel, hand edits), the comments table, undo/redo, check-and-next and copying the feedback. The data comes from the server; each
 // change is saved by GradesSync about 800 ms later and the server rebuilds the reports.
 import type { SheetChanges, SheetCommentChange, SheetGroupChange } from '../../../grader/sheet-changes';
-import { MEMBERS_CHANGED } from '../../../grader/moodle/result-members';
 import type { GuiEvent } from '../../events';
 import { api, ApiError } from '../api';
 import { el, fmt, icon, loading as loadingLine, num, plural, scheduleRender, setBusy, swap, toast } from '../dom';
@@ -10,32 +9,13 @@ import { onEvent } from '../events';
 import { createDocView } from '../doc/view';
 import { announceFocus, followTarget, typingIn } from '../focus';
 import { groupBody, REVIEW, type GroupBodyDeps } from './group-body';
+import { createGroupFilter } from './group-filter';
+import { checkButton, gradeNum, groupTags } from './group-tags';
 import { GradesModel, type GroupView } from './model';
 import { createPool } from './pool';
 import { submissionPanel } from './submission-panel';
 import { GradesSync, type ExcelState, type GradesResponse, type SyncStatus } from './sync';
 
-
-type Filter = 'all' | 'deduct' | 'review' | 'ai' | 'edited' | 'unchecked' | 'checked';
-type Sort = 'group' | 'asc' | 'desc';
-
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: 'all', label: 'הכול' },
-  { key: 'deduct', label: 'עם הורדות' },
-  { key: 'review', label: 'לבדיקה ידנית' },
-  { key: 'ai', label: 'הצעות AI' },
-  { key: 'edited', label: 'נערכו' },
-  { key: 'unchecked', label: 'לא נבדקו' },
-  { key: 'checked', label: 'נבדקו' },
-];
-
-const SORTS: { key: Sort; label: string }[] = [
-  { key: 'group', label: 'מיון: קבוצה' },
-  { key: 'asc', label: 'מיון: ציון מהנמוך לגבוה' },
-  { key: 'desc', label: 'מיון: ציון מהגבוה לנמוך' },
-];
-
-const gradeClass = (grade: number | undefined) => (grade === undefined ? '' : grade >= 90 ? 'good' : grade >= 70 ? 'mid' : 'low');
 const messageOf = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
 
 interface MountedTab {
@@ -105,7 +85,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   const model = new GradesModel(body.base, body.edits);
   const ops = model.ops;
   const apiBase = `/api/exercises/${encodeURIComponent(exercise)}`;
-  const ui = { query: '', sort: 'group' as Sort, filter: 'all' as Filter, openName: null as string | null, view: 'list' as 'list' | 'doc' };
+  const ui = { openName: null as string | null, view: 'list' as 'list' | 'doc' };
   const itemNodes = new Map<string, HTMLElement>();
   const panels = new Map<string, HTMLElement>();
   let disposed = false;
@@ -128,17 +108,15 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   );
   const excelBox = el('section', { class: 'warning excel', id: 'excel', 'aria-label': 'שינויים ב-Excel', hidden: true });
   const stats = el('section', { class: 'stats', id: 'stats', 'aria-label': 'סיכום' });
-  const search = el('input', { type: 'search', id: 'search', placeholder: 'חיפוש: קבוצה, ת״ז, טקסט, או #43 למספר הערה', 'aria-label': 'חיפוש' });
-  const sortSelect = el('select', { id: 'sort', 'aria-label': 'מיון' }, SORTS.map((s) => el('option', { value: s.key }, s.label)));
-  const chips = el(
-    'div',
-    { class: 'chips', id: 'filters', role: 'group', 'aria-label': 'סינון' },
-    FILTERS.map((f) => el('button', { class: 'chip', type: 'button', 'data-filter': f.key, 'aria-pressed': String(f.key === 'all') }, f.label)),
-  );
+  // Shared with the document view's groups pane: a change in either redraws the view that shows.
+  const filter = createGroupFilter(model, () => {
+    if (ui.view === 'doc') doc.redraw();
+    else renderList();
+  });
   const count = el('span', { class: 'count', id: 'count', 'aria-live': 'polite' });
   let list = el('div', { class: 'list', id: 'list' });
   /** The list and its tools: hidden while the document view shows. */
-  const listArea = el('div', { class: 'list-area' }, stats, el('div', { class: 'tools' }, search, sortSelect, chips), el('div', { class: 'meta' }, count), list);
+  const listArea = el('div', { class: 'list-area' }, stats, filter.controls({ ids: true }), el('div', { class: 'meta' }, count), list);
   const viewToggle = el('button', { class: 'btn', type: 'button', id: 'view-toggle', onclick: () => setView(ui.view === 'doc' ? 'list' : 'doc') }, 'בדיקה על הקובץ');
 
   const after = (changed: boolean, name?: string) => {
@@ -149,10 +127,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     changed: (changed) => after(changed),
     showGroups: (no) => {
       pool.close();
-      ui.query = `#${no}`;
-      search.value = ui.query;
-      setFilter('all');
-      renderList();
+      if (ui.view === 'doc') setView('list');
+      filter.set({ query: `#${no}`, filter: 'all' });
     },
   });
 
@@ -245,29 +221,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
 
   // ---------- the list
 
-  function visibleGroups(): GroupView[] {
-    const query = ui.query.trim().toLowerCase();
-    const commentNo = /^#\s*(\d+)$/.exec(query)?.[1];
-    const groups = model.view.groups.filter((g) => {
-      if (ui.filter === 'deduct' && !g.deducted) return false;
-      if (ui.filter === 'review' && !g.needsReview) return false;
-      if (ui.filter === 'ai' && !g.aiPending) return false;
-      if (ui.filter === 'edited' && !g.edited) return false;
-      if (ui.filter === 'checked' && !g.checked) return false;
-      if (ui.filter === 'unchecked' && g.checked) return false;
-      if (!query) return true;
-      if (commentNo) return g.r.flags.some((f) => f.no === Number(commentNo));
-      return g.haystack.includes(query);
-    });
-    const byName = (a: GroupView, b: GroupView) => a.name.localeCompare(b.name, 'he', { numeric: true });
-    if (ui.sort === 'group') return groups.sort(byName);
-    // Ungraded groups come first when looking for low grades, last otherwise.
-    const sign = ui.sort === 'asc' ? 1 : -1;
-    return groups.sort((a, b) => sign * ((a.grade ?? -1) - (b.grade ?? -1)) || byName(a, b));
-  }
-
   function renderList(): void {
-    const groups = visibleGroups();
+    const groups = filter.visible();
     const total = model.view.groups.length;
     count.textContent = groups.length === total ? `${total} קבוצות` : `מוצגות ${groups.length} מתוך ${total} קבוצות`;
     itemNodes.clear();
@@ -321,38 +276,18 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
       el(
         'span',
         { class: 'who' },
-        el(
-          'span',
-          { class: 'name' },
-          el('span', { dir: 'auto' }, g.name),
-          g.checked ? el('span', { class: 'tag done' }, 'נבדק') : null,
-          g.needsReview ? el('span', { class: 'tag' }, REVIEW) : null,
-          g.stale ? el('span', { class: 'tag', 'data-k': 'stale', title: MEMBERS_CHANGED }, 'נדרשת בדיקה מחדש') : null,
-          g.edited ? el('span', { class: 'tag edit' }, 'נערך') : null,
-        ),
+        el('span', { class: 'name' }, el('span', { dir: 'auto' }, g.name), groupTags(g)),
         g.students.length ? el('span', { class: 'ids num' }, g.students.join(' · ')) : null,
         g.idNumbers.length ? el('span', { class: 'ids num', 'data-k': 'id-numbers' }, `ת״ז ${g.idNumbers.join(' · ')}`) : null,
       ),
       el('span', { class: 'brief' }, comments ? plural(comments, 'הערה אחת', 'הערות') : 'ללא הערות', g.deducted ? ' · ' : null, g.deducted ? num(`−${fmt(g.deducted)}`, 'minus') : null),
-      el('span', { class: 'end' }, num(g.grade === undefined ? '–' : fmt(g.grade), `grade ${gradeClass(g.grade)} ${g.r.manualGrade !== undefined ? 'manual' : ''}`), icon('chevron', 'chev')),
+      el('span', { class: 'end' }, gradeNum(g), icon('chevron', 'chev')),
     );
 
     // The body is built only for open rows: closed rows stay cheap.
     const inner = el('div', { class: 'inner' }, open ? groupBody(g, bodyDeps) : null);
     inner.inert = !open;
-    const check = el(
-      'button',
-      {
-        class: 'check',
-        type: 'button',
-        'data-k': 'check',
-        'aria-pressed': String(g.checked),
-        title: g.checked ? 'ביטול הסימון "נבדק"' : 'סימון כנבדק',
-        'aria-label': `${g.name}: נבדק`,
-        onclick: () => after(ops.setChecked(g.name, !g.checked), g.name),
-      },
-      el('span', { class: 'box' }, icon('check')),
-    );
+    const check = checkButton(g, (on) => after(ops.setChecked(g.name, on), g.name));
     const item = el(
       'div',
       { class: `item ${open ? 'open' : ''} ${g.checked ? 'checked' : ''}`, 'data-index': String(index) },
@@ -399,7 +334,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
 
   /** Marks a group as checked and opens the next visible group that isn't. */
   function checkAndNext(name: string): void {
-    const order = visibleGroups().map((g) => g.name);
+    const order = filter.visible().map((g) => g.name);
     const at = order.indexOf(name);
     const next = [...order.slice(at + 1), ...order.slice(0, at)].find((n) => n !== name && !model.view.byName.get(n)?.checked);
     after(ops.setChecked(name, true), name);
@@ -432,7 +367,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     checkAndNext,
     panelFor,
     exercise,
-    order: () => visibleGroups().map((g) => g.name),
+    filter,
     flush: () => sync.flush(),
     close: () => setView('list'),
     shown: (n) => announceFocus(exercise, n),
@@ -448,9 +383,14 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     return true;
   });
 
-  /** Switches between the list and the document view (of `name`, else the open row's group, else the first one listed). */
+  /**
+   * Switches between the list and the document view (of `name`, else the group shown or the open row's when the
+   * filter lists it, else the first one listed).
+   */
   function setView(view: 'list' | 'doc', name?: string): void {
-    const target = name ?? (ui.view === 'doc' ? doc.current() : ui.openName) ?? visibleGroups()[0]?.name;
+    const listed = filter.visible().map((g) => g.name);
+    const shown = (ui.view === 'doc' ? doc.current() : ui.openName) ?? undefined;
+    const target = name ?? (shown && listed.includes(shown) ? shown : (listed[0] ?? shown));
     if (view === 'doc' && !target) return;
     ui.view = view;
     listArea.hidden = view === 'doc';
@@ -466,11 +406,6 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     renderList();
     ui.openName = null;
     setOpen(target ?? null);
-  }
-
-  function setFilter(filter: Filter): void {
-    ui.filter = filter;
-    for (const chip of chips.querySelectorAll<HTMLElement>('[data-filter]')) chip.setAttribute('aria-pressed', String(chip.dataset.filter === filter));
   }
 
   // ---------- downloads: the edits are saved first, and grades.xlsx is rebuilt when a save is newer
@@ -568,21 +503,6 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
 
   // ---------- events, keys, first render
 
-  search.addEventListener('input', () => {
-    ui.query = search.value;
-    renderList();
-  });
-  sortSelect.addEventListener('change', () => {
-    ui.sort = sortSelect.value as Sort;
-    renderList();
-  });
-  chips.addEventListener('click', (event) => {
-    const chip = (event.target as Element).closest<HTMLElement>('[data-filter]');
-    if (!chip) return;
-    setFilter(chip.dataset.filter as Filter);
-    renderList();
-  });
-
   const onKey = (e: KeyboardEvent) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     // By the physical key too, so the shortcuts work with a Hebrew layout.
@@ -611,10 +531,9 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   updateChrome();
   renderExcel(body.excel);
   renderList();
-  if (openGroup && model.view.byName.has(openGroup)) {
-    if (initialView === 'doc') setView('doc', openGroup);
-    else setOpen(openGroup);
-  }
+  // The document view is the tab's main view: a link to the list (#/ex/<ex>/grades/<group>) opens that row instead.
+  if (openGroup && model.view.byName.has(openGroup) && initialView !== 'doc') setOpen(openGroup);
+  else setView('doc', openGroup && model.view.byName.has(openGroup) ? openGroup : undefined);
 
   return {
     onChanged(what, id) {

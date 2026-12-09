@@ -1,5 +1,6 @@
-// The grades tab's document view: one group at a time, its submission's pages with the comments pinned where they
-// apply, and the group's panel (the same as an open row of the list) beside them. Prev/next follow the list's filter
+// The grades tab's document view (its main view): one group at a time, its submission's pages with the comments
+// pinned where they apply, and a side panel with two panes: the group's comments (the same as an open row of the list,
+// and the comment bank) or the groups (to open another one). Prev/next and the groups pane follow the list's filter
 // and sort. It shares the grades tab's model, saving and undo; the address follows with replaceState (not the router,
 // which would rebuild the tab).
 import { INK_COLORS, type DeviceState, type DocInfo, type Layer, type Mark } from '../../shared/doc';
@@ -8,17 +9,19 @@ import { isApp } from '../app-mode';
 import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
 import { followEnabled, followWaiting, setFollow, typingIn, type Followed } from '../focus';
 import { groupBody, type GroupBodyDeps } from '../grades/group-body';
+import type { GroupFilter } from '../grades/group-filter';
 import type { GroupView } from '../grades/model';
 import { MarksStore, newMarkId } from './marks-store';
 import { createPagesView, pinsFor, type PinView } from './pages';
 import { createBank } from './bank';
+import { createGroupsPanel } from './groups-panel';
 import { closePicker, openPicker } from './picker';
 import { attachTools, type Tool } from './tools';
 
 export interface DocViewDeps extends GroupBodyDeps {
   exercise: string;
-  /** The groups' names in the list's current filter and sort order. */
-  order(): string[];
+  /** The grades tab's search, filter and sort (shared with the list). */
+  filter: GroupFilter;
   /** Saves the grade edits now. */
   flush(): Promise<void>;
   /** Back to the list. */
@@ -48,6 +51,14 @@ export interface DocView {
 /** The layout where the side panel is a bottom sheet (app.css has the same query). */
 const NARROW = '(max-aspect-ratio: 1/1)';
 const COLLAPSED_KEY = 'doc-side-collapsed';
+const PANE_KEY = 'doc-side-pane';
+/** Full screen only: the toolbar collapsed to one row of the editing essentials. */
+const BAR_KEY = 'doc-bar-collapsed';
+type Pane = 'comments' | 'groups';
+const PANES: [Pane, string][] = [
+  ['comments', 'הערות'],
+  ['groups', 'הגשות'],
+];
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6];
 const MIN_ZOOM = ZOOMS[0];
 const MAX_ZOOM = ZOOMS[ZOOMS.length - 1];
@@ -87,22 +98,22 @@ export function createDocView(deps: DocViewDeps): DocView {
 
   const group = (): GroupView | undefined => (name ? model.view.byName.get(name) : undefined);
   const neighbours = () => {
-    const order = deps.order();
+    const order = deps.filter.visible().map((g) => g.name);
     const at = name ? order.indexOf(name) : -1;
     return { prev: at > 0 ? order[at - 1] : undefined, next: at >= 0 ? order[at + 1] : order.find((n) => n !== name) };
   };
 
-  const button = (k: string, label: string, onclick: () => void, content?: (string | SVGSVGElement)[]) =>
+  const button = (k: string, label: string, onclick: () => void, content?: (string | Element)[]) =>
     el('button', { class: 'btn', type: 'button', 'data-k': k, 'aria-label': label, title: label, onclick }, ...(content ?? [label]));
-  const back = button('doc-back', 'חזרה לרשימה', () => deps.close(), ['רשימה']);
-  const prev = button('doc-prev', 'הקבוצה הקודמת', () => go('prev'), ['→ הקודמת']);
-  const next = button('doc-next', 'הקבוצה הבאה', () => go('next'), ['הבאה ←']);
+  const back = button('doc-back', 'רשימת הקבוצות', () => deps.close(), ['רשימה']);
+  const prev = button('doc-prev', 'הקבוצה הקודמת', () => go('prev'), ['→', el('span', { class: 'bar-label' }, ' הקודמת')]);
+  const next = button('doc-next', 'הקבוצה הבאה', () => go('next'), [el('span', { class: 'bar-label' }, 'הבאה '), '←']);
   const title = el('div', { class: 'doc-title' });
   const zoomOut = button('zoom-out', 'הקטנה', () => setZoom(zoomStep(zoom, -1)), ['−']);
   const zoomFit = button('zoom-fit', 'התאמה לרוחב', () => setZoom(1), ['100%']);
   const zoomIn = button('zoom-in', 'הגדלה', () => setZoom(zoomStep(zoom, 1)), ['+']);
   // Wide screens: collapses the side panel to a strip (remembered); narrow ones: opens it as a bottom sheet.
-  const panelToggle = button('doc-panel', 'הערות הקבוצה', () => togglePanel(), ['הערות']);
+  const panelToggle = button('doc-panel', 'החלונית הצדדית: הערות והגשות', () => togglePanel(), ['חלונית']);
   const fullscreenButton = button('doc-fullscreen', 'מסך מלא', () => toggleFullscreen(), ['מסך מלא']);
   fullscreenButton.hidden = !document.fullscreenEnabled;
   const followToggle = isApp()
@@ -115,7 +126,7 @@ export function createDocView(deps: DocViewDeps): DocView {
   const swatches = INK_COLORS.map((c, i) =>
     el('button', { class: 'swatch', type: 'button', 'data-k': `color-${i}`, 'aria-label': `צבע ${COLOR_NAMES[i]}`, title: COLOR_NAMES[i], style: `--swatch: ${c}`, onclick: () => setColor(c) }),
   );
-  const markUndo = button('mark-undo', 'ביטול הסימון האחרון', () => void store?.undo(), [icon('undo'), 'ביטול סימון']);
+  const markUndo = button('mark-undo', 'ביטול הסימון האחרון', () => void store?.undo(), [icon('undo'), el('span', { class: 'bar-label' }, 'ביטול סימון')]);
   const tools = el('div', { class: 'doc-tools' }, ...toolButtons, el('div', { class: 'swatches' }, ...swatches), markUndo);
   const pushButton = button('tablet-push', 'שליחה לטאבלט', () => void tabletPush(), [icon('upload'), 'שליחה לטאבלט']);
   const pullButton = button('tablet-pull', 'משיכה מהטאבלט', () => void tabletPull(), [icon('download'), 'משיכה מהטאבלט']);
@@ -130,10 +141,12 @@ export function createDocView(deps: DocViewDeps): DocView {
   pushButton.hidden = pullButton.hidden = true;
   const tablet = el('div', { class: 'doc-tablet' }, pushButton, pullButton, shareButton, layers, dropButton);
   const exportButton = button('export', 'ייצוא PDF מוער לסטודנט (העמודים עם ההערות, והמשוב בסוף)', () => void exportPdf(), [icon('download'), 'ייצוא PDF מוער']);
-  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, followToggle, panelToggle, fullscreenButton);
+  const barToggle = button('doc-bar', '', () => toggleBar(), [icon('chevron')]);
+  // What the collapsed full-screen toolbar leaves out: it keeps the tools, zoom, prev/next and the panel's toggle.
+  for (const extra of [back, exportButton, tablet, followToggle, fullscreenButton]) extra?.classList.add('bar-extra');
+  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, followToggle, panelToggle, fullscreenButton, barToggle);
   /** The group's panel, drawn again on each change; the side panel around it stays. */
   let groupBox: HTMLElement = el('div', { class: 'doc-group' });
-  const expand = el('button', { class: 'btn doc-expand', type: 'button', 'data-k': 'doc-expand', 'aria-label': 'פתיחת ההערות', title: 'פתיחת ההערות', onclick: () => togglePanel() }, 'הערות');
   const bank = createBank({
     model,
     pool: deps.pool,
@@ -148,9 +161,64 @@ export function createDocView(deps: DocViewDeps): DocView {
       void s.add({ id: newMarkId(), kind: 'pin', page: hit.page, x: round4(hit.x), y: round4(hit.y), no }, ensureFlag(no));
     },
   });
-  const side = el('aside', { class: 'doc-side', 'aria-label': 'הערות הקבוצה' }, expand, groupBox, bank.element);
+  const groupsPanel = createGroupsPanel({
+    model,
+    filter: deps.filter,
+    current: () => name,
+    open: (n) => {
+      // The bottom sheet covers the pages: it closes on the choice.
+      element.classList.remove('panel-open');
+      if (n !== name) view.show(n);
+    },
+    setChecked: (n, on) => after(ops.setChecked(n, on), n),
+  });
+  // The collapsed panel's strip: one button per pane, each opens the panel on it.
+  const strip = el(
+    'div',
+    { class: 'doc-strip' },
+    PANES.map(([p, text]) =>
+      el('button', { class: 'btn doc-expand', type: 'button', 'data-k': p === 'comments' ? 'doc-expand' : 'doc-expand-groups', 'aria-label': `פתיחת ה${text}`, title: `פתיחת ה${text}`, onclick: () => openPane(p) }, text),
+    ),
+  );
+  const paneTabs = PANES.map(([p, text]) =>
+    el('button', { class: 'side-tab', type: 'button', role: 'tab', 'data-k': `side-${p}`, 'aria-controls': `doc-pane-${p}`, onclick: () => setPane(p) }, text),
+  );
+  const side = el(
+    'aside',
+    { class: 'doc-side', 'aria-label': 'החלונית הצדדית' },
+    strip,
+    el('div', { class: 'side-tabs', role: 'tablist', 'aria-label': 'מה מוצג בחלונית' }, paneTabs),
+    el('div', { class: 'side-pane', id: 'doc-pane-comments', role: 'tabpanel', 'data-pane': 'comments' }, groupBox, bank.element),
+    el('div', { class: 'side-pane', id: 'doc-pane-groups', role: 'tabpanel', 'data-pane': 'groups' }, groupsPanel.element),
+  );
   const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
   element.classList.toggle('side-collapsed', localStorage.getItem(COLLAPSED_KEY) === '1');
+  element.classList.toggle('bar-collapsed', localStorage.getItem(BAR_KEY) === '1');
+
+  /** Shows a pane of the side panel (remembered). */
+  function setPane(p: Pane): void {
+    side.dataset.pane = p;
+    paneTabs.forEach((t, i) => t.setAttribute('aria-selected', String(PANES[i][0] === p)));
+    localStorage.setItem(PANE_KEY, p);
+    if (p === 'groups') groupsPanel.reveal();
+  }
+  /** Opens the collapsed panel on a pane. */
+  function openPane(p: Pane): void {
+    setPane(p);
+    if (element.classList.contains('side-collapsed')) togglePanel();
+  }
+
+  function toggleBar(): void {
+    localStorage.setItem(BAR_KEY, element.classList.toggle('bar-collapsed') ? '1' : '0');
+    drawBar();
+  }
+  function drawBar(): void {
+    const collapsed = element.classList.contains('bar-collapsed');
+    const label = collapsed ? 'הרחבת סרגל הכלים' : 'צמצום סרגל הכלים';
+    barToggle.title = label;
+    barToggle.setAttribute('aria-label', label);
+    barToggle.setAttribute('aria-expanded', String(!collapsed));
+  }
 
   function togglePanel(): void {
     if (matchMedia(NARROW).matches) {
@@ -511,6 +579,7 @@ export function createDocView(deps: DocViewDeps): DocView {
       swap(groupBox, next);
       groupBox = next;
       bank.render(g);
+      groupsPanel.render();
       drawPins();
     },
     follow(target) {
@@ -536,5 +605,7 @@ export function createDocView(deps: DocViewDeps): DocView {
   };
   setTool('pin');
   setColor(color);
+  setPane(localStorage.getItem(PANE_KEY) === 'groups' ? 'groups' : 'comments');
+  drawBar();
   return view;
 }

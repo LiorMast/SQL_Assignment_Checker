@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { loadExtract } from '../ai/extract';
 import { loadManifest, writeManifest } from '../manifest';
 import { pairsFile } from '../paths';
-import { israeliIdValid, normalizeName, sameName } from '../text';
+import { israeliIdValid, nameKey, sameName } from '../text';
 import type { Member, Submission } from '../types';
 import { MEMBER_REVIEWS } from './result-members';
 import { loadRoster, type RosterStudent } from './roster';
@@ -24,14 +24,13 @@ export function loadPairs(ex: string): Record<string, string[]> {
 }
 
 const fromRoster = (r: RosterStudent): Member => ({ participantId: r.participantId, name: r.name, dept: r.dept, ...(r.email && { email: r.email }), matched: true });
-const tokenKey = (name: string) => [...new Set(normalizeName(name).split(' ').filter(Boolean))].sort().join(' ');
 const unique = (list: RosterStudent[]) => [...new Map(list.map((r) => [r.participantId, r])).values()];
 
 type Match = { student: RosterStudent; fuzzy: boolean } | { candidates: RosterStudent[] };
 
 /** Strict first: an exact token-set match; a fuzzy `sameName` match only when it is the single candidate. */
 function matchName(name: string, students: RosterStudent[]): Match {
-  const exact = unique(students.filter((r) => tokenKey(r.name) === tokenKey(name)));
+  const exact = unique(students.filter((r) => nameKey(r.name) === nameKey(name)));
   if (exact.length === 1) return { student: exact[0], fuzzy: false };
   if (exact.length > 1) return { candidates: exact };
   const fuzzy = unique(students.filter((r) => sameName(r.name, name)));
