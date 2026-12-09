@@ -505,4 +505,110 @@ test.describe('document view', () => {
     expect(Math.min(...xs)).toBeGreaterThanOrEqual(0.19);
     expect(Math.max(...xs)).toBeLessThanOrEqual(0.41);
   });
+
+  // ---------- touch: panning, fling and pinch zoom
+
+  type Touch = { type: 'pointerdown' | 'pointermove' | 'pointerup'; id: number; x: number; y: number };
+  /** Fires finger (touch) pointer events in order, `gap` ms apart, on whatever is under each point. */
+  async function fingers(page: Page, steps: Touch[], gap = 0): Promise<void> {
+    await page.evaluate(
+      async ({ steps, gap }) => {
+        for (const s of steps) {
+          const target = document.elementFromPoint(s.x, s.y) ?? document.body;
+          target.dispatchEvent(new PointerEvent(s.type, { bubbles: true, cancelable: true, pointerId: s.id, pointerType: 'touch', isPrimary: s.id === 11, clientX: s.x, clientY: s.y, buttons: s.type === 'pointerup' ? 0 : 1 }));
+          if (gap) await new Promise((r) => setTimeout(r, gap));
+        }
+      },
+      { steps, gap },
+    );
+  }
+  /** Two fingers on the pages' middle, `from` px apart, moving apart to `to` px in 6 steps, then lifted. */
+  async function pinch(page: Page, from: number, to: number): Promise<void> {
+    const c = (await docView(page).locator('.doc-pages').boundingBox())!;
+    const x = c.x + c.width / 2;
+    const y = c.y + c.height / 2;
+    const steps: Touch[] = [
+      { type: 'pointerdown', id: 11, x: x - from / 2, y },
+      { type: 'pointerdown', id: 12, x: x + from / 2, y },
+    ];
+    for (let i = 1; i <= 6; i++) {
+      const d = from + ((to - from) * i) / 6;
+      steps.push({ type: 'pointermove', id: 11, x: x - d / 2, y }, { type: 'pointermove', id: 12, x: x + d / 2, y });
+    }
+    steps.push({ type: 'pointerup', id: 11, x: x - to / 2, y }, { type: 'pointerup', id: 12, x: x + to / 2, y });
+    await fingers(page, steps);
+  }
+  const zoomLabel = (page: Page) => docView(page).locator('[data-k="zoom-fit"]');
+
+  test('a finger drag scrolls the pages with the pin tool, and opens no picker', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    await expect(docView(page).locator('.doc-sheet')).toHaveCSS('touch-action', 'none');
+    const pages = docView(page).locator('.doc-pages');
+    const before = await pages.evaluate((e) => e.scrollTop);
+    const c = (await pages.boundingBox())!;
+    const x = c.x + c.width / 2;
+    const y = c.y + c.height / 2;
+    await stroke(page, 'touch', Array.from({ length: 9 }, (_, i) => ({ x, y: y + 100 - i * 25 })));
+    await expect.poll(() => pages.evaluate((e) => e.scrollTop)).toBeGreaterThan(before);
+    await expect(page.locator('.picker')).toHaveCount(0);
+  });
+
+  test('a finger tap with the pin tool opens the picker', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    const p = await at(page, 1, 0.5, 0.6);
+    await fingers(page, [
+      { type: 'pointerdown', id: 11, x: p.x, y: p.y },
+      { type: 'pointerup', id: 11, x: p.x + 2, y: p.y },
+    ]);
+    await expect(page.locator('.picker')).toHaveCount(1);
+  });
+
+  test('a flick keeps the pages gliding after the finger lifts', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    const pages = docView(page).locator('.doc-pages');
+    const c = (await pages.boundingBox())!;
+    const x = c.x + c.width / 2;
+    const y = c.y + c.height / 2 + 120;
+    const steps: Touch[] = [{ type: 'pointerdown', id: 11, x, y }];
+    for (let i = 1; i <= 6; i++) steps.push({ type: 'pointermove', id: 11, x, y: y - i * 30 });
+    steps.push({ type: 'pointerup', id: 11, x, y: y - 180 });
+    await fingers(page, steps, 16);
+    const atRelease = await pages.evaluate((e) => e.scrollTop);
+    await expect.poll(() => pages.evaluate((e) => e.scrollTop)).toBeGreaterThan(atRelease + 20);
+  });
+
+  test('two fingers spreading zoom the pages; past 200% the sharper images are used', async ({ page }, info) => {
+    const { server, errors } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    await pinch(page, 100, 220);
+    await expect(zoomLabel(page)).toHaveText('220%');
+    const sheet = await docView(page).locator('.doc-sheet').evaluate((e) => e.getBoundingClientRect().width);
+    const pages = await docView(page).locator('.doc-pages').evaluate((e) => e.clientWidth);
+    expect(sheet).toBeGreaterThan(pages * 1.8);
+    await expect.poll(() => docView(page).locator('.doc-page img').first().getAttribute('src')).toMatch(/1@2x\.png$/);
+    await docView(page).locator('[data-k="zoom-fit"]').click();
+    await expect(zoomLabel(page)).toHaveText('100%');
+    await expect.poll(() => docView(page).locator('.doc-page img').first().getAttribute('src')).toMatch(/\/1\.png$/);
+    expect(errors).toEqual([]);
+  });
+
+  test('after a pinch, + and − go to the next step', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await pinch(page, 100, 180);
+    await expect(zoomLabel(page)).toHaveText('180%');
+    await docView(page).locator('[data-k="zoom-in"]').click();
+    await expect(zoomLabel(page)).toHaveText('200%');
+    await pinch(page, 100, 90);
+    await expect(zoomLabel(page)).toHaveText('180%');
+    await docView(page).locator('[data-k="zoom-out"]').click();
+    await expect(zoomLabel(page)).toHaveText('150%');
+  });
 });

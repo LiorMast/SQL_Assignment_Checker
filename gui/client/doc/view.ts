@@ -44,7 +44,12 @@ export interface DocView {
   dispose(): void;
 }
 
-const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6];
+const MIN_ZOOM = ZOOMS[0];
+const MAX_ZOOM = ZOOMS[ZOOMS.length - 1];
+/** The step after `z` (+1) or before it (−1); a pinch leaves the zoom between steps. */
+const zoomStep = (z: number, dir: 1 | -1) =>
+  (dir > 0 ? ZOOMS.find((s) => s > z + 0.001) : [...ZOOMS].reverse().find((s) => s < z - 0.001)) ?? z;
 const TOOLS: [Tool, string, string][] = [
   ['pin', 'הערה', 'הצבת הערה על הדף'],
   ['box', 'אזור', 'סימון אזור'],
@@ -89,9 +94,9 @@ export function createDocView(deps: DocViewDeps): DocView {
   const prev = button('doc-prev', 'הקבוצה הקודמת', () => go('prev'), ['→ הקודמת']);
   const next = button('doc-next', 'הקבוצה הבאה', () => go('next'), ['הבאה ←']);
   const title = el('div', { class: 'doc-title' });
-  const zoomOut = button('zoom-out', 'הקטנה', () => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)]), ['−']);
+  const zoomOut = button('zoom-out', 'הקטנה', () => setZoom(zoomStep(zoom, -1)), ['−']);
   const zoomFit = button('zoom-fit', 'התאמה לרוחב', () => setZoom(1), ['100%']);
-  const zoomIn = button('zoom-in', 'הגדלה', () => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)]), ['+']);
+  const zoomIn = button('zoom-in', 'הגדלה', () => setZoom(zoomStep(zoom, 1)), ['+']);
   const panelToggle = button('doc-panel', 'הערות הקבוצה', () => element.classList.toggle('panel-open'), ['הערות']);
   const followToggle = isApp()
     ? button('follow-pc', 'מעקב אחרי המחשב', () => {
@@ -244,10 +249,12 @@ export function createDocView(deps: DocViewDeps): DocView {
     if (target) view.show(target);
   }
 
-  function setZoom(z: number): void {
-    zoom = z;
-    zoomFit.textContent = `${Math.round(z * 100)}%`;
-    pages.setZoom(z);
+  /** Zooms keeping the point (clientX, clientY) in place: by default the middle of the pages. */
+  function setZoom(z: number, clientX?: number, clientY?: number): void {
+    zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+    zoomFit.textContent = `${Math.round(zoom * 100)}%`;
+    const r = pages.element.getBoundingClientRect();
+    pages.zoomAt(zoom, clientX ?? r.left + r.width / 2, clientY ?? r.top + r.height / 2);
   }
 
   function drawTitle(g: GroupView | undefined): void {
@@ -324,6 +331,8 @@ export function createDocView(deps: DocViewDeps): DocView {
       else void store?.add({ id: newMarkId(), kind: 'pin', ...to, no: pin.no });
     },
     onIdle: () => followWaiting(),
+    zoom: () => zoom,
+    onZoom: (z, x, y) => setZoom(z, x, y),
   });
 
   // ---------- the pin's card

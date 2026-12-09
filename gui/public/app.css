@@ -521,7 +521,8 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-pins { position: absolute; inset: 0; pointer-events: none; }
 .doc-sheet { user-select: none; -webkit-user-select: none; }
 /* A drawing tool: the pen draws and a finger scrolls (in code), so the sheet takes no native touch gestures. */
-.doc-pages:is([data-tool=pen], [data-tool=box], [data-tool=eraser]) .doc-sheet { touch-action: none; }
+/* Fingers move and pinch-zoom the pages in code (gui/client/doc/tools.ts), in every tool. */
+.doc-sheet { touch-action: none; }
 .doc-pages:is([data-tool=pen], [data-tool=box]) .doc-sheet { cursor: crosshair; }
 .doc-pages[data-tool=eraser] .doc-sheet { cursor: cell; }
 .swatches, .doc-tablet, .doc-layers { display: flex; gap: 4px; align-items: center; }

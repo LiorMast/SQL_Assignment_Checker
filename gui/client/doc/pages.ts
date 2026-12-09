@@ -15,8 +15,11 @@ export interface PagesView {
   setMessage(text: string): void;
   setPins(pins: PinView[]): void;
   setMarks(marks: Mark[]): void;
-  /** 1 = the sheet fits the container's width. */
-  setZoom(z: number): void;
+  /**
+   * Zooms the sheet to `z` (1 = it fits the container's width), keeping the point under (clientX, clientY) where it
+   * is. Past SHARP_FROM the pages switch to their sharper images once the zoom has settled.
+   */
+  zoomAt(z: number, clientX: number, clientY: number): void;
   /** The page under a screen point, and the point as fractions of that page. */
   pageAt(clientX: number, clientY: number): { page: number; x: number; y: number } | undefined;
   /** A page's box on the screen. */
@@ -57,6 +60,11 @@ export function pinsFor(g: GroupView, info: DocInfo, marks: Mark[]): PinView[] {
   return pins;
 }
 
+/** Zoom above which the pages show their 400-dpi images (`@2x`), for reading small text. */
+export const SHARP_FROM = 2;
+/** ms the zoom must stay still before the images switch. */
+const SHARP_SETTLE = 300;
+
 export function createPagesView(): PagesView {
   const sheet = el('div', { class: 'doc-sheet' });
   const element = el('div', { class: 'doc-pages', tabindex: '-1' }, sheet);
@@ -71,12 +79,17 @@ export function createPagesView(): PagesView {
     return node;
   };
   const nodeOf = (page: number) => pageNodes.find((p) => p.page.page === page);
+  /** The shown document's page image address, without the page's file name. */
+  let base = '';
+  let sharp = false;
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  const src = (page: number) => `${base}/${page}${sharp ? '@2x' : ''}.png`;
 
   const view: PagesView = {
     element,
     setDoc(exercise, id, info, layer) {
       const pages = (layer === 'tablet' ? info.tabletPages : info.pages) ?? [];
-      const base = `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(id)}/pages/${layer}`;
+      base = `/api/exercises/${encodeURIComponent(exercise)}/submissions/${encodeURIComponent(id)}/pages/${layer}`;
       pageNodes = pages.map((page) => {
         const overlay = svg('doc-overlay', `0 0 ${page.width} ${page.height}`);
         const live = svg('doc-live', '0 0 1 1');
@@ -84,7 +97,7 @@ export function createPagesView(): PagesView {
         const node = el(
           'div',
           { class: 'doc-page', 'data-page': String(page.page), style: `aspect-ratio: ${page.width} / ${page.height}` },
-          el('img', { src: `${base}/${page.page}.png`, alt: `עמוד ${page.page}`, loading: page.page <= 2 ? 'eager' : 'lazy', draggable: 'false' }),
+          el('img', { src: src(page.page), alt: `עמוד ${page.page}`, loading: page.page <= 2 ? 'eager' : 'lazy', draggable: 'false' }),
           overlay,
           live,
           pins,
@@ -135,8 +148,20 @@ export function createPagesView(): PagesView {
         );
       }
     },
-    setZoom(z) {
-      sheet.style.width = `${Math.round(z * 100)}%`;
+    zoomAt(z, clientX, clientY) {
+      const before = sheet.getBoundingClientRect();
+      const fx = (clientX - before.left) / (before.width || 1);
+      const fy = (clientY - before.top) / (before.height || 1);
+      sheet.style.width = `${Math.round(z * 1000) / 10}%`;
+      const after = sheet.getBoundingClientRect();
+      element.scrollLeft += after.left + fx * after.width - clientX;
+      element.scrollTop += after.top + fy * after.height - clientY;
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        if (sharp === z > SHARP_FROM) return;
+        sharp = z > SHARP_FROM;
+        for (const p of pageNodes) p.node.querySelector('img')!.src = src(p.page.page);
+      }, SHARP_SETTLE);
     },
     pageAt(clientX, clientY) {
       for (const p of pageNodes) {

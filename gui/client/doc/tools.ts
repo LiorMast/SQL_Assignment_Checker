@@ -18,6 +18,10 @@ export interface ToolOptions {
   onPinMove(pin: PinView, to: { page: number; x: number; y: number }): void;
   /** The last gesture ended: nothing is being drawn, dragged or scrolled. */
   onIdle(): void;
+  /** The current zoom (1 = the sheet fits the width). */
+  zoom(): number;
+  /** Two fingers pinched: zoom to `z`, keeping the point under (clientX, clientY) where it is. */
+  onZoom(z: number, clientX: number, clientY: number): void;
 }
 
 export interface ToolsHandle {
@@ -37,13 +41,32 @@ const MIN_STEP = 0.002;
 const MAX_POINTS = 10_000;
 /** A box smaller than this (fraction of the page) is a slip, not a box. */
 const MIN_BOX = 0.005;
+/** ms: the finger's speed at release is measured over this much of its last movement. */
+const FLING_WINDOW = 100;
+/** Per 16 ms frame: how much of its speed a fling keeps. */
+const FLING_FRICTION = 0.95;
+/** px/ms: a fling slower than this stops (and a release slower than this does not fling). */
+const FLING_MIN = 0.02;
 
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 const moved = (a: { x: number; y: number }, e: PointerEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y);
 
+interface Pinch {
+  kind: 'pinch';
+  /** Where each of the two fingers is. */
+  at: Map<number, { x: number; y: number }>;
+  /** The fingers' distance and the zoom when the pinch started. */
+  d0: number;
+  z0: number;
+  /** The fingers' midpoint at the last move. */
+  mx: number;
+  my: number;
+}
+
 type Gesture =
-  | { kind: 'scroll'; x: number; y: number }
+  | { kind: 'scroll'; x: number; y: number; samples: { t: number; x: number; y: number }[] }
+  | Pinch
   | { kind: 'tap'; x: number; y: number }
   | { kind: 'pin'; x: number; y: number; cx: number; cy: number; pin: PinView; button: HTMLElement; dragging: boolean }
   | { kind: 'ink'; page: number; points: number[]; ctx: CanvasRenderingContext2D }
@@ -54,6 +77,29 @@ type Gesture =
 export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
   const root = pages.element;
   const gestures = new Map<number, Gesture>();
+  /** The fingers (touch pointers) that are down. */
+  const fingers = new Set<number>();
+  let fling = 0;
+  const stopFling = () => {
+    if (fling) cancelAnimationFrame(fling);
+    fling = 0;
+  };
+  /** Keeps the pages moving at the finger's release speed (px/ms), slowing down each frame. */
+  const startFling = (vx: number, vy: number) => {
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(50, now - last);
+      last = now;
+      root.scrollLeft -= vx * dt;
+      root.scrollTop -= vy * dt;
+      const keep = FLING_FRICTION ** (dt / 16);
+      vx *= keep;
+      vy *= keep;
+      fling = Math.hypot(vx, vy) < FLING_MIN ? 0 : requestAnimationFrame(step);
+    };
+    fling = requestAnimationFrame(step);
+  };
+  const scrollFrom = (e: PointerEvent): Gesture => ({ kind: 'scroll', x: e.clientX, y: e.clientY, samples: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }] });
   const idleCheck = () => {
     if (!gestures.size) opts.onIdle();
   };
@@ -99,11 +145,45 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
     h: round4(Math.abs(g.y - g.y0)),
   });
 
+  /**
+   * A finger: it moves the pages (a tap with the pin tool places a pin), and a second finger makes the two a pinch.
+   * Fingers do nothing while the pen draws (a palm), and a third finger is ignored.
+   */
+  function fingerDown(e: PointerEvent, tap: boolean): void {
+    fingers.add(e.pointerId);
+    if (drawing()) return;
+    const other = [...gestures.entries()].find(([id]) => fingers.has(id) && id !== e.pointerId);
+    if (other) {
+      const [id, g] = other;
+      if (g.kind === 'pinch' || (g.kind !== 'scroll' && g.kind !== 'tap')) return;
+      const first = { x: g.x, y: g.y };
+      const pinch: Pinch = {
+        kind: 'pinch',
+        at: new Map([[id, first], [e.pointerId, { x: e.clientX, y: e.clientY }]]),
+        d0: Math.max(1, Math.hypot(e.clientX - first.x, e.clientY - first.y)),
+        z0: opts.zoom(),
+        mx: (e.clientX + first.x) / 2,
+        my: (e.clientY + first.y) / 2,
+      };
+      gestures.set(id, pinch);
+      gestures.set(e.pointerId, pinch);
+    } else {
+      gestures.set(e.pointerId, tap ? { kind: 'tap', x: e.clientX, y: e.clientY } : scrollFrom(e));
+    }
+    e.preventDefault();
+  }
+
   function down(e: PointerEvent): void {
+    stopFling();
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const tool = opts.tool();
     const draws = e.pointerType === 'pen' || e.pointerType === 'mouse';
     const pinButton = (e.target as Element).closest?.('.pin');
+    // A finger on a pin moves the pages too, except with the pin tool (which drags pins); a tap still opens its card.
+    if (e.pointerType === 'touch' && !(pinButton && tool === 'pin')) {
+      fingerDown(e, tool === 'pin' && !pinButton && !!pages.pageAt(e.clientX, e.clientY));
+      return;
+    }
     if (pinButton) {
       // The pin tool drags pins; otherwise (and on a tap) the pin's click opens its card.
       const pin = pages.pinOf(pinButton);
@@ -118,9 +198,9 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
       gestures.set(e.pointerId, { kind: 'erase', erased: new Set() });
     } else if (tool === 'pin') {
       if (hit) gestures.set(e.pointerId, { kind: 'tap', x: e.clientX, y: e.clientY });
-      return; // native scrolling and clicks
+      return; // a mouse scrolls natively and clicks
     } else if (!draws) {
-      if (!drawing()) gestures.set(e.pointerId, { kind: 'scroll', x: e.clientX, y: e.clientY });
+      if (!drawing()) gestures.set(e.pointerId, scrollFrom(e));
       return;
     } else if (tool === 'eraser') {
       gestures.set(e.pointerId, { kind: 'erase', erased: new Set() });
@@ -136,7 +216,7 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
       const rect = liveRect(hit.page, { x: String(hit.x), y: String(hit.y), width: '0', height: '0', class: 'live-box', 'vector-effect': 'non-scaling-stroke' });
       gestures.set(e.pointerId, { kind: 'box', page: hit.page, x0: hit.x, y0: hit.y, x: hit.x, y: hit.y, rect });
     }
-    for (const [id, other] of gestures) if (other.kind === 'scroll') gestures.delete(id); // a palm that landed first
+    for (const id of fingers) gestures.delete(id); // a palm that landed first
     const g = gestures.get(e.pointerId);
     if (g?.kind === 'erase') erase(e, g.erased);
     capture(e);
@@ -152,11 +232,29 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
         root.scrollLeft -= e.clientX - g.x;
         g.x = e.clientX;
         g.y = e.clientY;
+        g.samples.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+        while (g.samples.length > 2 && g.samples[0].t < e.timeStamp - FLING_WINDOW) g.samples.shift();
         return;
+      case 'pinch': {
+        g.at.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const [a, b] = [...g.at.values()];
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        opts.onZoom((g.z0 * Math.hypot(a.x - b.x, a.y - b.y)) / g.d0, g.mx, g.my);
+        root.scrollLeft -= mx - g.mx;
+        root.scrollTop -= my - g.my;
+        g.mx = mx;
+        g.my = my;
+        return;
+      }
       case 'tap':
         if (moved(g, e) > TAP) {
-          gestures.delete(e.pointerId);
-          idleCheck();
+          // A finger that moves is moving the pages; another pointer's tap just ends.
+          if (fingers.has(e.pointerId)) gestures.set(e.pointerId, scrollFrom(e));
+          else {
+            gestures.delete(e.pointerId);
+            idleCheck();
+          }
         }
         return;
       case 'pin':
@@ -196,16 +294,32 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
   }
 
   function up(e: PointerEvent): void {
+    fingers.delete(e.pointerId);
     const g = gestures.get(e.pointerId);
     if (!g) return;
     gestures.delete(e.pointerId);
-    finish(g, e);
+    if (g.kind === 'pinch') {
+      // The finger left on the screen goes on moving the pages.
+      for (const [id, p] of g.at) {
+        if (id === e.pointerId || gestures.get(id) !== g) continue;
+        gestures.set(id, { kind: 'scroll', x: p.x, y: p.y, samples: [{ t: e.timeStamp, x: p.x, y: p.y }] });
+      }
+    } else finish(g, e);
     idleCheck();
   }
 
   /** Hands over what a gesture made, at the pointer's release. */
   function finish(g: Gesture, e: PointerEvent): void {
     switch (g.kind) {
+      case 'scroll': {
+        const first = g.samples[0];
+        const dt = e.timeStamp - first.t;
+        if (dt <= 0) return;
+        const vx = (e.clientX - first.x) / dt;
+        const vy = (e.clientY - first.y) / dt;
+        if (Math.hypot(vx, vy) >= FLING_MIN && e.timeStamp - g.samples[g.samples.length - 1].t < FLING_WINDOW) startFling(vx, vy);
+        return;
+      }
       case 'tap': {
         const hit = pages.pageAt(e.clientX, e.clientY);
         if (hit && moved(g, e) <= TAP) opts.onPinAt(hit, new DOMRect(e.clientX - 1, e.clientY - 1, 2, 2));
@@ -235,8 +349,10 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
   }
 
   function cancel(e: PointerEvent): void {
+    fingers.delete(e.pointerId);
     const g = gestures.get(e.pointerId);
     gestures.delete(e.pointerId);
+    if (g?.kind === 'pinch') for (const id of g.at.keys()) gestures.delete(id);
     if (g?.kind === 'ink') pages.clearInk(g.page);
     if (g?.kind === 'box') g.rect.remove();
     if (g?.kind === 'pin') g.button.style.translate = '';
@@ -249,6 +365,7 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
   root.addEventListener('pointercancel', cancel);
   return {
     detach() {
+      stopFling();
       root.removeEventListener('pointerdown', down);
       root.removeEventListener('pointermove', move);
       root.removeEventListener('pointerup', up);
