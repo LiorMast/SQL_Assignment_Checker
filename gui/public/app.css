@@ -520,8 +520,8 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-live .live-box { fill: rgb(245 159 0 / 0.18); stroke: #f59f00; stroke-width: 2px; }
 .doc-pins { position: absolute; inset: 0; pointer-events: none; }
 .doc-sheet { user-select: none; -webkit-user-select: none; }
-/* Fingers move and pinch-zoom the pages in code (gui/client/doc/tools.ts), in every tool. */
-.doc-sheet { touch-action: none; }
+/* Fingers move and pinch-zoom the pages in code (gui/client/doc/tools.ts), in every tool, the margins too. */
+.doc-pages { touch-action: none; }
 .doc-pages:is([data-tool=pen], [data-tool=box]) .doc-sheet { cursor: crosshair; }
 .doc-pages[data-tool=eraser] .doc-sheet { cursor: cell; }
 .swatches, .doc-tablet, .doc-layers { display: flex; gap: 4px; align-items: center; }
@@ -557,7 +557,7 @@ main.doc-mode .top { margin-bottom: 8px; }
 .bank-on { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--edit-soft); color: var(--edit); white-space: nowrap; }
 .bank-grip { touch-action: none; cursor: grab; border: 0; background: none; color: var(--muted); font-size: 18px; min-width: 32px; min-height: 40px; padding: 0; }
 .bank-ghost {
-  position: fixed; inset-inline-start: 0; top: 0; left: 0; z-index: 40; pointer-events: none; max-width: 280px; padding: 6px 10px; border-radius: 10px;
+  position: fixed; top: 0; left: 0; z-index: 40; pointer-events: none; max-width: 280px; padding: 6px 10px; border-radius: 10px;
   background: var(--surface); border: 1px solid var(--accent); box-shadow: 0 8px 28px rgb(0 0 0 / 0.25); font-size: 14px; transform: translate(-50%, -120%);
 }
 /* The full-screen document view: the toolbar on top, the pages and the side panel below. */
@@ -591,5 +591,5 @@ main.doc-mode .top { margin-bottom: 8px; }
   .doc-side, .doc-view.side-collapsed .doc-side { display: none; }
   .doc-view.side-collapsed .doc-side > :not(.doc-expand) { display: revert; }
   .doc-view.side-collapsed .doc-expand { display: none; }
-  .doc-view.panel-open .doc-side { display: block; position: fixed; z-index: 20; inset-inline: 0; bottom: 0; height: 55dvh; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2); }
+  .doc-view.panel-open .doc-side { display: block; overflow: auto; position: fixed; z-index: 20; inset-inline: 0; bottom: 0; height: 55dvh; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2); }
 }

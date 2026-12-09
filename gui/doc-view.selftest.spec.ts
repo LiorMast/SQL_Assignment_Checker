@@ -269,8 +269,8 @@ test.describe('document view', () => {
     await openDoc(page, server);
     await tool(page, 'pen');
     const pages = docView(page).locator('.doc-pages');
-    await expect(pages).toHaveCSS('touch-action', 'auto');
-    await expect(docView(page).locator('.doc-sheet')).toHaveCSS('touch-action', 'none');
+    // The whole scroll area, its margins too: a pinch there must not zoom the app.
+    await expect(pages).toHaveCSS('touch-action', 'none');
     const before = await pages.evaluate((e) => e.scrollTop);
     const c = (await pages.boundingBox())!;
     const x = c.x + c.width / 2;
@@ -544,7 +544,7 @@ test.describe('document view', () => {
     const { server } = await setup(page, info);
     await openDoc(page, server);
     await tool(page, 'pin');
-    await expect(docView(page).locator('.doc-sheet')).toHaveCSS('touch-action', 'none');
+    await expect(docView(page).locator('.doc-pages')).toHaveCSS('touch-action', 'none');
     const pages = docView(page).locator('.doc-pages');
     const before = await pages.evaluate((e) => e.scrollTop);
     const c = (await pages.boundingBox())!;
@@ -734,5 +734,106 @@ test.describe('document view', () => {
     await expect.poll(() => docView(page).locator('.doc-side .suggestion[data-status="rejected"]').count()).toBe(1);
     await expect(search).toHaveValue(String(no('MISSING_FK')));
     await expect(search).toBeFocused();
+  });
+
+  // ---------- review fixes
+
+  /** A grip drag that stops before the release: returns the pointer's last point. */
+  async function dragStart(page: Page, n: number, to: { x: number; y: number }) {
+    const grip = bank(page).locator(`[data-k="bank-grip-${n}"]`);
+    await grip.scrollIntoViewIfNeeded();
+    const g = (await grip.boundingBox())!;
+    const from = { x: g.x + g.width / 2, y: g.y + g.height / 2 };
+    await page.evaluate(({ from, to }) => {
+      const grip = document.elementFromPoint(from.x, from.y)!;
+      const fire = (type: string, p: { x: number; y: number }) =>
+        grip.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 21, pointerType: 'touch', isPrimary: true, clientX: p.x, clientY: p.y, buttons: 1 }));
+      fire('pointerdown', from);
+      for (let i = 1; i <= 6; i++) fire('pointermove', { x: from.x + ((to.x - from.x) * i) / 6, y: from.y + ((to.y - from.y) * i) / 6 });
+    }, { from, to });
+  }
+  const release = (page: Page, p: { x: number; y: number }) =>
+    page.evaluate((p) => {
+      (document.elementFromPoint(p.x, p.y) ?? document.body).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 21, pointerType: 'touch', isPrimary: true, clientX: p.x, clientY: p.y }));
+    }, p);
+
+  test("the dragged comment's copy follows the finger", async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    const target = await at(page, 1, 0.4, 0.3);
+    await dragStart(page, no('MISSING_FK'), target);
+    const ghost = (await page.locator('.bank-ghost').boundingBox())!;
+    expect(ghost.x).toBeLessThan(target.x);
+    expect(ghost.x + ghost.width).toBeGreaterThan(target.x);
+    expect(ghost.y + ghost.height).toBeLessThanOrEqual(target.y + 1);
+    expect(ghost.y + ghost.height).toBeGreaterThan(target.y - 80);
+    await release(page, target);
+    await expect(page.locator('.bank-ghost')).toHaveCount(0);
+  });
+
+  test('a drag still ends, and pins, when the bank is redrawn under it', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    const target = await at(page, 1, 0.4, 0.3);
+    await dragStart(page, no('MISSING_FK'), target);
+    await expect(page.locator('.bank-ghost')).toHaveCount(1);
+    // A redraw replaces the rows, the dragged grip with them.
+    await page.evaluate(() => {
+      const search = document.querySelector<HTMLInputElement>('[data-k="bank-search"]')!;
+      search.value = ' ';
+      search.dispatchEvent(new Event('input'));
+    });
+    await release(page, target);
+    await expect(page.locator('.bank-ghost')).toHaveCount(0);
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+  });
+
+  test('a collapsed side panel still scrolls as the bottom sheet of a portrait screen', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await page.addInitScript(() => localStorage.setItem('doc-side-collapsed', '1'));
+    await page.setViewportSize({ width: 700, height: 1100 });
+    await openDoc(page, server);
+    await docView(page).locator('[data-k="doc-panel"]').click();
+    const side = docView(page).locator('.doc-side');
+    await expect(side.locator('[data-k="grade"]')).toBeVisible();
+    await expect(side).toHaveCSS('overflow-y', 'auto');
+    await expect(side.locator('[data-k="doc-expand"]')).toBeHidden();
+  });
+
+  /** A flick upward on the pages' middle, with real gaps between the moves. */
+  async function flick(page: Page): Promise<{ x: number; y: number }> {
+    const c = (await docView(page).locator('.doc-pages').boundingBox())!;
+    const x = c.x + c.width / 2;
+    const y = c.y + c.height / 2 + 120;
+    const steps: Touch[] = [{ type: 'pointerdown', id: 11, x, y }];
+    for (let i = 1; i <= 6; i++) steps.push({ type: 'pointermove', id: 11, x, y: y - i * 30 });
+    steps.push({ type: 'pointerup', id: 11, x, y: y - 180 });
+    await fingers(page, steps, 16);
+    return { x, y: y - 180 };
+  }
+
+  test('a tap that stops a fling does not place a pin', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pin');
+    const p = await flick(page);
+    await fingers(page, [
+      { type: 'pointerdown', id: 11, x: p.x, y: p.y },
+      { type: 'pointerup', id: 11, x: p.x, y: p.y },
+    ]);
+    await page.waitForTimeout(200);
+    await expect(page.locator('.picker')).toHaveCount(0);
+  });
+
+  test('showing another group stops a fling', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    await flick(page);
+    await docView(page).locator('[data-k="doc-next"]').click();
+    await docView(page).locator('[data-k="doc-prev"]').click();
+    await expect(docView(page).locator('.doc-page')).toHaveCount(2);
+    await page.waitForTimeout(600);
+    expect(await docView(page).locator('.doc-pages').evaluate((e) => e.scrollTop)).toBe(0);
   });
 });

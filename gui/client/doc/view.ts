@@ -449,6 +449,7 @@ export function createDocView(deps: DocViewDeps): DocView {
 
   function load(g: GroupView): void {
     const my = ++seq;
+    marking.stopFling();
     info = undefined;
     store = undefined;
     closePicker();

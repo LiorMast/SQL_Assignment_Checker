@@ -28,6 +28,8 @@ export interface ToolsHandle {
   detach(): void;
   /** A gesture is in progress. */
   busy(): boolean;
+  /** Stops the pages gliding after a flick (another document is shown). */
+  stopFling(): void;
 }
 
 /** A stroke's width, as a fraction of the page width. */
@@ -174,6 +176,8 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
   }
 
   function down(e: PointerEvent): void {
+    // A finger that stops the pages gliding only stops them: it is no tap.
+    const stopped = fling !== 0;
     stopFling();
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const tool = opts.tool();
@@ -181,7 +185,7 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
     const pinButton = (e.target as Element).closest?.('.pin');
     // A finger on a pin moves the pages too, except with the pin tool (which drags pins); a tap still opens its card.
     if (e.pointerType === 'touch' && !(pinButton && tool === 'pin')) {
-      fingerDown(e, tool === 'pin' && !pinButton && !!pages.pageAt(e.clientX, e.clientY));
+      fingerDown(e, !stopped && tool === 'pin' && !pinButton && !!pages.pageAt(e.clientX, e.clientY));
       return;
     }
     if (pinButton) {
@@ -372,6 +376,7 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
       root.removeEventListener('pointercancel', cancel);
     },
     busy: () => gestures.size > 0,
+    stopFling,
   };
 }
 

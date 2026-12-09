@@ -84,16 +84,17 @@ export function createBank(opts: BankOptions): Bank {
       };
       const end = (e: PointerEvent) => {
         if (e.pointerId !== down.pointerId) return;
-        grip.removeEventListener('pointermove', move);
-        grip.removeEventListener('pointerup', end);
-        grip.removeEventListener('pointercancel', end);
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', end);
+        removeEventListener('pointercancel', end);
         const dragged = !!ghost;
         ghost?.remove();
         if (dragged && e.type === 'pointerup') opts.dropAt(c.no, e.clientX, e.clientY);
       };
-      grip.addEventListener('pointermove', move);
-      grip.addEventListener('pointerup', end);
-      grip.addEventListener('pointercancel', end);
+      // On the window: a redraw of the bank may take the grip away in the middle of the drag.
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', end);
+      addEventListener('pointercancel', end);
     });
   }
 
