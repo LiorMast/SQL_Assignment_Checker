@@ -167,12 +167,12 @@ The tablet is always on the same local network as the PC. No login (the grader's
 
 ### 5. Faster ink — `gui/client/doc/tools.ts`
 
-- While a pen stroke is drawn, the live stroke is painted on a canvas over its page, created with
-  `getContext('2d', { desynchronized: true })`. It uses coalesced points, plus `getPredictedEvents()` drawn as a tail
-  that is replaced on each move.
+- While a pen stroke is drawn, the live stroke is painted on a canvas over its page, a plain `getContext('2d')`. It
+  uses coalesced points, plus `getPredictedEvents()` drawn as a tail that is replaced on each move.
+- Not `{ desynchronized: true }`: on the Galaxy Tab S6 Lite (Brave, Chromium 158) such a canvas showed its transparent
+  pixels black, so the page turned black while drawing and stayed black (spike item 4).
 - On `pointerup`, the stroke is committed as today (an SVG mark, `MarksStore.add`) and the canvas is cleared.
 - Box and eraser keep the SVG live layer.
-- Without `desynchronized` support, the same code runs on a normal canvas.
 
 ### 6. Samsung Notes through the share sheet
 
@@ -240,7 +240,11 @@ disabled and was turned back on for this app only.
      - The share page asks which group the file belongs to, with the group open on the PC preselected. "שמירה" stores
        it as `<id>.tablet.pdf` and opens the document view on the tablet layer.
      - A note opened from a pushed file keeps its file name, so the share page names the group itself.
-4. **Left to the grader.**
+4. **Fail with `desynchronized`, checked 2026-12-09.**
+   - The grader reported that the screen turned black with the pen. Reproduced over adb with `input stylus` in Brave:
+     the page under a desynchronized canvas showed black during and after the stroke.
+   - With the context option off, and nothing else changed, the page stays visible. The plain canvas is used since.
+   - How the ink feels is still the grader's to judge.
 
 ## Testing
 

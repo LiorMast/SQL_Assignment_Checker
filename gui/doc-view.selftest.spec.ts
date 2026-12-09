@@ -450,7 +450,9 @@ test.describe('document view', () => {
       { n, x0, x1 },
     );
 
-  test('a pen stroke is drawn on a low-latency canvas and saved as before', async ({ page }, info) => {
+  // Not a desynchronized canvas: on the Galaxy Tab S6 Lite (Brave, Chromium 158) its transparent pixels show black,
+  // so the page went black while drawing. That compositing can't be seen here; the option that caused it can.
+  test('a pen stroke is drawn on a canvas over the page (not a desynchronized one) and saved as before', async ({ page }, info) => {
     await page.addInitScript(() => {
       const w = window as unknown as { __contextOptions: unknown[] };
       w.__contextOptions = [];
@@ -465,7 +467,9 @@ test.describe('document view', () => {
     await tool(page, 'pen');
     const points = await line(page, 1, [0.2, 0.3], [0.6, 0.35]);
     await stroke(page, 'pen', points, { up: false });
-    expect(await page.evaluate(() => (window as unknown as { __contextOptions: unknown[] }).__contextOptions)).toContainEqual({ desynchronized: true });
+    const options = await page.evaluate(() => (window as unknown as { __contextOptions: unknown[] }).__contextOptions);
+    expect(options.length).toBeGreaterThan(0);
+    expect(options).not.toContainEqual(expect.objectContaining({ desynchronized: true }));
     expect(await inkAlpha(page, 1)).toBeGreaterThan(0);
     await expect(docView(page).locator('.doc-live polyline')).toHaveCount(0);
     await page.evaluate((p) => {

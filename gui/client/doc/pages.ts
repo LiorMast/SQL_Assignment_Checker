@@ -24,8 +24,8 @@ export interface PagesView {
   /** A page's layer for what is being drawn right now (viewBox 0 0 1 1, not touched by setMarks). */
   live(page: number): SVGSVGElement | undefined;
   /**
-   * A canvas over the page for the pen stroke being drawn: low latency (a desynchronized context where the browser
-   * allows it), sized to the page's box in device pixels. Made on first use.
+   * A canvas over the page for the pen stroke being drawn, sized to the page's box in device pixels. Made on first use.
+   * A plain 2D context: a desynchronized one showed its transparent pixels black on the tablet (the page went black).
    */
   inkCanvas(page: number): CanvasRenderingContext2D | undefined;
   /** Blanks the page's ink canvas. */
@@ -165,7 +165,7 @@ export function createPagesView(): PagesView {
         p.ink.width = width;
         p.ink.height = height;
       }
-      return p.ink.getContext('2d', { desynchronized: true }) ?? p.ink.getContext('2d') ?? undefined;
+      return p.ink.getContext('2d') ?? undefined;
     },
     clearInk(page) {
       const canvas = nodeOf(page)?.ink;
