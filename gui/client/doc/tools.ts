@@ -22,6 +22,8 @@ export interface ToolOptions {
   zoom(): number;
   /** Two fingers pinched: zoom to `z`, keeping the point under (clientX, clientY) where it is. */
   onZoom(z: number, clientX: number, clientY: number): void;
+  /** The S Pen's side button was clicked. */
+  onSideButton(): void;
 }
 
 export interface ToolsHandle {
@@ -53,6 +55,12 @@ const FLING_MIN = 0.02;
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 const moved = (a: { x: number; y: number }, e: PointerEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y);
+/**
+ * A click of the S Pen's side button. Chrome on the Galaxy tablet never shows a page that the button is held (the pen
+ * sends no pointer events meanwhile); each click arrives only as a contextmenu from a "mouse" without a button (-1).
+ * A finger's long press (touch) and a real right-click (button 2) are not it.
+ */
+const sideButtonClick = (e: MouseEvent) => (e as PointerEvent).pointerType !== 'touch' && e.button !== 2;
 
 interface Pinch {
   kind: 'pinch';
@@ -363,13 +371,22 @@ export function attachTools(pages: PagesView, opts: ToolOptions): ToolsHandle {
     if (g) idleCheck();
   }
 
+  /** On the window: the click counts wherever the pen hovers (the pages or the panel), while the pages show. */
+  function menu(e: MouseEvent): void {
+    if (!sideButtonClick(e) || !root.checkVisibility()) return;
+    e.preventDefault();
+    opts.onSideButton();
+  }
+
   root.addEventListener('pointerdown', down);
   root.addEventListener('pointermove', move);
   root.addEventListener('pointerup', up);
   root.addEventListener('pointercancel', cancel);
+  window.addEventListener('contextmenu', menu);
   return {
     detach() {
       stopFling();
+      window.removeEventListener('contextmenu', menu);
       root.removeEventListener('pointerdown', down);
       root.removeEventListener('pointermove', move);
       root.removeEventListener('pointerup', up);

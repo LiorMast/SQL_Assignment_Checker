@@ -331,6 +331,39 @@ test.describe('document view', () => {
     await expect.poll(() => marks()?.marks.length).toBe(0);
   });
 
+  test('a click of the S Pen side button (a contextmenu without a mouse button) toggles the eraser', async ({ page }, info) => {
+    const { server, marks } = await setup(page, info);
+    await openDoc(page, server);
+    /** Fires a contextmenu on the pages, as the tablet's Chrome does for a side-button click; true = it was prevented. */
+    const menu = (init: { pointerType: string; button: number }) =>
+      docView(page)
+        .locator('.doc-pages')
+        .evaluate((node, init) => !node.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, ...init })), init);
+    const click = () => menu({ pointerType: 'mouse', button: -1 });
+    const pressed = (name: string) => expect(page.locator(`[data-k="tool-${name}"]`)).toHaveAttribute('aria-pressed', 'true');
+
+    await tool(page, 'pen');
+    await stroke(page, 'pen', await line(page, 1, [0.2, 0.5], [0.7, 0.5]));
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    expect(await click()).toBe(true);
+    await pressed('eraser');
+    await stroke(page, 'pen', await line(page, 1, [0.45, 0.45], [0.45, 0.55], 4));
+    await expect.poll(() => marks()?.marks.length).toBe(0);
+    await click();
+    await pressed('pen');
+
+    await tool(page, 'box');
+    await click();
+    await pressed('eraser');
+    await click();
+    await pressed('box');
+
+    // A finger's long press and a real right-click keep their own behaviour.
+    expect(await menu({ pointerType: 'touch', button: -1 })).toBe(false);
+    expect(await menu({ pointerType: 'mouse', button: 2 })).toBe(false);
+    await pressed('box');
+  });
+
   test('box with "ללא הערה" saves a box without no', async ({ page }, info) => {
     const { server, marks, edits } = await setup(page, info);
     await openDoc(page, server);

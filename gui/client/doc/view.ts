@@ -86,6 +86,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   let store: MarksStore | undefined;
   let layer: Layer = 'main';
   let tool: Tool = 'pin';
+  /** The tool the S Pen's side button switched away from, to go back to. */
+  let beforeEraser: Tool | undefined;
   let color: string = INK_COLORS[0];
   let zoom = 1;
   /** Counts the loads, so an answer for a group no longer shown is dropped. */
@@ -442,6 +444,13 @@ export function createDocView(deps: DocViewDeps): DocView {
     onIdle: () => followWaiting(),
     zoom: () => zoom,
     onZoom: (z, x, y) => setZoom(z, x, y),
+    // The side button toggles the eraser; a second click goes back to the tool before it.
+    onSideButton: () => {
+      if (tool !== 'eraser') {
+        beforeEraser = tool;
+        setTool('eraser');
+      } else setTool(beforeEraser ?? 'pen');
+    },
   });
 
   // ---------- the pin's card
