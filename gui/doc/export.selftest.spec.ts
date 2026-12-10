@@ -55,6 +55,20 @@ test.describe('annotated export', () => {
     expect(html).toContain('inkkept01');
   });
 
+  test('exportHtml: a comment dropped from the bank is written in red where it was dropped, without a pin', () => {
+    const result: StudentResult = { id: SUB_ID, graded: true, flags: [flag('DDL_ERRORS'), flag('MISSING_FK')], review: [] };
+    const marks: Mark[] = [
+      { id: 'written01', kind: 'pin', page: 1, x: 0.25, y: 0.4, no: C.MISSING_FK.no, written: true },
+      { id: 'writgone1', kind: 'pin', page: 1, x: 0.6, y: 0.6, no: C.ERD_ISA.no, written: true },
+    ];
+    const html = exportHtml({ title: 't', result, info: docOf({ marks, anchors: { [C.DDL_ERRORS.no]: anchor } }), images: ['/r/main-0000-p1.png'] });
+    expect(pinsIn(html)).toBe(1);
+    expect(html.match(/class="written"/g)?.length).toBe(1);
+    expect(html).toMatch(new RegExp(`class="written"[^>]*left: 25%; top: 40%[^>]*>${C.MISSING_FK.text}<`));
+    expect(html).toContain('#e03131');
+    expect(html).not.toContain(C.ERD_ISA.text);
+  });
+
   test('exportHtml escapes text', () => {
     const result: StudentResult = { id: SUB_ID, graded: true, flags: [flag('DDL_ERRORS', undefined, '<b>x</b>')], review: [] };
     const html = exportHtml({ title: '<i>t</i>', result, info: docOf({ anchors: { [C.DDL_ERRORS.no]: anchor } }), images: ['/r/main-0000-p1.png'] });

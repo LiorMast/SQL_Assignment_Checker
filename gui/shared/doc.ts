@@ -4,8 +4,11 @@
 
 export type Layer = 'main' | 'tablet';
 
-/** A comment's place on a page (any comment number: the exercise's, the procedure's or a hand-added one). */
-export interface PinMark { id: string; kind: 'pin'; page: number; x: number; y: number; no: number }
+/**
+ * A comment's place on a page (any comment number: the exercise's, the procedure's or a hand-added one). written: the
+ * comment's text is written there in red (dropped from the comment bank), centred on (x, y), instead of a numbered pin.
+ */
+export interface PinMark { id: string; kind: 'pin'; page: number; x: number; y: number; no: number; written?: true }
 /** A highlighted area, optionally tied to a comment. */
 export interface BoxMark { id: string; kind: 'box'; page: number; x: number; y: number; w: number; h: number; no?: number }
 /** points: flattened x,y,pressure triples (0..1 each), 4 decimals. width: stroke width as a fraction of the page width. */
@@ -49,6 +52,9 @@ export interface DeviceState {
 export const MARK_ID = /^[a-z0-9]{8,32}$/;
 export const INK_COLORS = ['#d9480f', '#1c7ed6', '#2b8a3e'] as const;
 export const BOX_COLOR = '#f59f00';
+/** A written comment (PinMark.written): its colour, and its font size as a fraction of the page's width. */
+export const WRITTEN_COLOR = '#e03131';
+export const WRITTEN_SIZE = 0.016;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isFraction = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
@@ -63,6 +69,7 @@ export function markProblem(value: unknown): string | undefined {
   if (m.kind === 'pin') {
     if (!isFraction(m.x) || !isFraction(m.y)) return 'x and y: fractions 0..1';
     if (!isPositiveInt(m.no)) return 'no: a comment number';
+    if (m.written !== undefined && m.written !== true) return 'written: true or absent';
     return undefined;
   }
   if (m.kind === 'box') {

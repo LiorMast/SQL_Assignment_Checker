@@ -529,7 +529,7 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-live { pointer-events: none; overflow: visible; }
 .doc-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .doc-live .live-box { fill: rgb(245 159 0 / 0.18); stroke: #f59f00; stroke-width: 2px; }
-.doc-pins { position: absolute; inset: 0; pointer-events: none; }
+.doc-pins { position: absolute; inset: 0; pointer-events: none; container-type: inline-size; }
 .doc-sheet { user-select: none; -webkit-user-select: none; }
 /* Fingers move and pinch-zoom the pages in code (gui/client/doc/tools.ts), in every tool, the margins too. */
 .doc-pages { touch-action: none; }
@@ -628,6 +628,13 @@ main.doc-mode .top { margin-bottom: 8px; }
 }
 .pin.pending { background: #fff; color: var(--edit); border: 2px dashed var(--edit); }
 .pin.faded { opacity: .4; }
+/* A comment dropped from the bank, written on the page in red (the size is set inline, in cqw: gui/client/doc/pages.ts). */
+.pin.written {
+  min-width: 0; width: max-content; max-width: 40%; height: auto; padding: 0; border: 0; border-radius: 0; background: none;
+  box-shadow: none; color: #e03131; font-family: system-ui, sans-serif; font-weight: 600; line-height: 1.3; text-align: start;
+  white-space: normal; text-shadow: 0 0 2px #fff, 0 0 2px #fff;
+}
+.pin.written.pending { background: none; border: 0; color: var(--edit); text-decoration: underline dashed; }
 .pin-ai { font-size: 10px; margin-inline-start: 3px; }
 .pin-card {
   position: fixed; z-index: 30; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;

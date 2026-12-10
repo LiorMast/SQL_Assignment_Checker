@@ -1,5 +1,6 @@
 // The annotated PDF the student gets back: each page of the submission (the tablet copy once one was pulled) with
-// the grader's ink and boxes and the group's current comments pinned with their text, then a page with the feedback.
+// the grader's ink and boxes and the group's current comments pinned with their text (or written there in red, when
+// dropped from the comment bank), then a page with the feedback.
 // Only what the student may see goes in: never pending or rejected AI suggestions, review reasons or grader notes.
 // Playwright's Chromium (already installed for the tests) prints the HTML.
 import fs from 'node:fs';
@@ -13,7 +14,7 @@ import { resultsDir } from '../../grader/paths';
 import { readRawResults } from '../../grader/results';
 import type { StudentResult } from '../../grader/types';
 import { HttpError } from '../http';
-import { boxSvg, inkSvg, type DocInfo, type DocPage } from '../shared/doc';
+import { boxSvg, inkSvg, WRITTEN_COLOR, WRITTEN_SIZE, type DocInfo, type DocPage, type PinMark } from '../shared/doc';
 import { basePdf, docInfo } from './doc-info';
 import { renderDir, renderPage } from './render';
 
@@ -39,6 +40,8 @@ section > img, section > svg { position: absolute; inset: 0; width: 100%; height
   font: bold 8pt/16pt sans-serif; text-align: center; }
 .callout { position: absolute; max-width: 35%; transform: translateY(-50%); background: #fff5f5; border: 0.75pt solid #e03131;
   border-radius: 3pt; padding: 2pt 4pt; font-size: 8pt; line-height: 1.35; color: #a51111; }
+.written { position: absolute; transform: translate(-50%, -50%); width: max-content; max-width: 40%; color: ${WRITTEN_COLOR};
+  font-weight: 600; line-height: 1.3; }
 section.feedback { overflow: visible; break-after: auto; padding: 40pt 48pt; box-sizing: border-box; }
 .feedback pre { margin: 0; white-space: pre-wrap; font-family: inherit; font-size: 11pt; line-height: 1.6; }
 `;
@@ -49,12 +52,10 @@ export function exportHtml(input: ExportInput): string {
   const pages: DocPage[] = (info.layer === 'tablet' ? info.tabletPages : info.pages) ?? [];
   const current = new Map(result.flags.map((f) => [f.no, f]));
   // A current comment's stored pins, else its computed place.
-  const stored = info.marks.filter((m) => m.kind === 'pin' && current.has(m.no));
-  const pins = [
-    ...stored.map((m) => ({ no: (m as { no: number }).no, page: m.page, x: (m as { x: number }).x, y: (m as { y: number }).y })),
-    ...[...current.keys()]
-      .filter((no) => !stored.some((m) => m.kind === 'pin' && m.no === no) && info.anchors[no])
-      .map((no) => ({ no, ...info.anchors[no] })),
+  const stored = info.marks.filter((m): m is PinMark => m.kind === 'pin' && current.has(m.no));
+  const pins: { no: number; page: number; x: number; y: number; written?: true }[] = [
+    ...stored.map(({ no, page, x, y, written }) => ({ no, page, x, y, written })),
+    ...[...current.keys()].filter((no) => !stored.some((m) => m.no === no) && info.anchors[no]).map((no) => ({ no, ...info.anchors[no] })),
   ];
   const sizes = [...new Set(pages.map((p) => `${p.width}pt ${p.height}pt`))];
   const sizeClass = (p: DocPage) => `s${sizes.indexOf(`${p.width}pt ${p.height}pt`)}`;
@@ -68,6 +69,9 @@ export function exportHtml(input: ExportInput): string {
       .filter((pin) => pin.page === p.page)
       .map((pin) => {
         const f = current.get(pin.no)!;
+        if (pin.written) {
+          return `<div class="written" dir="auto" style="left: ${pct(pin.x)}; top: ${pct(pin.y)}; font-size: ${Math.round(p.width * WRITTEN_SIZE * 100) / 100}pt">${escapeHtml(f.text)}</div>`;
+        }
         // The callout opens toward the page's middle, so it stays on the page.
         const side = pin.x > 0.5 ? `right: calc(${pct(1 - pin.x)} + 10pt)` : `left: calc(${pct(pin.x)} + 10pt)`;
         return (

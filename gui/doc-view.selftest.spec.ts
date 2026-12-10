@@ -885,7 +885,7 @@ test.describe('document view', () => {
     await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toEqual({});
   });
 
-  test('dragging a comment from the bank onto a page pins it there and adds it', async ({ page }, info) => {
+  test('dragging a comment from the bank onto a page writes its text there in red and adds it', async ({ page }, info) => {
     const { server, edits, marks } = await setup(page, info);
     await openDoc(page, server);
     const target = await at(page, 1, 0.4, 0.3);
@@ -903,14 +903,25 @@ test.describe('document view', () => {
       for (let i = 1; i <= 8; i++) fire('pointermove', { x: from.x + ((target.x - from.x) * i) / 8, y: from.y + ((target.y - from.y) * i) / 8 }, grip);
       fire('pointerup', target, grip);
     }, { from, target });
-    await expect(docView(page).locator(`.pin[data-no="${no('MISSING_FK')}"]`)).toHaveCount(1);
+    const written = docView(page).locator(`.pin.written[data-no="${no('MISSING_FK')}"]`);
+    await expect(written).toHaveText(C.MISSING_FK.text);
+    await expect(written).toHaveCSS('color', 'rgb(224, 49, 49)');
+    // Centred on the drop point.
+    const box = (await written.boundingBox())!;
+    expect(Math.abs(box.x + box.width / 2 - target.x)).toBeLessThan(3);
+    expect(Math.abs(box.y + box.height / 2 - target.y)).toBeLessThan(3);
     await expect(page.locator('.bank-ghost')).toHaveCount(0);
     await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toEqual({});
     await expect.poll(() => marks()?.marks.length).toBe(1);
-    const pin = marks()!.marks[0] as { page: number; x: number; y: number };
+    const pin = marks()!.marks[0] as { page: number; x: number; y: number; written?: true };
     expect(pin.page).toBe(1);
     expect(pin.x).toBeCloseTo(0.4, 1);
     expect(pin.y).toBeCloseTo(0.3, 1);
+    expect(pin.written).toBe(true);
+    // Its text grows with the page, like ink.
+    const before = box.width;
+    await docView(page).locator('[data-k="zoom-in"]').click();
+    await expect.poll(async () => (await written.boundingBox())!.width).toBeGreaterThan(before * 1.1);
   });
 
   test('✎ and "עריכת הטבלה" open the comments table', async ({ page }, info) => {

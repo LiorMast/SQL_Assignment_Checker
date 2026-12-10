@@ -163,7 +163,8 @@ export function createDocView(deps: DocViewDeps): DocView {
       const hit = pages.pageAt(x, y);
       const s = store;
       if (!hit || !s) return;
-      void s.add({ id: newMarkId(), kind: 'pin', page: hit.page, x: round4(hit.x), y: round4(hit.y), no }, ensureFlag(no));
+      // A comment dropped from the bank is written on the page in red.
+      void s.add({ id: newMarkId(), kind: 'pin', page: hit.page, x: round4(hit.x), y: round4(hit.y), no, written: true }, ensureFlag(no));
     },
   });
   const groupsPanel = createGroupsPanel({
@@ -388,13 +389,18 @@ export function createDocView(deps: DocViewDeps): DocView {
     next.disabled = !n;
   }
 
+  /** A comment's text as the group shows it: its flag's (hand edits included), else its suggestion's, else the table's. */
+  function commentText(g: GroupView, no: number): string {
+    return g.r.flags.find((f) => f.no === no)?.text ?? g.suggestions.find((s) => s.no === no)?.text ?? model.view.comments.find((c) => c.no === no)?.text ?? '';
+  }
+
   function drawPins(): void {
     markUndo.disabled = !store?.canUndo();
     const g = group();
     if (!g || !info?.pdf) return;
     const marks: Mark[] = store?.marks ?? [];
     pages.setMarks(marks);
-    pages.setPins(pinsFor(g, info, marks));
+    pages.setPins(pinsFor(g, info, marks, (no) => commentText(g, no)));
   }
 
   // ---------- marking
@@ -485,7 +491,7 @@ export function createDocView(deps: DocViewDeps): DocView {
     if (!g) return;
     const flag = g.r.flags.find((f) => f.no === pin.no);
     const suggestion = g.suggestions.find((s) => s.no === pin.no);
-    const text = flag?.text ?? suggestion?.text ?? model.view.comments.find((c) => c.no === pin.no)?.text ?? '';
+    const text = commentText(g, pin.no);
     const act = (run: () => boolean) => () => {
       closeCard();
       after(run(), g.name);
@@ -515,7 +521,7 @@ export function createDocView(deps: DocViewDeps): DocView {
       ...body,
       // The pin's place only: the comment stays on the group.
       markId
-        ? el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'pin-delete', onclick: () => (closeCard(), void store?.remove(markId)) }, icon('trash'), 'מחיקת המיקום')
+        ? el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'pin-delete', onclick: () => (closeCard(), void store?.remove(markId)) }, icon('trash'), pin.written !== undefined ? 'מחיקת הכיתוב מהעמוד' : 'מחיקת המיקום')
         : null,
     );
     element.append(card);
