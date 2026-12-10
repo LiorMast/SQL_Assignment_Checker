@@ -260,8 +260,8 @@ a.view-link:hover { color: var(--accent); background: var(--accent-soft); }
 .total { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 15px; color: var(--muted); }
 .total b { color: var(--text); }
 .grade-edit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.grade-edit input { width: 76px; text-align: center; font-weight: 700; font-size: 17px; padding: 4px 6px; }
-.grade-edit input.manual { border-color: var(--edit); color: var(--edit); }
+.grade-edit input, .doc-grade input { width: 76px; text-align: center; font-weight: 700; font-size: 17px; padding: 4px 6px; }
+:is(.grade-edit, .doc-grade) input.manual { border-color: var(--edit); color: var(--edit); }
 .formula { font-size: 14px; }
 .group-actions { display: flex; gap: 6px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 10px; }
 .clean { margin: 0; color: var(--good); }
@@ -514,6 +514,11 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-title { display: flex; align-items: baseline; gap: 10px; flex: 1; min-width: 160px; font-weight: 600; }
 .doc-title .ids { color: var(--muted); font-weight: 400; font-size: 14px; }
 .doc-tools, .doc-zoom { display: flex; gap: 4px; align-items: center; }
+/* The group's "checked" box and grade field (doc/view.ts): in the collapsed full-screen toolbar too. */
+.doc-grade { display: flex; gap: 4px; align-items: center; }
+.doc-grade:empty { display: none; }
+.doc-grade .check { width: 44px; height: 44px; padding: 0; }
+.doc-grade input { width: 68px; min-height: 44px; }
 .doc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 12px; flex: 1; min-height: 0; }
 .doc-pages { overflow: auto; background: var(--sunken); border: 1px solid var(--line); border-radius: 12px; padding: 12px; overscroll-behavior: contain; }
 .doc-sheet { width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
@@ -605,12 +610,15 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-toolbar [data-k=doc-bar] svg { width: 18px; height: 18px; transform: rotate(180deg); }
 .doc-view.bar-collapsed [data-k=doc-bar] svg { transform: none; }
 .doc-view:fullscreen.bar-collapsed .bar-extra, .doc-view:fullscreen.bar-collapsed .bar-label,
-.doc-view:fullscreen.bar-collapsed .doc-title :is(.ids, .grade) { display: none !important; }
+.doc-view:fullscreen.bar-collapsed .doc-title .ids { display: none !important; }
 .doc-view:fullscreen.bar-collapsed .doc-toolbar { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 4px 6px; }
 .doc-view:fullscreen.bar-collapsed .doc-toolbar > * { flex: none; }
 .doc-view:fullscreen.bar-collapsed .doc-toolbar .btn { padding-inline: 8px; min-width: 40px; }
 .doc-view:fullscreen.bar-collapsed .doc-tools, .doc-view:fullscreen.bar-collapsed .doc-zoom { gap: 2px; }
 .doc-view:fullscreen.bar-collapsed .swatch { width: 28px; height: 28px; }
+.doc-view:fullscreen.bar-collapsed .doc-grade { gap: 2px; }
+.doc-view:fullscreen.bar-collapsed .doc-grade .check { width: 40px; height: 40px; }
+.doc-view:fullscreen.bar-collapsed .doc-grade input { width: 58px; min-height: 40px; }
 .doc-view:fullscreen.bar-collapsed .doc-title { flex: 1 1 0; min-width: 60px; overflow: hidden; white-space: nowrap; }
 .doc-view:fullscreen.bar-collapsed .doc-title .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pin {

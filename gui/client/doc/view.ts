@@ -8,7 +8,8 @@ import { api, ApiError } from '../api';
 import { isApp } from '../app-mode';
 import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
 import { followEnabled, followWaiting, setFollow, typingIn, type Followed } from '../focus';
-import { groupBody, type GroupBodyDeps } from '../grades/group-body';
+import { gradeInput, groupBody, type GroupBodyDeps } from '../grades/group-body';
+import { checkButton } from '../grades/group-tags';
 import type { GroupFilter } from '../grades/group-filter';
 import type { GroupView } from '../grades/model';
 import { MarksStore, newMarkId } from './marks-store';
@@ -111,6 +112,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   const prev = button('doc-prev', 'הקבוצה הקודמת', () => go('prev'), ['→', el('span', { class: 'bar-label' }, ' הקודמת')]);
   const next = button('doc-next', 'הקבוצה הבאה', () => go('next'), [el('span', { class: 'bar-label' }, 'הבאה '), '←']);
   const title = el('div', { class: 'doc-title' });
+  /** The group's "checked" box and grade field: kept in the collapsed full-screen toolbar too. */
+  let gradeBox: HTMLElement = el('div', { class: 'doc-grade' });
   const zoomOut = button('zoom-out', 'הקטנה', () => setZoom(zoomStep(zoom, -1)), ['−']);
   const zoomFit = button('zoom-fit', 'התאמה לרוחב', () => setZoom(1), ['100%']);
   const zoomIn = button('zoom-in', 'הגדלה', () => setZoom(zoomStep(zoom, 1)), ['+']);
@@ -146,7 +149,7 @@ export function createDocView(deps: DocViewDeps): DocView {
   const barToggle = button('doc-bar', '', () => toggleBar(), [icon('chevron')]);
   // What the collapsed full-screen toolbar leaves out: it keeps the tools, zoom, prev/next and the panel's toggle.
   for (const extra of [back, exportButton, tablet, followToggle, fullscreenButton]) extra?.classList.add('bar-extra');
-  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, followToggle, panelToggle, fullscreenButton, barToggle);
+  const toolbar = el('div', { class: 'doc-toolbar' }, back, prev, title, gradeBox, next, tools, el('div', { class: 'doc-zoom' }, zoomOut, zoomFit, zoomIn), exportButton, tablet, followToggle, panelToggle, fullscreenButton, barToggle);
   /** The group's panel, drawn again on each change; the side panel around it stays. */
   let groupBox: HTMLElement = el('div', { class: 'doc-group' });
   const bank = createBank({
@@ -372,9 +375,14 @@ export function createDocView(deps: DocViewDeps): DocView {
     const parts = [
       el('span', { class: 'name', dir: 'auto' }, g?.name ?? name ?? ''),
       g?.students.length ? el('span', { class: 'ids num' }, g.students.join(' · ')) : null,
-      g ? num(g.grade === undefined ? '–' : fmt(g.grade), 'grade') : null,
     ];
     title.replaceChildren(...parts.filter((p): p is HTMLSpanElement => p !== null));
+    const check = g ? checkButton(g, (on) => after(ops.setChecked(g.name, on), g.name)) : null;
+    if (check) check.dataset.k = 'bar-check';
+    // swap keeps the focus in the grade field across redraws (a change, another device).
+    const nextBox = el('div', { class: 'doc-grade' }, check, g ? gradeInput(g, { ops, after }, 'bar-grade') : null);
+    swap(gradeBox, nextBox);
+    gradeBox = nextBox;
     const { prev: p, next: n } = neighbours();
     prev.disabled = !p;
     next.disabled = !n;
@@ -594,7 +602,7 @@ export function createDocView(deps: DocViewDeps): DocView {
     follow(target) {
       closeCard();
       closePicker();
-      if (marking.busy() || typingIn(side)) return 'later';
+      if (marking.busy() || typingIn(element)) return 'later';
       if (target !== name) view.show(target);
       return true;
     },

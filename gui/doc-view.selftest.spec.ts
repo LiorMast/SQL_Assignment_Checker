@@ -198,6 +198,40 @@ test.describe('document view', () => {
     await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${OTHER}/doc$`));
     await expect.poll(() => edits()?.groups?.[SUB_ID]?.checked).toBe(true);
   });
+  test("the toolbar's grade field sets a grade by hand, and emptied follows the deductions again", async ({ page }, info) => {
+    const { server, edits, errors } = await setup(page, info);
+    await openDoc(page, server);
+    const field = docView(page).locator('.doc-toolbar [data-k="bar-grade"]');
+    await field.fill('77');
+    await field.press('Enter');
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.grade).toBe(77);
+    await expect(field).toHaveValue('77');
+    await expect(field).toHaveClass(/manual/);
+    await expect(docView(page).locator('.doc-side [data-k="grade"]')).toHaveValue('77');
+    await field.fill('');
+    await field.press('Enter');
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.grade).toBeUndefined();
+    await expect(field).not.toHaveClass(/manual/);
+    expect(errors).toEqual([]);
+  });
+
+  test("the toolbar's box marks the shown group as checked, and unmarks it", async ({ page }, info) => {
+    const { server, edits, errors } = await setup(page, info);
+    await openDoc(page, server);
+    const check = docView(page).locator('.doc-toolbar [data-k="bar-check"]');
+    await expect(check).toHaveAttribute('aria-pressed', 'false');
+    await check.click();
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.checked).toBe(true);
+    await expect(check).toHaveAttribute('aria-pressed', 'true');
+    await expect(docView(page).locator('.doc-side [data-k="check-next"]')).toHaveCount(0);
+    // The shown group stays.
+    await expect(page).toHaveURL(new RegExp(`#/ex/ex1/grades/${SUB_ID}/doc$`));
+    await check.click();
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.checked ?? false).toBe(false);
+    await expect(check).toHaveAttribute('aria-pressed', 'false');
+    expect(errors).toEqual([]);
+  });
+
   test('pin from the table adds the comment and the location', async ({ page }, info) => {
     const { server, edits, marks } = await setup(page, info);
     await openDoc(page, server);
@@ -806,7 +840,7 @@ test.describe('document view', () => {
     await bar.click();
     await expect(bar).toHaveAttribute('aria-expanded', 'false');
     for (const k of ['doc-back', 'export', 'doc-fullscreen']) await expect(docView(page).locator(`[data-k="${k}"]`)).toBeHidden();
-    for (const k of ['tool-pin', 'tool-pen', 'mark-undo', 'zoom-in', 'doc-prev', 'doc-next', 'doc-panel']) await expect(docView(page).locator(`[data-k="${k}"]`)).toBeVisible();
+    for (const k of ['tool-pin', 'tool-pen', 'mark-undo', 'zoom-in', 'doc-prev', 'doc-next', 'doc-panel', 'bar-check', 'bar-grade']) await expect(docView(page).locator(`[data-k="${k}"]`)).toBeVisible();
     // One row: the toolbar is no taller than one button and its padding.
     expect((await docView(page).locator('.doc-toolbar').boundingBox())!.height).toBeLessThan(64);
     // Still a working tool.

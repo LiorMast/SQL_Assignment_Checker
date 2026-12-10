@@ -300,7 +300,8 @@ function adder(g: GroupView, { model, ops, after }: GroupBodyDeps): HTMLElement 
   return wrap;
 }
 
-function gradeLine(g: GroupView, { ops, after }: GroupBodyDeps): HTMLElement {
+/** The group's grade field: empty follows the deductions, a number is a grade set by hand (outlined). */
+export function gradeInput(g: GroupView, { ops, after }: Pick<GroupBodyDeps, 'ops' | 'after'>, k = 'grade'): HTMLInputElement {
   const manual = g.r.manualGrade !== undefined;
   const { computed } = g;
   const input = el('input', {
@@ -309,7 +310,7 @@ function gradeLine(g: GroupView, { ops, after }: GroupBodyDeps): HTMLElement {
     min: '0',
     max: '100',
     step: 'any',
-    'data-k': 'grade',
+    'data-k': k,
     'aria-label': 'ציון',
     value: g.grade === undefined ? '' : fmt(g.grade),
     placeholder: g.r.graded ? fmt(computed) : '–',
@@ -324,6 +325,14 @@ function gradeLine(g: GroupView, { ops, after }: GroupBodyDeps): HTMLElement {
     // Typing the computed grade on a graded group means "follow the deductions".
     after(ops.setGrade(g.name, g.r.graded && !manual && value === computed ? undefined : value), g.name);
   });
+  return input;
+}
+
+function gradeLine(g: GroupView, deps: GroupBodyDeps): HTMLElement {
+  const { ops, after } = deps;
+  const manual = g.r.manualGrade !== undefined;
+  const { computed } = g;
+  const input = gradeInput(g, deps);
   return el(
     'div',
     { class: 'total' },
