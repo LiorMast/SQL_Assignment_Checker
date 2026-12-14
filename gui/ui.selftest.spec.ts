@@ -187,6 +187,22 @@ test.describe('grades tab', () => {
     expect(errors).toEqual([]);
   });
 
+  test("the comments table counts a comment's groups per course when there are several courses", async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const manifest = path.join(root, '.work/ex1/manifest.json');
+    const subs = JSON.parse(fs.readFileSync(manifest, 'utf8')) as { id: string }[];
+    fs.writeFileSync(manifest, JSON.stringify([...subs, { id: OTHER, source: 'Other_234561_assignsubmission_file', dept: 'B' }]));
+    writeResults(root, [...ex1Results(), { id: OTHER, graded: true, flags: [flag('DDL_ERRORS'), flag('MISSING_FK')], review: [] }]);
+    const server = await startServer(root);
+    await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
+    await page.click('#open-pool');
+    const ddl = page.locator(`#pool [data-k="cu-${no('DDL_ERRORS')}"] li`);
+    await expect(ddl).toHaveText(['A: 1', 'B: 1']);
+    await expect(page.locator(`#pool [data-k="cu-${no('MISSING_FK')}"] li`)).toHaveText(['A: 0', 'B: 1']);
+    // A comment no group has shows no counts.
+    await expect(page.locator(`#pool [data-k="cu-${no('DDL_TABLE_ORDER')}"]`)).toHaveCount(0);
+  });
+
   test('accept suggestion lowers the grade and survives reload', async ({ page }, info) => {
     const { root, errors, item, field } = await open(page, info);
     const isa = no('ERD_ISA');

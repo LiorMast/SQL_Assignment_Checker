@@ -1,6 +1,7 @@
 // The grades tab's comments-table dialog (ported from the standalone grades viewer): change a comment's text or points for
 // every group, add hand comments (numbered from 201), delete them, and list the groups that have a comment.
 import { pointsLabel, type Comment } from '../../../grader/comments';
+import { NO_COURSE } from '../../../grader/courses';
 import { el, fmt, icon, numberValue, plural, swap, toast } from '../dom';
 import type { GradesModel } from './model';
 
@@ -64,6 +65,15 @@ export function createPool({ model, changed, showGroups }: PoolOptions): Pool {
     ),
   );
 
+  /** How many of each course's groups have comment `no`, when the groups come from several courses (ללא קורס only when it has some). */
+  function courseUses(no: number): HTMLElement | null {
+    const { courses } = model.view;
+    if (!courses.length) return null;
+    const byCourse = model.view.courseUses.get(no);
+    const counts = courses.map((course) => [course, byCourse?.get(course) ?? 0] as const).filter(([course, n]) => n || course !== NO_COURSE);
+    return el('ul', { class: 'course-uses', 'data-k': `cu-${no}` }, counts.map(([course, n]) => el('li', {}, `${course}: `, el('span', { class: 'num' }, String(n)))));
+  }
+
   function row(c: Comment, base: Comment | undefined): HTMLTableRowElement {
     const edit = model.edits.comments?.[c.no];
     const isChanged = !base || edit?.text !== undefined || edit?.points !== undefined;
@@ -116,7 +126,10 @@ export function createPool({ model, changed, showGroups }: PoolOptions): Pool {
         'td',
         { class: 'uses' },
         uses
-          ? el('button', { class: 'btn small ghost', type: 'button', title: 'הצגת הקבוצות', onclick: () => showGroups(c.no) }, plural(uses, 'קבוצה אחת', 'קבוצות'))
+          ? [
+              el('button', { class: 'btn small ghost', type: 'button', title: 'הצגת הקבוצות', onclick: () => showGroups(c.no) }, plural(uses, 'קבוצה אחת', 'קבוצות')),
+              courseUses(c.no),
+            ]
           : el('span', { class: 'label' }, '—'),
       ),
       el(

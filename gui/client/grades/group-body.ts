@@ -328,6 +328,26 @@ export function gradeInput(g: GroupView, { ops, after }: Pick<GroupBodyDeps, 'op
   return input;
 }
 
+/**
+ * The grade field with arrows beside it that step the grade by one point (to whole numbers, within 0–100), from the
+ * grade shown. A step that lands on the computed grade of a graded group follows the deductions again.
+ */
+export function gradeStepper(g: GroupView, deps: Pick<GroupBodyDeps, 'ops' | 'after'>, k = 'grade'): HTMLElement {
+  const { ops, after } = deps;
+  const step = (dir: 1 | -1) => {
+    const from = g.grade ?? g.computed;
+    const value = Math.min(100, Math.max(0, dir > 0 ? Math.floor(from) + 1 : Math.ceil(from) - 1));
+    after(ops.setGrade(g.name, g.r.graded && value === g.computed ? undefined : value), g.name);
+  };
+  const arrow = (dir: 1 | -1) =>
+    el(
+      'button',
+      { class: `grade-step-btn ${dir > 0 ? 'up' : ''}`.trim(), type: 'button', 'data-k': `${k}-${dir > 0 ? 'up' : 'down'}`, 'aria-label': dir > 0 ? 'העלאת הציון' : 'הורדת הציון', onclick: () => step(dir) },
+      icon('chevron'),
+    );
+  return el('span', { class: 'grade-stepper' }, gradeInput(g, deps, k), el('span', { class: 'grade-steps' }, arrow(1), arrow(-1)));
+}
+
 function gradeLine(g: GroupView, deps: GroupBodyDeps): HTMLElement {
   const { ops, after } = deps;
   const manual = g.r.manualGrade !== undefined;

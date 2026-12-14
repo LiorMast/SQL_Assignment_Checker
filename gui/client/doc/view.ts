@@ -8,7 +8,7 @@ import { api, ApiError } from '../api';
 import { isApp } from '../app-mode';
 import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
 import { followEnabled, followWaiting, setFollow, typingIn, type Followed } from '../focus';
-import { gradeInput, groupBody, type GroupBodyDeps } from '../grades/group-body';
+import { gradeStepper, groupBody, type GroupBodyDeps } from '../grades/group-body';
 import { checkButton } from '../grades/group-tags';
 import { hasItems, itemActions } from '../grades/suggestions';
 import type { GroupFilter } from '../grades/group-filter';
@@ -427,7 +427,7 @@ export function createDocView(deps: DocViewDeps): DocView {
     const check = g ? checkButton(g, (on) => after(ops.setChecked(g.name, on), g.name)) : null;
     if (check) check.dataset.k = 'bar-check';
     // swap keeps the focus in the grade field across redraws (a change, another device).
-    const nextBox = el('div', { class: 'doc-grade' }, check, g ? gradeInput(g, { ops, after }, 'bar-grade') : null);
+    const nextBox = el('div', { class: 'doc-grade' }, check, g ? gradeStepper(g, { ops, after }, 'bar-grade') : null);
     swap(gradeBox, nextBox);
     gradeBox = nextBox;
     const { prev: p, next: n } = neighbours();

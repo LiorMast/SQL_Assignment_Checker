@@ -266,6 +266,16 @@ test.describe('grades model', () => {
     const flag = m.view.byName.get(SUB_ID)!.r.flags.find((f) => f.no === isa)!;
     expect([flag.text, flag.points]).toEqual(['נוסח חדש', 1]);
   });
+  test("a comment's uses are counted per course too", () => {
+    const b = base();
+    b.results.push({ id: 'b1', graded: true, flags: [flag('DDL_ERRORS')], review: [] }, { id: 'b2', graded: true, flags: [flag('DDL_ERRORS'), flag('MISSING_FK')], review: [] });
+    b.courses = { [SUB_ID]: 'מדעי המחשב', b1: 'הנדסת מחשבים', b2: 'הנדסת מחשבים' };
+    const m = new GradesModel(b, { version: 1 });
+    expect(m.view.uses.get(no('DDL_ERRORS'))).toBe(3);
+    expect(Object.fromEntries(m.view.courseUses.get(no('DDL_ERRORS'))!)).toEqual({ 'מדעי המחשב': 1, 'הנדסת מחשבים': 2 });
+    expect(Object.fromEntries(m.view.courseUses.get(no('MISSING_FK'))!)).toEqual({ 'הנדסת מחשבים': 1 });
+  });
+
   test('a comment already on the group is deducted once more, up to its max', () => {
     const m = new GradesModel(base(), { version: 1 });
     const ddl = no('DDL_ERRORS');

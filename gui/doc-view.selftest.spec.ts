@@ -270,6 +270,31 @@ test.describe('document view', () => {
     expect(errors).toEqual([]);
   });
 
+  test("the toolbar's grade arrows step the grade by one point, and back on the computed grade follow the deductions", async ({ page }, info) => {
+    const { server, edits, errors } = await setup(page, info);
+    await openDoc(page, server);
+    const field = docView(page).locator('.doc-toolbar [data-k="bar-grade"]');
+    const up = docView(page).locator('.doc-toolbar [data-k="bar-grade-up"]');
+    const down = docView(page).locator('.doc-toolbar [data-k="bar-grade-down"]');
+    const computed = Number(await field.getAttribute('placeholder'));
+    await down.click();
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.grade).toBe(computed - 1);
+    await expect(field).toHaveValue(String(computed - 1));
+    await expect(field).toHaveClass(/manual/);
+    await down.click();
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.grade).toBe(computed - 2);
+    await up.click();
+    await up.click();
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.grade).toBeUndefined();
+    await expect(field).not.toHaveClass(/manual/);
+    await field.fill('100');
+    await field.press('Enter');
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.grade).toBe(100);
+    await up.click();
+    await expect(field).toHaveValue('100');
+    expect(errors).toEqual([]);
+  });
+
   test("the toolbar's box marks the shown group as checked, and unmarks it", async ({ page }, info) => {
     const { server, edits, errors } = await setup(page, info);
     await openDoc(page, server);
@@ -934,7 +959,7 @@ test.describe('document view', () => {
     await bar.click();
     await expect(bar).toHaveAttribute('aria-expanded', 'false');
     for (const k of ['doc-back', 'export', 'doc-fullscreen']) await expect(docView(page).locator(`[data-k="${k}"]`)).toBeHidden();
-    for (const k of ['tool-pin', 'tool-pen', 'mark-undo', 'zoom-in', 'doc-prev', 'doc-next', 'doc-panel', 'bar-check', 'bar-grade']) await expect(docView(page).locator(`[data-k="${k}"]`)).toBeVisible();
+    for (const k of ['tool-pin', 'tool-pen', 'mark-undo', 'zoom-in', 'doc-prev', 'doc-next', 'doc-panel', 'bar-check', 'bar-grade', 'bar-grade-up', 'bar-grade-down']) await expect(docView(page).locator(`[data-k="${k}"]`)).toBeVisible();
     // One row: the toolbar is no taller than one button and its padding.
     expect((await docView(page).locator('.doc-toolbar').boundingBox())!.height).toBeLessThan(64);
     // Still a working tool.

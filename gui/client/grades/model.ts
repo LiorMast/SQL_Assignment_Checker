@@ -52,7 +52,10 @@ export interface GradesView {
   /** The courses to split the list by, a tab each (`courseList`): empty when the groups are from one department. */
   courses: string[];
   comments: Comment[];
+  /** By comment number: how many groups have it. */
   uses: Map<number, number>;
+  /** By comment number, then by course: how many of the course's groups have it. */
+  courseUses: Map<number, Map<string, number>>;
   byName: Map<string, GroupView>;
 }
 
@@ -122,8 +125,15 @@ export function buildView(base: GradesBase, edits: GradeEdits): GradesView {
     };
   });
   const uses = new Map<number, number>();
-  for (const g of groups) for (const f of g.r.flags) uses.set(f.no, (uses.get(f.no) ?? 0) + 1);
-  return { groups, courses: courseList(groups.map((g) => g.course)), comments: Object.values(applied.comments), uses, byName: new Map(groups.map((g) => [g.name, g])) };
+  const courseUses = new Map<number, Map<string, number>>();
+  for (const g of groups) {
+    for (const f of g.r.flags) {
+      uses.set(f.no, (uses.get(f.no) ?? 0) + 1);
+      const byCourse = courseUses.get(f.no) ?? courseUses.set(f.no, new Map()).get(f.no)!;
+      byCourse.set(g.course, (byCourse.get(g.course) ?? 0) + 1);
+    }
+  }
+  return { groups, courses: courseList(groups.map((g) => g.course)), comments: Object.values(applied.comments), uses, courseUses, byName: new Map(groups.map((g) => [g.name, g])) };
 }
 
 const groupEdits = (edits: GradeEdits, name: string): GroupEdits => ((edits.groups ??= {})[name] ??= {});
