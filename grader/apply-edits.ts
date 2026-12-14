@@ -1,4 +1,4 @@
-import { sectionOf, type Comment } from './comments';
+import { pointsFor, sectionOf, type Comment } from './comments';
 import type { Flag, StudentResult, Suggestion } from './types';
 
 /**
@@ -33,6 +33,12 @@ export interface GroupEdits {
   notes?: string[];
   /** By comment number: the grader's decision on an AI suggestion. */
   suggestions?: Record<string, 'accepted' | 'rejected'>;
+  /**
+   * By comment number, then by the index of the suggestion's place: the grader's decision on one item of a suggestion
+   * with several. A rejected item drops out of what accepting the suggestion gives; `suggestions` settles once every
+   * item is decided.
+   */
+  suggestionItems?: Record<string, Record<string, 'accepted' | 'rejected'>>;
   /** The grader marked the group as checked (a status: it changes nothing in the grade). */
   checked?: boolean;
 }
@@ -78,6 +84,17 @@ export function editsProblem(data: unknown): string | undefined {
         if (v !== 'accepted' && v !== 'rejected') return `${at}.suggestions.${no} must be "accepted" or "rejected"`;
       }
     }
+    if (g.suggestionItems !== undefined) {
+      if (!isObject(g.suggestionItems)) return `${at}.suggestionItems must be an object`;
+      for (const [no, items] of Object.entries(g.suggestionItems)) {
+        if (!/^\d+$/.test(no)) return `${at}.suggestionItems.${no}: the key must be a comment number`;
+        if (!isObject(items)) return `${at}.suggestionItems.${no} must be an object`;
+        for (const [item, v] of Object.entries(items)) {
+          if (!/^\d+$/.test(item)) return `${at}.suggestionItems.${no}.${item}: the key must be an item number`;
+          if (v !== 'accepted' && v !== 'rejected') return `${at}.suggestionItems.${no}.${item} must be "accepted" or "rejected"`;
+        }
+      }
+    }
     if (g.flags === undefined) continue;
     if (!isObject(g.flags)) return `${at}.flags must be an object`;
     for (const [no, f] of Object.entries(g.flags)) {
@@ -92,7 +109,7 @@ export function editsProblem(data: unknown): string | undefined {
 }
 
 const hasEdits = (g: GroupEdits | undefined) =>
-  !!g && (Object.keys(g.flags ?? {}).length > 0 || Object.keys(g.suggestions ?? {}).length > 0 || g.grade !== undefined || !!g.graded || !!g.dismissed?.length || !!g.notes?.length);
+  !!g && (Object.keys(g.flags ?? {}).length > 0 || Object.keys(g.suggestions ?? {}).length > 0 || Object.keys(g.suggestionItems ?? {}).length > 0 || g.grade !== undefined || !!g.graded || !!g.dismissed?.length || !!g.notes?.length);
 
 export interface AppliedEdits {
   /** The results with the hand edits; the automatic results are not changed. */
@@ -121,14 +138,39 @@ function editedComments(comments: Record<string, Comment>, edits: GradeEdits, wa
   return table;
 }
 
+/** The decision on each place of a suggestion: its own, else the whole suggestion's, else pending. Empty with no places. */
+export function itemStatuses(s: Pick<Suggestion, 'no' | 'places'>, g: GroupEdits | undefined): ('pending' | 'accepted' | 'rejected')[] {
+  return (s.places ?? []).map((_, i) => g?.suggestionItems?.[s.no]?.[i] ?? g?.suggestions?.[s.no] ?? 'pending');
+}
+
 /**
- * The flags an edit starts from: the automatic ones plus the AI suggestions the grader accepted (`decisions` is the
- * group's `suggestions` of the edits). An accepted suggestion is a flag like an automatic one.
+ * What accepting a suggestion gives, after its rejected items drop out: a per-unit comment counts the items kept, and
+ * the detail names them. With no rejected item (or no comment to count with), the suggestion as the AI gave it.
  */
-export function autoFlagsOf(r: Pick<StudentResult, 'flags' | 'suggestions'>, decisions: GroupEdits['suggestions']): Flag[] {
+function keptSuggestion<S extends Suggestion>(s: S, g: GroupEdits | undefined, comment: Comment | undefined): S {
+  const items = g?.suggestionItems?.[s.no];
+  const kept = (s.places ?? []).filter((_, i) => items?.[i] !== 'rejected');
+  // Nothing rejected, or everything (the suggestion is rejected): it shows as the AI gave it.
+  if (!kept.length || kept.length === (s.places?.length ?? 0)) return s;
+  const details = kept.map((p) => p.detail).filter(Boolean);
+  return {
+    ...s,
+    ...(comment?.perUnit ? { points: pointsFor(comment, kept.length) } : {}),
+    ...(details.length ? { detail: details.join('; ') } : {}),
+  };
+}
+
+/**
+ * The flags an edit starts from: the automatic ones plus the AI suggestions the grader accepted (in the group's edits
+ * `g`). An accepted suggestion is a flag like an automatic one, without the items the grader rejected (`comments`, the
+ * comments table, counts a per-unit comment's items).
+ */
+export function autoFlagsOf(r: Pick<StudentResult, 'flags' | 'suggestions'>, g: GroupEdits | undefined, comments?: Record<string, Comment>): Flag[] {
+  const table = Object.values(comments ?? {});
   const accepted = (r.suggestions ?? [])
-    .filter((s) => decisions?.[s.no] === 'accepted' && !r.flags.some((f) => f.no === s.no))
-    .map(({ evidence, page, reason, status, ...flag }): Flag => flag);
+    .filter((s) => g?.suggestions?.[s.no] === 'accepted' && !r.flags.some((f) => f.no === s.no))
+    .map((s) => keptSuggestion(s, g, table.find((c) => c.no === s.no)))
+    .map(({ evidence, page, places, reason, status, items, ...flag }): Flag => flag);
   return [...r.flags, ...accepted];
 }
 
@@ -162,9 +204,11 @@ export function applyEdits(results: StudentResult[], comments: Record<string, Co
     // Every suggestion shows what accepting it gives: the table's text and points, and the group's own values once accepted.
     const suggestions: Suggestion[] | undefined = r.suggestions?.map((s) => {
       const status = g?.suggestions?.[s.no] ?? 'pending';
-      return { ...s, ...appliedFlag(s, byNo.get(s.no), edits, status === 'accepted' ? g?.flags?.[s.no] : undefined), status };
+      const kept = keptSuggestion(s, g, byNo.get(s.no));
+      const items = itemStatuses(s, g);
+      return { ...kept, ...appliedFlag(kept, byNo.get(s.no), edits, status === 'accepted' ? g?.flags?.[s.no] : undefined), status, ...(items.length ? { items } : {}) };
     });
-    const automaticFlags = autoFlagsOf(r, g?.suggestions);
+    const automaticFlags = autoFlagsOf(r, g, comments);
     const flags: Flag[] = [];
     for (const flag of automaticFlags) {
       const edit = g?.flags?.[flag.no];

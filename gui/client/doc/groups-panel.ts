@@ -25,13 +25,13 @@ export interface GroupsPanel {
 export function createGroupsPanel(opts: GroupsPanelOptions): GroupsPanel {
   const count = el('p', { class: 'count', 'data-k': 'groups-count', 'aria-live': 'polite' });
   const list = el('ul', { class: 'groups-rows' });
-  const element = el('section', { class: 'groups-pane', 'aria-label': 'ההגשות' }, opts.filter.controls({ ids: false }), count, list);
+  const element = el('section', { class: 'groups-pane', 'aria-label': 'ההגשות' }, opts.filter.courseTabs(), opts.filter.controls({ ids: false }), count, list);
   /** The group the rows last showed as current: scrolled into view when it changes. */
   let shown: string | undefined;
 
   function render(): void {
     const groups = opts.filter.visible();
-    const total = opts.model.view.groups.length;
+    const total = opts.filter.inCourse().length;
     count.textContent = groups.length === total ? plural(total, 'קבוצה אחת', 'קבוצות') : `מוצגות ${groups.length} מתוך ${total} קבוצות`;
     const current = opts.current();
     list.replaceChildren(

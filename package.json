@@ -7,6 +7,7 @@
     "grade": "tsx grader/cli.ts",
     "report": "tsx grader/report.ts",
     "calibrate": "tsx grader/calibrate.ts",
+    "facts": "tsx grader/ai/facts.ts",
     "selftest": "playwright test --project=selftest",
     "gui": "tsx gui/server.ts",
     "db:up": "docker compose up -d --wait mssql",

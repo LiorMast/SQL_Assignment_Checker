@@ -63,8 +63,8 @@ export function renderGradesTab(root: HTMLElement, exercise: string, openGroup?:
   const offs = [
     onEvent('changed', (e) => {
       if (e.exercise !== exercise) return;
-      // A submission's marks: only the document view cares (never a reason to load the grades).
-      if (e.what === 'marks') return tab?.onChanged(e.what, e.id);
+      // A submission's marks, the document view's settings: only the document view cares (never a reason to load the grades).
+      if (e.what === 'marks' || e.what === 'doc-settings') return tab?.onChanged(e.what, e.id);
       if (tab) tab.onChanged(e.what);
       else if (loading) missed = true;
       else load(); // e.g. the first grading of this exercise just finished
@@ -116,7 +116,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   const count = el('span', { class: 'count', id: 'count', 'aria-live': 'polite' });
   let list = el('div', { class: 'list', id: 'list' });
   /** The list and its tools: hidden while the document view shows. */
-  const listArea = el('div', { class: 'list-area' }, stats, filter.controls({ ids: true }), el('div', { class: 'meta' }, count), list);
+  const listArea = el('div', { class: 'list-area' }, filter.courseTabs(), stats, filter.controls({ ids: true }), el('div', { class: 'meta' }, count), list);
   const viewToggle = el('button', { class: 'btn', type: 'button', id: 'view-toggle', onclick: () => setView(ui.view === 'doc' ? 'list' : 'doc') }, 'בדיקה על הקובץ');
 
   const after = (changed: boolean, name?: string) => {
@@ -212,6 +212,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     {
       redraw: () => {
         updateChrome();
+        filter.refresh();
         schedule();
       },
       newResults: (waiting) => (resultsBanner.hidden = !waiting),
@@ -223,7 +224,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
 
   function renderList(): void {
     const groups = filter.visible();
-    const total = model.view.groups.length;
+    const total = filter.inCourse().length;
     count.textContent = groups.length === total ? `${total} קבוצות` : `מוצגות ${groups.length} מתוך ${total} קבוצות`;
     itemNodes.clear();
     const nodes = groups.map((g, i) => {
@@ -247,8 +248,9 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     renderStats();
   }
 
+  /** The course shown's totals. */
   function renderStats(): void {
-    const groups = model.view.groups;
+    const groups = filter.inCourse();
     const graded = groups.filter((g) => g.grade !== undefined);
     const average = graded.length ? (graded.reduce((sum, g) => sum + g.grade!, 0) / graded.length).toFixed(1) : '–';
     const stat = (value: string | number, label: string) => el('div', { class: 'stat' }, el('b', { class: 'num' }, String(value)), el('span', {}, label));
@@ -370,7 +372,10 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     filter,
     flush: () => sync.flush(),
     close: () => setView('list'),
-    shown: (n) => announceFocus(exercise, n),
+    shown: (n) => {
+      filter.follow(n);
+      announceFocus(exercise, n);
+    },
   });
   listArea.after(doc.element);
   // The tablet app follows the PC's group (gui/client/focus.ts): shown in this tab, unless it is another exercise's,
@@ -388,6 +393,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
    * filter lists it, else the first one listed).
    */
   function setView(view: 'list' | 'doc', name?: string): void {
+    if (name) filter.follow(name);
     const listed = filter.visible().map((g) => g.name);
     const shown = (ui.view === 'doc' ? doc.current() : ui.openName) ?? undefined;
     const target = name ?? (shown && listed.includes(shown) ? shown : (listed[0] ?? shown));
@@ -539,7 +545,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     onChanged(what, id) {
       if (what === 'marks') {
         if (id) doc.onMarksChanged(id);
-      } else if (what === 'edits') sync.onRemoteEdits();
+      } else if (what === 'doc-settings') doc.onSettingsChanged();
+      else if (what === 'edits') sync.onRemoteEdits();
       else if (what === 'results') sync.onNewResults();
       else if (what === 'excel') void sync.reload(); // grades.xlsx opened or closed in Excel: the banner
     },

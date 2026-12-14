@@ -20,8 +20,8 @@ export interface JobSummary {
 
 /** What the server pushes to open pages over /api/events. */
 export type GuiEvent =
-  /** `id`: the submission, for 'marks' (a submission's marks or its tablet copy changed). */
-  | { type: 'changed'; what: 'results' | 'edits' | 'submissions' | 'excel' | 'marks'; exercise?: string; id?: string }
+  /** `id`: the submission, for 'marks' (a submission's marks or its tablet copy changed). 'doc-settings': gui/doc/settings.ts. */
+  | { type: 'changed'; what: 'results' | 'edits' | 'submissions' | 'excel' | 'marks' | 'doc-settings'; exercise?: string; id?: string }
   | { type: 'job'; job: JobSummary }
   /** The group the PC opened (gui/api/focus.ts): the tablet app follows it. */
   | { type: 'focus'; exercise: string; group: string }

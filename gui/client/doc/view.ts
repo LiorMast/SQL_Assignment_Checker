@@ -3,18 +3,20 @@
 // and the comment bank) or the groups (to open another one). Prev/next and the groups pane follow the list's filter
 // and sort. It shares the grades tab's model, saving and undo; the address follows with replaceState (not the router,
 // which would rebuild the tab).
-import { INK_COLORS, type DeviceState, type DocInfo, type Layer, type Mark } from '../../shared/doc';
+import { DEFAULT_DOC_SETTINGS, INK_COLORS, WRITTEN_SIZE, WRITTEN_SIZES, type DeviceState, type DocInfo, type DocSettings, type FactCheck, type Layer, type Mark } from '../../shared/doc';
 import { api, ApiError } from '../api';
 import { isApp } from '../app-mode';
 import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
 import { followEnabled, followWaiting, setFollow, typingIn, type Followed } from '../focus';
 import { gradeInput, groupBody, type GroupBodyDeps } from '../grades/group-body';
 import { checkButton } from '../grades/group-tags';
+import { hasItems, itemActions } from '../grades/suggestions';
 import type { GroupFilter } from '../grades/group-filter';
 import type { GroupView } from '../grades/model';
 import { MarksStore, newMarkId } from './marks-store';
 import { createPagesView, pinsFor, type PinView } from './pages';
 import { createBank } from './bank';
+import { createFactsPanel } from './facts-panel';
 import { createGroupsPanel } from './groups-panel';
 import { closePicker, openPicker } from './picker';
 import { attachTools, type Tool } from './tools';
@@ -44,6 +46,8 @@ export interface DocView {
   redraw(): void;
   /** A submission's marks changed (another device, or the tablet). */
   onMarksChanged(id: string): void;
+  /** The exercise's document settings changed (another device). */
+  onSettingsChanged(): void;
   /** The group shown, if any. */
   current(): string | undefined;
   dispose(): void;
@@ -83,6 +87,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   const pages = createPagesView();
   let name: string | undefined;
   let info: DocInfo | undefined;
+  /** The pins drawn last, for finding a fact's pin. */
+  let shownPins: PinView[] = [];
   /** The shown submission's marks; replaced on each load. */
   let store: MarksStore | undefined;
   let layer: Layer = 'main';
@@ -131,8 +137,13 @@ export function createDocView(deps: DocViewDeps): DocView {
   const swatches = INK_COLORS.map((c, i) =>
     el('button', { class: 'swatch', type: 'button', 'data-k': `color-${i}`, 'aria-label': `צבע ${COLOR_NAMES[i]}`, title: COLOR_NAMES[i], style: `--swatch: ${c}`, onclick: () => setColor(c) }),
   );
+  // One size for every comment written in red, on every device and in the export (the exercise's DocSettings).
+  let textSize: number = DEFAULT_DOC_SETTINGS.textSize;
+  const textSmaller = button('text-smaller', 'הקטנת הכיתוב האדום', () => stepTextSize(-1), ['א−']);
+  const textLarger = button('text-larger', 'הגדלת הכיתוב האדום', () => stepTextSize(1), ['א+']);
+  const textSizeBox = el('div', { class: 'doc-textsize', role: 'group', 'aria-label': 'גודל הכיתוב האדום' }, textSmaller, textLarger);
   const markUndo = button('mark-undo', 'ביטול הסימון האחרון', () => void store?.undo(), [icon('undo'), el('span', { class: 'bar-label' }, 'ביטול סימון')]);
-  const tools = el('div', { class: 'doc-tools' }, ...toolButtons, el('div', { class: 'swatches' }, ...swatches), markUndo);
+  const tools = el('div', { class: 'doc-tools' }, ...toolButtons, el('div', { class: 'swatches' }, ...swatches), textSizeBox, markUndo);
   const pushButton = button('tablet-push', 'שליחה לטאבלט', () => void tabletPush(), [icon('upload'), 'שליחה לטאבלט']);
   const pullButton = button('tablet-pull', 'משיכה מהטאבלט', () => void tabletPull(), [icon('download'), 'משיכה מהטאבלט']);
   const layerMain = button('layer-main', 'הקובץ המקורי', () => setLayer('main'), ['מקור']);
@@ -161,12 +172,17 @@ export function createDocView(deps: DocViewDeps): DocView {
     },
     dropAt: (no, x, y) => {
       const hit = pages.pageAt(x, y);
-      const s = store;
-      if (!hit || !s) return;
-      // A comment dropped from the bank is written on the page in red.
-      void s.add({ id: newMarkId(), kind: 'pin', page: hit.page, x: round4(hit.x), y: round4(hit.y), no, written: true }, ensureFlag(no));
+      if (hit) writeAt(no, hit);
+    },
+    onSelect: (no) => {
+      if (no === undefined) return;
+      setTool('pin');
+      // The bottom sheet covers the pages: it closes, for the tap on the page.
+      element.classList.remove('panel-open');
+      toast('הקישו על הדף כדי למקם את ההערה');
     },
   });
+  const factsPanel = createFactsPanel({ reveal: (f) => revealFact(f) });
   const groupsPanel = createGroupsPanel({
     model,
     filter: deps.filter,
@@ -194,7 +210,7 @@ export function createDocView(deps: DocViewDeps): DocView {
     { class: 'doc-side', 'aria-label': 'החלונית הצדדית' },
     strip,
     el('div', { class: 'side-tabs', role: 'tablist', 'aria-label': 'מה מוצג בחלונית' }, paneTabs),
-    el('div', { class: 'side-pane', id: 'doc-pane-comments', role: 'tabpanel', 'data-pane': 'comments' }, groupBox, bank.element),
+    el('div', { class: 'side-pane', id: 'doc-pane-comments', role: 'tabpanel', 'data-pane': 'comments' }, groupBox, factsPanel.element, bank.element),
     el('div', { class: 'side-pane', id: 'doc-pane-groups', role: 'tabpanel', 'data-pane': 'groups' }, groupsPanel.element),
   );
   const element = el('section', { class: 'doc-view', hidden: true, 'aria-label': 'בדיקה על הקובץ' }, toolbar, el('div', { class: 'doc-layout' }, pages.element, side));
@@ -241,9 +257,15 @@ export function createDocView(deps: DocViewDeps): DocView {
   const onFullscreen = () => fullscreenButton.setAttribute('aria-pressed', String(document.fullscreenElement === element));
   document.addEventListener('fullscreenchange', onFullscreen);
   onFullscreen();
+  // Esc unselects the bank's comment waiting to be placed.
+  const onSelectEscape = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && bank.selected() !== undefined) bank.select(undefined);
+  };
+  document.addEventListener('keydown', onSelectEscape);
 
   function setTool(t: Tool): void {
     tool = t;
+    if (t !== 'pin') bank.select(undefined);
     pages.element.dataset.tool = t;
     toolButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(TOOLS[i][0] === t)));
     swatches.forEach((s) => (s.hidden = t !== 'pen'));
@@ -254,6 +276,30 @@ export function createDocView(deps: DocViewDeps): DocView {
     followToggle?.setAttribute('aria-pressed', String(followEnabled()));
   }
   drawFollow();
+
+  /** Shows the written comments at `size`; the buttons stop at the ends of the steps. */
+  function drawTextSize(size: number): void {
+    textSize = size;
+    pages.setTextSize(size);
+    const percent = `${Math.round((size / WRITTEN_SIZE) * 100)}%`;
+    textSmaller.title = `הקטנת הכיתוב האדום (${percent})`;
+    textLarger.title = `הגדלת הכיתוב האדום (${percent})`;
+    textSmaller.disabled = size <= WRITTEN_SIZES[0];
+    textLarger.disabled = size >= WRITTEN_SIZES[WRITTEN_SIZES.length - 1];
+  }
+  /** The next step up (+1) or down (−1), saved for the exercise; a failed save goes back to the saved size. */
+  function stepTextSize(dir: 1 | -1): void {
+    const next = dir > 0 ? WRITTEN_SIZES.find((s) => s > textSize + 1e-6) : [...WRITTEN_SIZES].reverse().find((s) => s < textSize - 1e-6);
+    if (next === undefined) return;
+    drawTextSize(next);
+    api<DocSettings>('PUT', `/api/exercises/${encodeURIComponent(exercise)}/doc-settings`, { textSize: next }).catch((error: unknown) => {
+      toast(messageOf(error, 'שמירת גודל הכיתוב נכשלה'));
+      loadSettings();
+    });
+  }
+  function loadSettings(): void {
+    api<DocSettings>('GET', `/api/exercises/${encodeURIComponent(exercise)}/doc-settings`).then((s) => drawTextSize(s.textSize), () => {});
+  }
 
   function setColor(c: string): void {
     color = c;
@@ -400,7 +446,29 @@ export function createDocView(deps: DocViewDeps): DocView {
     if (!g || !info?.pdf) return;
     const marks: Mark[] = store?.marks ?? [];
     pages.setMarks(marks);
-    pages.setPins(pinsFor(g, info, marks, (no) => commentText(g, no)));
+    shownPins = pinsFor(g, info, marks, (no) => commentText(g, no));
+    pages.setPins(shownPins);
+  }
+
+  /** Scrolls the pages to a fact of the checklist: the pin about it, else its page; the pin then flashes. */
+  function revealFact(f: FactCheck): void {
+    const pin = shownPins.find((p) => p.facts?.includes(f.id));
+    const page = pin?.page ?? f.page;
+    const box = page ? pages.pageBox(page) : undefined;
+    if (!box) return;
+    // The bottom sheet covers the pages: it closes, as on choosing a group.
+    element.classList.remove('panel-open');
+    const host = pages.element.getBoundingClientRect();
+    const [x, y] = pin ? [box.left + pin.x * box.width, box.top + pin.y * box.height] : [host.left + host.width / 2, box.top];
+    pages.element.scrollBy({ left: x - host.left - host.width / 2, top: y - host.top - host.height / 3, behavior: 'smooth' });
+    if (!pin) return;
+    const button = [...pages.element.querySelectorAll('.pin')].find((b) => {
+      const shown = pages.pinOf(b);
+      return shown?.no === pin.no && shown.item === pin.item && shown.markId === pin.markId;
+    });
+    button?.classList.remove('flash');
+    void (button as HTMLElement | undefined)?.offsetWidth;
+    button?.classList.add('flash');
   }
 
   // ---------- marking
@@ -423,6 +491,11 @@ export function createDocView(deps: DocViewDeps): DocView {
     };
   }
 
+  /** A comment from the bank (dropped there, or selected and then tapped) is written on the page in red. */
+  function writeAt(no: number, at: { page: number; x: number; y: number }): void {
+    void store?.add({ id: newMarkId(), kind: 'pin', page: at.page, x: round4(at.x), y: round4(at.y), no, written: true }, ensureFlag(no));
+  }
+
   function pick(screen: DOMRect, allowNone: boolean, onPick: (s: MarksStore, no: number | undefined) => void): void {
     const g = group();
     const s = store;
@@ -441,10 +514,15 @@ export function createDocView(deps: DocViewDeps): DocView {
   const marking = attachTools(pages, {
     tool: () => tool,
     color: () => color,
-    onPinAt: (at, screen) =>
-      pick(screen, false, (s, no) => {
-        if (no !== undefined) void s.add({ id: newMarkId(), kind: 'pin', page: at.page, x: round4(at.x), y: round4(at.y), no }, ensureFlag(no));
-      }),
+    onPinAt: (at, screen) => {
+      const selected = bank.selected();
+      if (selected === undefined)
+        return pick(screen, false, (s, no) => {
+          if (no !== undefined) void s.add({ id: newMarkId(), kind: 'pin', page: at.page, x: round4(at.x), y: round4(at.y), no }, ensureFlag(no));
+        });
+      bank.select(undefined);
+      writeAt(selected, at);
+    },
     onBox: (box, screen) =>
       pick(screen, true, (s, no) => void s.add({ id: newMarkId(), kind: 'box', ...box, ...(no === undefined ? {} : { no }) }, no === undefined ? undefined : ensureFlag(no))),
     onInk: (ink) => void store?.add({ id: newMarkId(), kind: 'ink', ...ink }),
@@ -453,7 +531,7 @@ export function createDocView(deps: DocViewDeps): DocView {
       const stored = pin.markId ? store?.marks.find((m) => m.id === pin.markId) : undefined;
       // Only the place: the grade edits are never touched (an AI suggestion stays pending).
       if (stored?.kind === 'pin') void store?.update({ ...stored, ...to });
-      else void store?.add({ id: newMarkId(), kind: 'pin', ...to, no: pin.no });
+      else void store?.add({ id: newMarkId(), kind: 'pin', ...to, no: pin.no, ...(pin.item !== undefined ? { item: pin.item } : {}) });
     },
     onIdle: () => followWaiting(),
     zoom: () => zoom,
@@ -496,9 +574,17 @@ export function createDocView(deps: DocViewDeps): DocView {
       closeCard();
       after(run(), g.name);
     };
+    // The item this pin is about, when the comment has several (one of an AI suggestion's places).
+    const item = pin.label ? el('p', { class: 'sug-item', dir: 'auto' }, el('b', {}, pin.label)) : null;
+    // One item of a suggestion with several is decided alone too.
+    const itemRow =
+      suggestion && pin.item !== undefined && hasItems(suggestion)
+        ? el('div', { class: 'card-actions card-item' }, itemActions(g, suggestion, pin.item, ops, (did, n) => (closeCard(), after(did, n))))
+        : null;
     const body =
-      pin.state === 'pending' && suggestion
+      suggestion?.status === 'pending' && !flag
         ? [
+            item,
             suggestion.detail ? el('p', { class: 'sug-detail', dir: 'auto' }, suggestion.detail) : null,
             el('p', { class: 'sug-evidence', dir: 'auto' }, suggestion.evidence),
             el('p', { class: 'sug-reason', dir: 'auto' }, el('b', {}, 'הסיבה: '), suggestion.reason),
@@ -506,12 +592,13 @@ export function createDocView(deps: DocViewDeps): DocView {
               'div',
               { class: 'card-actions' },
               el('span', { class: 'num minus' }, `−${fmt(suggestion.points)}`),
-              el('button', { class: 'btn small primary', type: 'button', 'data-k': 'pin-accept', onclick: act(() => ops.acceptSuggestion(g.name, pin.no)) }, icon('check'), 'אישור'),
-              el('button', { class: 'btn small', type: 'button', 'data-k': 'pin-reject', onclick: act(() => ops.rejectSuggestion(g.name, pin.no)) }, 'דחייה'),
+              el('button', { class: 'btn small primary', type: 'button', 'data-k': 'pin-accept', onclick: act(() => ops.acceptSuggestion(g.name, pin.no)) }, icon('check'), hasItems(suggestion) ? 'אישור הכל' : 'אישור'),
+              el('button', { class: 'btn small', type: 'button', 'data-k': 'pin-reject', onclick: act(() => ops.rejectSuggestion(g.name, pin.no)) }, hasItems(suggestion) ? 'דחיית הכל' : 'דחייה'),
             ),
+            itemRow,
           ]
         : flag
-          ? [el('p', {}, el('span', { class: 'num minus' }, `−${fmt(flag.points)}`), flag.detail ? el('span', { dir: 'auto' }, ` · ${flag.detail}`) : null)]
+          ? [item, el('p', {}, el('span', { class: 'num minus' }, `−${fmt(flag.points)}`), flag.detail ? el('span', { dir: 'auto' }, ` · ${flag.detail}`) : null), itemRow]
           : [el('p', { class: 'label' }, 'ההערה כבר לא מופיעה בקבוצה')];
     const markId = pin.markId;
     card = el(
@@ -543,6 +630,9 @@ export function createDocView(deps: DocViewDeps): DocView {
     marking.stopFling();
     info = undefined;
     store = undefined;
+    shownPins = [];
+    bank.select(undefined);
+    factsPanel.render(undefined);
     closePicker();
     exportButton.disabled = pushButton.disabled = pullButton.disabled = true;
     drawLayers();
@@ -564,6 +654,7 @@ export function createDocView(deps: DocViewDeps): DocView {
         if (my !== seq) return;
         info = i;
         layer = i.layer;
+        factsPanel.render(i.facts);
         exportButton.disabled = pushButton.disabled = pullButton.disabled = !i.pdf;
         if (!i.pdf) pages.setMessage('אין קובץ PDF להגשה זו');
         else pages.setDoc(exercise, g.r.id, i, layer);
@@ -615,9 +706,11 @@ export function createDocView(deps: DocViewDeps): DocView {
     onMarksChanged(id) {
       if (group()?.r.id === id) void store?.reload();
     },
+    onSettingsChanged: () => loadSettings(),
     current: () => name,
     dispose() {
       document.removeEventListener('fullscreenchange', onFullscreen);
+      document.removeEventListener('keydown', onSelectEscape);
       if (document.fullscreenElement === element) void document.exitFullscreen().catch(() => {});
       seq++;
       store = undefined;
@@ -628,6 +721,8 @@ export function createDocView(deps: DocViewDeps): DocView {
   };
   setTool('pin');
   setColor(color);
+  drawTextSize(textSize);
+  loadSettings();
   setPane(localStorage.getItem(PANE_KEY) === 'groups' ? 'groups' : 'comments');
   drawBar();
   return view;

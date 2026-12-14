@@ -147,6 +147,47 @@ test.describe('excel import', () => {
     expect(before.groups[SUB_ID].flags[no('DDL_ERRORS')]).toBeNull();
   });
 
+  test('groups from two courses get a grades sheet each, and changes on either sheet are read', async () => {
+    const [CS, CE] = ['מדעי המחשב', 'הנדסת מחשבים'];
+    const file = path.join(test.info().outputPath(), 'courses.xlsx');
+    await writeWorkbook(file, ex, results(), undefined, { [SUB_ID]: CS, [OTHER]: CE, [THIRD]: CE });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(file);
+    const [ceName, csName] = [`${ex.sheetName} – ${CE}`, `${ex.sheetName} – ${CS}`];
+    expect(workbook.worksheets.map((s) => s.name)).toEqual([ceName, csName, 'פירוט', DATA_SHEET]);
+    const [ce, cs] = [workbook.getWorksheet(ceName)!, workbook.getWorksheet(csName)!];
+    expect([rowsOf(ce, OTHER).length, rowsOf(ce, THIRD).length, rowsOf(cs, SUB_ID).length]).toEqual([1, 1, 1]);
+    expect(() => rowsOf(ce, SUB_ID)).toThrow();
+    expect(() => rowsOf(cs, THIRD)).toThrow();
+    // Each sheet has the comments table.
+    const firstNo = Object.values(ex.comments)[0].no;
+    expect([ce, cs].map((s) => s.getRow(3).getCell(7).value)).toEqual([firstNo, firstNo]);
+    expect(isEmptyChanges(await readExcelChanges(file, ex, results()))).toBe(true);
+
+    // A comment on the second sheet, a grade on the first, and a table text changed on the second sheet only.
+    await editInExcel(file, (_sheet, wb) => {
+      dropDdlErrors(wb.getWorksheet(csName)!);
+      setCell(wb.getWorksheet(ceName)!, OTHER, 2, 77);
+      const table = wb.getWorksheet(csName)!;
+      for (let i = 3; i <= table.rowCount; i++) if (table.getRow(i).getCell(7).value === no('NO_PK')) table.getRow(i).getCell(8).value = 'נוסח מ-Excel';
+    });
+    const changes = await readExcelChanges(file, ex, results());
+    expect(changes.warnings).toEqual([]);
+    expect(changes.groups).toEqual([
+      { name: SUB_ID, removed: [no('DDL_ERRORS')], added: [] },
+      { name: OTHER, removed: [], added: [], grade: 77 },
+    ]);
+    expect(changes.comments).toEqual([{ no: no('NO_PK'), text: 'נוסח מ-Excel' }]);
+  });
+
+  test('groups from one course keep the single grades sheet', async () => {
+    const file = path.join(test.info().outputPath(), 'one-course.xlsx');
+    await writeWorkbook(file, ex, results(), undefined, { [SUB_ID]: 'A', [OTHER]: 'A', [THIRD]: 'A' });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(file);
+    expect(workbook.worksheets.map((s) => s.name)).toEqual([ex.sheetName, 'פירוט', DATA_SHEET]);
+  });
+
   test('trailing whitespace in a table text is not a change', async () => {
     const edits: GradeEdits = { version: 1, comments: { [no('NO_PK')]: { text: '  נוסח עם רווחים בקצוות  ' } } };
     const file = await workbookFile('spaces.xlsx', undefined, edits);

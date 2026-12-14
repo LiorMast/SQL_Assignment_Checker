@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadExtract, readSql } from '../../grader/ai/extract';
+import type { FactsSpec } from '../../grader/ai/facts';
 import { loadReview, readSameInputs, type ReviewFile, type ReviewSpec } from '../../grader/ai/review';
 import { writeFileAtomic } from '../../grader/files';
 import { firstLine } from '../../grader/grader';
@@ -11,7 +12,7 @@ import { isDml, splitStatements } from '../../grader/sql/split';
 import type { Submission } from '../../grader/types';
 import { DIALECT_NAMES, mapTables, type DdlRun } from './ddl-checks';
 import type { SubmissionSql } from '../pipelines';
-import { model } from './reference/model';
+import { model, type Rule } from './reference/model';
 
 /** .work/ex1/<id>/ddl-run.json; the AI review's classification and table map are added when grading. */
 export interface DdlRunFile extends Omit<DdlRun, 'classification' | 'tableMap'> {
@@ -72,11 +73,31 @@ const failedPrompt = (s: SandboxRun): string[] => [
   ...(s.transpiled ? [`An automatic translation from ${s.dialect ?? 'another dialect'} failed too (information only):`, '```sql', s.transpiled, '```'] : []),
 ];
 
-/** What the AI review is told about the DDL run: the tables it created, the entities no table name matched (the
- *  keys of its table map) and each failed statement with its error. */
+/** What the automatic DDL checks already decide (reference/model.ts), so that the AI never suggests a comment for it. */
+function autoChecksPrompt(): string[] {
+  const title = (name: string) => model.entities.find((e) => e.name === name)?.title ?? name;
+  const rule = (r: Rule) =>
+    r.kind === 'enum'
+      ? `${title(r.entity)}: ${r.title} (a list of values)`
+      : r.kind === 'range'
+        ? `${title(r.entity)}: ${r.title} (${r.min}–${r.max})`
+        : r.kind === 'compare'
+          ? `${title(r.entity)}: ${r.title}`
+          : `${title(r.entity)}: IDENTITY`;
+  return [
+    '## Checked automatically in the DDL: never suggest DDL_MISSING_CONSTRAINT for these',
+    `- A table for each of: ${model.entities.map((e) => e.title).join(', ')}; a primary key on every table.`,
+    `- Foreign keys: ${model.relationships.map((r) => `${title(r.child)} → ${title(r.parent)}`).join(', ')}.`,
+    ...model.rules.map((r) => `- ${rule(r)}.`),
+    '',
+  ];
+}
+
+/** What the AI review is told about the DDL run: what the automatic checks decide, the tables it created, the entities
+ *  no table name matched (the keys of its table map) and each failed statement with its error. */
 function reviewContext(sub: Submission): { prompt: string; inputs: string[] } {
   const run = loadDdlRun(sub.id);
-  const lines = ['## The DDL as it ran on SQL Server'];
+  const lines = [...autoChecksPrompt(), '## The DDL as it ran on SQL Server'];
   if (!run || run.error) lines.push('The DDL did not run. Leave tableMap and failedStatements empty.');
   else if (!run.statements.length) lines.push('No DDL was found to run. Leave tableMap and failedStatements empty.');
   else {
@@ -96,12 +117,20 @@ function reviewContext(sub: Submission): { prompt: string; inputs: string[] } {
   return { prompt: lines.join('\n'), inputs: run ? [ddlRunFile(sub.id)] : [] };
 }
 
-/** Ex1's part of the AI review: the brief and the staff's solution as references, and how the DDL ran. */
+/** The brief and the staff's solution (its document, converted to PDF, and its schema). */
+const REFERENCE_SOURCES: Record<string, string> = {
+  'brief.pdf': path.join(materialDir('ex1'), 'מטלה 1- סיפור מסגרת והנחיות (1).pdf'),
+  'solution.pdf': path.join(materialDir('ex1'), 'פתרון מטלה 1.doc'),
+  'schema.sql': path.join(materialDir('ex1'), 'reference', 'schema.sql'),
+};
+
+/** Ex1's fact sheet is built from the brief and the staff's solution. */
+export const facts: FactsSpec = { sources: REFERENCE_SOURCES };
+
+/** Ex1's part of the AI review: the fact sheet, the brief and the staff's solution as references, and how the DDL ran.
+ *  (facts.json's path is spelled out here: grader/ai/facts.ts imports the pipelines, so its helper isn't loaded yet.) */
 export const review: ReviewSpec = {
-  references: {
-    'brief.pdf': path.join(materialDir('ex1'), 'מטלה 1- סיפור מסגרת והנחיות (1).pdf'),
-    'schema.sql': path.join(materialDir('ex1'), 'reference', 'schema.sql'),
-  },
+  references: { 'facts.json': path.join(materialDir('ex1'), 'reference', 'facts.json'), ...REFERENCE_SOURCES },
   context: reviewContext,
 };
 

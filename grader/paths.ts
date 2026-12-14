@@ -49,4 +49,7 @@ export const annotationsDir = (exercise: string) => path.join(manualDir(exercise
 export const marksFile = (exercise: string, id: string) => path.join(annotationsDir(exercise), `${id}.json`);
 
 /** A submission's copy handwritten on the tablet: annotations/<id>.tablet.pdf. */
+/** The document view's settings of the exercise (gui/doc/settings.ts). */
+export const docSettingsFile = (exercise: string) => path.join(annotationsDir(exercise), 'settings.json');
+
 export const tabletCopyFile = (exercise: string, id: string) => path.join(annotationsDir(exercise), `${id}.tablet.pdf`);

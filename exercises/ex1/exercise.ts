@@ -86,8 +86,11 @@ export async function gradeEx1(s: Submission, g: Grader): Promise<void> {
   for (const note of review.reviewNotes) g.review(note);
   const comments: Record<string, Comment> = C;
   for (const { key, ...suggestion } of review.suggestions) {
+    // A comment counted per item counts its places, one per item; a review.json from before places has `times`.
+    const { places, times } = suggestion as { places?: unknown[]; times?: number };
+    const items = places?.length || times || 1;
     // review.json may come from another version of the comments table.
-    if (comments[key]?.by === 'ai') g.suggest(comments[key], suggestion);
+    if (comments[key]?.by === 'ai') g.suggest(comments[key], { ...suggestion, times: comments[key].perUnit ? items : undefined });
     else g.review(`הצעת AI להערה שאינה בטבלה (${key}) לא נלקחה בחשבון`);
   }
 }

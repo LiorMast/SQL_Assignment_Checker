@@ -1,14 +1,29 @@
 // The document view's pages: each page's image (rendered on the server), an SVG layer with the grader's ink and
 // boxes, and the comment pins on top. Positions are fractions of the page, so zooming only changes the sheet's width.
-import { boxSvg, inkSvg, WRITTEN_SIZE, type DocInfo, type DocPage, type Layer, type Mark } from '../../shared/doc';
+import { approvedSuggestion, boxSvg, computedPins, inkSvg, rejectedItem, type DocInfo, type DocPage, type Layer, type Mark, type PinMark } from '../../shared/doc';
 import { el } from '../dom';
 import type { GroupView } from '../grades/model';
 
 /**
  * A pin on the page: a comment's place. pending = an AI suggestion not decided yet; faded = its comment is no longer on
- * the group. written: the comment's text, shown written in red instead of the number (PinMark.written).
+ * the group. written: the comment's text, shown written in red instead of the number (PinMark.written, or the place of
+ * an approved AI suggestion).
  */
-export interface PinView { no: number; page: number; x: number; y: number; state: 'pending' | 'flag' | 'faded'; markId?: string; written?: string }
+export interface PinView {
+  no: number;
+  page: number;
+  x: number;
+  y: number;
+  state: 'pending' | 'flag' | 'faded';
+  markId?: string;
+  written?: string;
+  /** The computed place's item (Anchor.item), kept on the pin when it is dragged. */
+  item?: number;
+  /** The item, when the comment has several (an AI suggestion's place). */
+  label?: string;
+  /** The fact sheet's facts the pin is about. */
+  facts?: string[];
+}
 
 export interface PagesView {
   /** The scroll container. */
@@ -18,6 +33,8 @@ export interface PagesView {
   setMessage(text: string): void;
   setPins(pins: PinView[]): void;
   setMarks(marks: Mark[]): void;
+  /** The written comments' font size, a fraction of the page's width (DocSettings.textSize). */
+  setTextSize(size: number): void;
   /**
    * Zooms the sheet to `z` (1 = it fits the container's width), keeping the point under (clientX, clientY) where it
    * is. Past SHARP_FROM the pages switch to their sharper images once the zoom has settled.
@@ -43,22 +60,45 @@ export interface PagesView {
   onPinTap?: (pin: PinView, at: DOMRect) => void;
 }
 
-/** The pins to show: the stored pins, plus the computed place of each current comment and pending AI suggestion without one. Rejected suggestions show none. */
+/**
+ * The pins to show: the stored pins, plus the computed place of each current comment and pending AI suggestion without
+ * one. Rejected suggestions show none, and neither do the rejected items of a suggestion; an accepted item of one still
+ * pending shows as a comment. An approved suggestion's places are written in red.
+ */
 export function pinsFor(g: GroupView, info: DocInfo, marks: Mark[], textOf: (no: number) => string): PinView[] {
   const flags = new Set(g.r.flags.map((f) => f.no));
-  const pending = new Set(g.suggestions.filter((s) => s.status === 'pending').map((s) => s.no));
-  const stateOf = (no: number): PinView['state'] | undefined => (flags.has(no) ? 'flag' : pending.has(no) ? 'pending' : undefined);
+  const pending = new Map(g.suggestions.filter((s) => s.status === 'pending').map((s) => [s.no, s]));
+  const stateOf = (no: number, item?: number): PinView['state'] | undefined => {
+    if (rejectedItem(g.suggestions, no, item)) return undefined;
+    if (flags.has(no)) return 'flag';
+    const s = pending.get(no);
+    if (!s) return undefined;
+    return item !== undefined && s.items?.[item] === 'accepted' ? 'flag' : 'pending';
+  };
   const pins: PinView[] = [];
-  const placed = new Set<number>();
-  for (const m of marks) {
-    if (m.kind !== 'pin') continue;
-    placed.add(m.no);
-    pins.push({ no: m.no, page: m.page, x: m.x, y: m.y, state: stateOf(m.no) ?? 'faded', markId: m.id, ...(m.written ? { written: textOf(m.no) } : {}) });
+  const stored = marks.filter((m): m is PinMark => m.kind === 'pin');
+  // A pin dragged from a computed place keeps that place's label and facts.
+  const anchorOf = (m: PinMark) => (m.item === undefined ? undefined : info.anchors[m.no]?.find((a) => a.item === m.item));
+  for (const m of stored) {
+    const a = anchorOf(m);
+    const state = stateOf(m.no, m.item) ?? 'faded';
+    pins.push({
+      no: m.no,
+      page: m.page,
+      x: m.x,
+      y: m.y,
+      state,
+      markId: m.id,
+      ...(m.written || (state === 'flag' && approvedSuggestion(g.suggestions, m.no, m.item)) ? { written: textOf(m.no) } : {}),
+      ...(m.item !== undefined ? { item: m.item } : {}),
+      ...(a?.label ? { label: a.label } : {}),
+      ...(a?.facts ? { facts: a.facts } : {}),
+    });
   }
-  for (const [key, a] of Object.entries(info.anchors)) {
-    const no = Number(key);
-    const state = stateOf(no);
-    if (state && !placed.has(no)) pins.push({ no, page: a.page, x: a.x, y: a.y, state });
+  for (const a of computedPins(info.anchors, stored, (no, item) => stateOf(no, item) !== undefined)) {
+    const state = stateOf(a.no, a.item)!;
+    const written = state === 'flag' && approvedSuggestion(g.suggestions, a.no, a.item);
+    pins.push({ no: a.no, page: a.page, x: a.x, y: a.y, state, item: a.item, ...(written ? { written: textOf(a.no) } : {}), ...(a.label ? { label: a.label } : {}), ...(a.facts ? { facts: a.facts } : {}) });
   }
   return pins;
 }
@@ -114,6 +154,9 @@ export function createPagesView(): PagesView {
       pageNodes = [];
       sheet.replaceChildren(el('p', { class: 'placeholder doc-message' }, text));
     },
+    setTextSize(size) {
+      sheet.style.setProperty('--written-size', String(size));
+    },
     setMarks(marks) {
       shown = marks;
       for (const p of pageNodes) {
@@ -139,8 +182,8 @@ export function createPagesView(): PagesView {
                   type: 'button',
                   'data-no': String(pin.no),
                   ...(pin.markId ? { 'data-mark': pin.markId } : {}),
-                  // A written comment's size follows the page's width (cqw of .doc-pins), as in the exported PDF.
-                  style: `left: ${pin.x * 100}%; top: ${pin.y * 100}%${written ? `; font-size: ${WRITTEN_SIZE * 100}cqw` : ''}`,
+                  // A written comment's size follows the page's width (--written-size, in cqw of .doc-pins), as in the export.
+                  style: `left: ${pin.x * 100}%; top: ${pin.y * 100}%`,
                   'aria-label': `הערה ${pin.no}${pin.state === 'pending' ? ' (הצעת AI)' : ''}`,
                   ...(written ? { dir: 'auto' } : {}),
                 },

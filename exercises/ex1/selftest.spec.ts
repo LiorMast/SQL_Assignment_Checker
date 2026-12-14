@@ -468,7 +468,7 @@ test('mapTables: names after normalising (tbl, t_, _, plural, Hebrew), then the 
 });
 
 /** review.json of an AI review that found nothing. */
-const emptyReview = (over: object = {}) => ({ ai: true, suggestions: [], tableMap: {}, failedStatements: [], reviewNotes: [], ...over });
+const emptyReview = (over: object = {}) => ({ ai: true, suggestions: [], checklist: [], tableMap: {}, failedStatements: [], reviewNotes: [], ...over });
 
 /** Grades the manifest under `root` with the ex1 Playwright project (as `npm run grade` does); results by submission ID. */
 function gradeIn(root: string, count: number): Map<string, StudentResult> {
@@ -603,8 +603,15 @@ const extractAnswer = (name: string, ddl: string): FakeResponse => ({
     answers: [{ key: 'ddl', sql: ddl, page: 3 }],
   },
 });
-const reviewAnswer = (over: object = {}): FakeResponse => ({ output: { suggestions: [], tableMap: {}, failedStatements: [], reviewNotes: [], ...over } });
-const suggestion = (key: string, times?: number) => ({ key, ...(times ? { times } : {}), detail: `פירוט ${key}`, evidence: `עמ' 2: ראיה ל-${key}`, page: 2, reason: `נימוק ${key}` });
+const reviewAnswer = (over: object = {}): FakeResponse => ({ output: { suggestions: [], checklist: [], tableMap: {}, failedStatements: [], reviewNotes: [], ...over } });
+/** A suggestion with `items` places on page 2. */
+const suggestion = (key: string, items = 1) => ({
+  key,
+  detail: `פירוט ${key}`,
+  evidence: `עמ' 2: ראיה ל-${key}`,
+  reason: `נימוק ${key}`,
+  places: Array.from({ length: items }, (_, i) => ({ page: 2, x: 0.1 * (i + 1), y: 0.5, detail: `פריט ${i + 1}`, facts: [] })),
+});
 
 /**
  * A temp data root with Ex1 submissions as `prepare` leaves them (main.pdf, pages.json with the DDL on page 3, the
@@ -724,7 +731,9 @@ test.describe('AI review through the pipeline (fake claude)', () => {
       ['ERD_ISA', 4],
       ['NF_KEYS_NOT_MARKED', 5],
     ]);
-    expect(r.suggestions!.every((x) => x.status === undefined && x.evidence.startsWith("עמ' 2") && x.reason && x.page === 2)).toBe(true);
+    expect(r.suggestions!.every((x) => x.status === undefined && x.evidence.startsWith("עמ' 2") && x.reason && x.places?.every((p) => p.page === 2))).toBe(true);
+    // The same key twice: its places are added up, one per item.
+    expect(r.suggestions![0].places?.map((p) => p.x)).toEqual([0.1, 0.2, 0.1, 0.2]);
     expect(gradeOf(r)).toBe(100);
     expect(r.review).toEqual(['הערה לבודק']);
   });
@@ -780,13 +789,13 @@ test.describe('AI review through the pipeline (fake claude)', () => {
     expect(r.review).toContain(AI_REVIEW_UNAVAILABLE);
   });
 
-  test('the review reads only the work dir and a reference folder with the brief and the schema', () => {
+  test('the review reads only the work dir and a reference folder with the fact sheet, the brief and the solution', () => {
     const [call] = s.starts('review', FAILED);
     const dirs = call.args.slice(call.args.indexOf('--add-dir') + 1, call.args.indexOf('--no-session-persistence'));
     const reference = path.join(s.root, '.cache', 'ai', 'ex1', 'reference');
     expect(dirs).toEqual([s.work(FAILED), reference]);
     expect(fs.readdirSync(reference)).toContain('schema.sql');
-    expect(fs.readdirSync(reference).every((f) => ['brief.pdf', 'schema.sql'].includes(f))).toBe(true);
+    expect(fs.readdirSync(reference).every((f) => ['facts.json', 'brief.pdf', 'solution.pdf', 'schema.sql'].includes(f))).toBe(true);
     expect(fs.readFileSync(path.join(reference, 'schema.sql'), 'utf8')).toBe(SCHEMA);
     // The prompt holds the allowed keys and the failed statement with its error, not the keys of the automatic checks.
     const prompt = call.args[call.args.indexOf('-p') + 1];
@@ -814,7 +823,8 @@ test('a missing reference file: the review runs without it and its review.json s
     const id = '900302';
     s.submission(id, SCHEMA, reviewAnswer());
     s.save();
-    // Only reviewAll runs, with the brief's path pointing nowhere.
+    // Only reviewAll runs, with the brief's path pointing nowhere and the schema as its only other reference (the
+    // other references are course material, which a checkout may not have).
     const pipelines = req('exercises/pipelines.ts');
     execFileSync(
       process.execPath,
@@ -822,7 +832,7 @@ test('a missing reference file: the review runs without it and its review.json s
         '--import',
         'tsx',
         '-e',
-        `(async()=>{const r=${pipelines}.pipelines.ex1.review;r.references={...r.references,'brief.pdf':'/nonexistent/brief.pdf'};` +
+        `(async()=>{const r=${pipelines}.pipelines.ex1.review;r.references={'brief.pdf':'/nonexistent/brief.pdf','schema.sql':r.references['schema.sql']};` +
           `await ${req('grader/ai/review.ts')}.reviewAll('ex1',${req('grader/manifest.ts')}.loadManifest('ex1'),{});})().catch((e)=>{console.error(e);process.exit(1)})`,
       ],
       { env: s.env, encoding: 'utf8' },

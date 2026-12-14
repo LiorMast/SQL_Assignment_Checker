@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { boxSvg, inkSvg, markProblem, type InkMark, type MarksFile, type PinMark } from '../shared/doc';
+import { boxSvg, computedPins, inkSvg, markProblem, type InkMark, type MarksFile, type PinMark } from '../shared/doc';
 import { runInDataRoot } from '../test-fixtures';
 
 const pin = (id: string, x = 0.2): PinMark => ({ id, kind: 'pin', page: 1, x, y: 0.3, no: 4 });
@@ -107,6 +107,19 @@ test.describe('marks', () => {
     const { no: _, ...noNumber } = pin('aaaaaaaa');
     expect(markProblem(noNumber)).toEqual(expect.any(String));
     expect(markProblem(null)).toEqual(expect.any(String));
+    // item: the computed place a dragged pin replaces.
+    expect(markProblem({ ...pin('aaaaaaaa'), item: 2 })).toBeUndefined();
+    expect(markProblem({ ...pin('aaaaaaaa'), item: -1 })).toEqual(expect.any(String));
+    expect(markProblem({ ...pin('aaaaaaaa'), item: 1.5 })).toEqual(expect.any(String));
+  });
+
+  test('computedPins: a stored pin with an item replaces that item, one without replaces them all', () => {
+    const anchors = { 1: [0, 1, 2].map((item) => ({ page: 1, x: 0.1, y: 0.1 * item, found: false, item })), 2: [{ page: 2, x: 0.5, y: 0.5, found: true, item: 0 }] };
+    const items = (stored: PinMark[], show = (_: number) => true) => computedPins(anchors, stored, show).map((a) => `${a.no}.${a.item}`);
+    expect(items([])).toEqual(['1.0', '1.1', '1.2', '2.0']);
+    expect(items([{ ...pin('aaaaaaaa'), no: 1, item: 1 }])).toEqual(['1.0', '1.2', '2.0']);
+    expect(items([{ ...pin('aaaaaaaa'), no: 1 }])).toEqual(['2.0']);
+    expect(items([], (no) => no === 2)).toEqual(['2.0']);
   });
 
   test('inkSvg scales and widens with pressure', () => {

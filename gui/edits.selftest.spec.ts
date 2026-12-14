@@ -54,6 +54,7 @@ test.describe('grades model', () => {
     comments: exercises.ex1.comments,
     results: ex1Results(),
     stale: [],
+    courses: {},
   });
   const grade = (m: GradesModel) => m.view.byName.get(SUB_ID)!.grade;
 
@@ -181,6 +182,79 @@ test.describe('grades model', () => {
     expect(m.edits.groups![SUB_ID]).toEqual({ suggestions: { [isa]: 'rejected' } });
     m.ops.acceptSuggestion(SUB_ID, isa);
     expect(grade(m)).toBe(100 - C.DDL_ERRORS.points - C.ERD_ISA.points);
+  });
+
+  test.describe('a suggestion with several items', () => {
+    const entity = no('ERD_MISSING_ENTITY');
+    const isa = no('ERD_ISA');
+    const place = (detail: string) => ({ page: 1, x: 0.5, y: 0.5, detail });
+    /** Three missing entities (4 points each) and an ISA comment (4 points, not per item) on two places. */
+    const withItems = (): GradesBase => {
+      const b = base();
+      const [s1, s2] = b.results[0].suggestions!;
+      Object.assign(s1, { points: 12, places: [place('חסרה הישות א'), place('חסרה הישות ב'), place('חסרה הישות ג')] });
+      Object.assign(s2, { places: [place('אין חץ'), place('אין תת-ישויות')] });
+      return b;
+    };
+    const view = (m: GradesModel) => m.view.byName.get(SUB_ID)!;
+    const flagOf = (m: GradesModel, n: number) => view(m).r.flags.find((f) => f.no === n);
+    const statusOf = (m: GradesModel, n: number) => view(m).suggestions.find((s) => s.no === n)!;
+
+    test('each item is decided alone; the suggestion settles with the last, counting the items kept', () => {
+      const m = new GradesModel(withItems(), { version: 1 });
+      expect(m.ops.decideItem(SUB_ID, entity, 0, 'accepted')).toBe(true);
+      expect(m.ops.decideItem(SUB_ID, entity, 1, 'rejected')).toBe(true);
+      // Still pending: nothing is deducted yet, and the suggestion shows what accepting the rest gives.
+      expect(statusOf(m, entity).status).toBe('pending');
+      expect(statusOf(m, entity).items).toEqual(['accepted', 'rejected', 'pending']);
+      expect(statusOf(m, entity).points).toBe(8);
+      expect(flagOf(m, entity)).toBeUndefined();
+      expect(view(m).aiPending).toBe(2);
+
+      expect(m.ops.decideItem(SUB_ID, entity, 2, 'accepted')).toBe(true);
+      expect(statusOf(m, entity).status).toBe('accepted');
+      expect([flagOf(m, entity)?.points, flagOf(m, entity)?.detail]).toEqual([8, 'חסרה הישות א; חסרה הישות ג']);
+      expect(m.edits.groups![SUB_ID]).toEqual({ suggestions: { [entity]: 'accepted' }, suggestionItems: { [entity]: { 0: 'accepted', 1: 'rejected', 2: 'accepted' } } });
+
+      // Undoing one item puts the suggestion back to pending.
+      expect(m.ops.decideItem(SUB_ID, entity, 2, undefined)).toBe(true);
+      expect(statusOf(m, entity).status).toBe('pending');
+      expect(flagOf(m, entity)).toBeUndefined();
+      // An item the suggestion has not: no change.
+      expect(m.ops.decideItem(SUB_ID, entity, 5, 'accepted')).toBe(false);
+    });
+
+    test('every item rejected rejects the suggestion; a fixed-points comment keeps its points', () => {
+      const m = new GradesModel(withItems(), { version: 1 });
+      m.ops.decideItem(SUB_ID, isa, 0, 'rejected');
+      m.ops.decideItem(SUB_ID, isa, 1, 'rejected');
+      expect(statusOf(m, isa).status).toBe('rejected');
+      m.ops.decideItem(SUB_ID, isa, 1, 'accepted');
+      expect(statusOf(m, isa).status).toBe('accepted');
+      expect([flagOf(m, isa)?.points, flagOf(m, isa)?.detail]).toEqual([C.ERD_ISA.points, 'אין תת-ישויות']);
+    });
+
+    test('accepting the whole suggestion keeps the items rejected; rejecting and resetting decide them all', () => {
+      const m = new GradesModel(withItems(), { version: 1 });
+      m.ops.decideItem(SUB_ID, entity, 1, 'rejected');
+      m.ops.acceptSuggestion(SUB_ID, entity);
+      expect(statusOf(m, entity).items).toEqual(['accepted', 'rejected', 'accepted']);
+      expect(flagOf(m, entity)?.points).toBe(8);
+      m.ops.rejectSuggestion(SUB_ID, entity);
+      expect(m.edits.groups![SUB_ID]).toEqual({ suggestions: { [entity]: 'rejected' } });
+      expect(statusOf(m, entity).items).toEqual(['rejected', 'rejected', 'rejected']);
+      m.ops.resetSuggestion(SUB_ID, entity);
+      expect(m.edits.groups?.[SUB_ID]).toBeUndefined();
+    });
+
+    test('rejecting one item of a suggestion accepted as a whole keeps the others accepted', () => {
+      const m = new GradesModel(withItems(), { version: 1 });
+      m.ops.acceptSuggestion(SUB_ID, entity);
+      expect(flagOf(m, entity)?.points).toBe(12);
+      m.ops.decideItem(SUB_ID, entity, 0, 'rejected');
+      expect(statusOf(m, entity).status).toBe('accepted');
+      expect(flagOf(m, entity)?.points).toBe(8);
+    });
   });
 
   test('a table-wide change of a comment reaches its accepted suggestion', () => {

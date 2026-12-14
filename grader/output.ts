@@ -6,7 +6,9 @@ import { pointsLabel, type Comment } from './comments';
 import { gradeOf, feedbackText } from './grade';
 import { applyEdits, loadEdits, type AppliedEdits, type GradeEdits } from './edits';
 import { writeFileAtomic, sha256 } from './files';
-import { DATA_SHEET, readExcelChanges } from './excel-import';
+import { courseList, courseOf, coursesOf } from './courses';
+import { courseSheetName, DATA_SHEET, readExcelChanges } from './excel-import';
+import { loadManifest } from './manifest';
 import { isEmptyChanges } from './sheet-changes';
 import type { StudentResult } from './types';
 
@@ -36,6 +38,7 @@ export async function writeGradesWorkbook(
   automatic: StudentResult[],
   edits: GradeEdits | undefined,
   overwriteExcel: boolean,
+  courses: Record<string, string> = {},
 ): Promise<{ written: boolean; reason?: 'open' | 'changed' }> {
   const file = path.join(dir, 'grades.xlsx');
   const hashFile = path.join(dir, GRADES_HASH_FILE);
@@ -48,7 +51,7 @@ export async function writeGradesWorkbook(
       }
     }
   }
-  const buffer = await workbookBuffer(exercise, automatic, edits);
+  const buffer = await workbookBuffer(exercise, automatic, edits, courses);
   writeFileAtomic(file, buffer);
   writeFileAtomic(hashFile, sha256(buffer));
   return { written: true };
@@ -76,7 +79,8 @@ export async function writeOutputs(
   for (const r of applied.results) await attempt(`feedback/${r.id}.txt`, () => writeFileAtomic(path.join(dir, 'feedback', `${r.id}.txt`), feedback(edited, r)));
   let excelBlocked: OutputReport['excelBlocked'];
   await attempt('grades.xlsx', async () => {
-    excelBlocked = (await writeGradesWorkbook(dir, exercise, results, edits, options.overwriteExcel ?? false)).reason;
+    const courses = coursesOf(loadManifest(exercise.key));
+    excelBlocked = (await writeGradesWorkbook(dir, exercise, results, edits, options.overwriteExcel ?? false, courses)).reason;
   });
   await attempt('summary.html', () => writeFileAtomic(path.join(dir, 'summary.html'), summaryHtml(edited, applied.results)));
   return { ...applied, failed, ...(excelBlocked ? { excelBlocked } : {}) };
@@ -128,17 +132,19 @@ export { DATA_SHEET };
 const CHUNK = 30000;
 
 /**
- * Same layout as the course's grades workbook: students in A–D, comments table in G–I, with the
- * hand edits applied. A hidden sheet (DATA_SHEET) holds the automatic results, the comments table and the
- * edits it was written from, the merge base for detecting changes made in Excel; keep writing it.
+ * Same layout as the course's grades workbook (a grades sheet per course when there are several, by `courses`):
+ * students in A–E, comments table in G–I, with the hand edits applied. A hidden sheet (DATA_SHEET) holds the automatic
+ * results, the comments table and the edits it was written from, the merge base for detecting changes made in Excel;
+ * keep writing it.
  */
-export async function writeWorkbook(file: string, exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits) {
-  writeFileAtomic(file, await workbookBuffer(exercise, automatic, edits));
+export async function writeWorkbook(file: string, exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits, courses: Record<string, string> = {}) {
+  writeFileAtomic(file, await workbookBuffer(exercise, automatic, edits, courses));
 }
 
-async function workbookBuffer(exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits): Promise<Uint8Array> {
+/** `courses`: each submission's course by ID (`coursesOf`); several courses give a grades sheet per course. */
+async function workbookBuffer(exercise: ExerciseInfo, automatic: StudentResult[], edits: GradeEdits | undefined, courses: Record<string, string>): Promise<Uint8Array> {
   const applied = applyEdits(automatic, exercise.comments, edits);
-  return writeVisibleSheets({ ...exercise, comments: applied.comments }, applied.results, (workbook) => {
+  return writeVisibleSheets({ ...exercise, comments: applied.comments }, applied.results, courses, (workbook) => {
     const data = workbook.addWorksheet(DATA_SHEET, { state: 'hidden' });
     const comments: Comment[] = Object.values(exercise.comments);
     const meta = { format: 1, exercise: exercise.key, title: exercise.title, sheetName: exercise.sheetName, gradeHeader: exercise.gradeHeader, commentsVersion: exercise.commentsVersion };
@@ -155,10 +161,50 @@ async function workbookBuffer(exercise: ExerciseInfo, automatic: StudentResult[]
   });
 }
 
-async function writeVisibleSheets(exercise: ExerciseInfo, results: StudentResult[], addMore: (workbook: ExcelJS.Workbook) => void): Promise<Uint8Array> {
+/**
+ * The visible sheets: the grades sheet (one per course when the results come from several, `courses` by submission ID)
+ * and the details sheet.
+ */
+async function writeVisibleSheets(
+  exercise: ExerciseInfo,
+  results: StudentResult[],
+  courses: Record<string, string>,
+  addMore: (workbook: ExcelJS.Workbook) => void,
+): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet(exercise.sheetName, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }] });
   const hasGroups = results.some((r) => r.group);
+  const list = courseList(results.map((r) => courseOf(courses, r.id)));
+  if (!list.length) addGradesSheet(workbook, exercise.sheetName, exercise, results, hasGroups);
+  else {
+    for (const course of list) {
+      const ofCourse = results.filter((r) => courseOf(courses, r.id) === course);
+      addGradesSheet(workbook, courseSheetName(exercise.sheetName, course), exercise, ofCourse, hasGroups);
+    }
+  }
+
+  const rows = results.flatMap((r) => gradeRows(r).map((g) => ({ r, g })));
+  const details = workbook.addWorksheet('פירוט', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
+  details.columns = [
+    { header: 'זהות', width: 14 },
+    { header: 'מספר הערה', width: 11 },
+    { header: 'תוכן הערה', width: 70 },
+    { header: 'ניקוד להפחתה', width: 13 },
+    { header: 'פירוט', width: 90 },
+    ...(hasGroups ? [{ header: 'קבוצה', width: 11 }] : []),
+  ];
+  details.getRow(1).font = { bold: true };
+  for (const { r, g } of rows) {
+    const group = g.group ? [g.group] : [];
+    for (const f of r.flags) details.addRow([idCell(g.id), f.no, f.text, f.points, f.detail ?? null, ...group]);
+    for (const reason of g.review) details.addRow([idCell(g.id), null, 'לבדיקה ידנית', null, reason, ...group]);
+  }
+  addMore(workbook);
+  return (await workbook.xlsx.writeBuffer()) as unknown as Uint8Array;
+}
+
+/** A grades sheet as in the course's workbook: the results' students in A–E, the comments table in G–I. */
+function addGradesSheet(workbook: ExcelJS.Workbook, name: string, exercise: ExerciseInfo, results: StudentResult[], hasGroups: boolean): void {
+  const sheet = workbook.addWorksheet(name, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }] });
   sheet.columns = [14, 12, 30, 50, hasGroups ? 11 : 4, 4, 11, 95, 18].map((width) => ({ width }));
   sheet.mergeCells('A1:C1');
   sheet.getCell('A1').value = exercise.title;
@@ -195,24 +241,6 @@ async function writeVisibleSheets(exercise: ExerciseInfo, results: StudentResult
     row.getCell(8).value = c.text;
     row.getCell(9).value = pointsLabel(c);
   });
-
-  const details = workbook.addWorksheet('פירוט', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
-  details.columns = [
-    { header: 'זהות', width: 14 },
-    { header: 'מספר הערה', width: 11 },
-    { header: 'תוכן הערה', width: 70 },
-    { header: 'ניקוד להפחתה', width: 13 },
-    { header: 'פירוט', width: 90 },
-    ...(hasGroups ? [{ header: 'קבוצה', width: 11 }] : []),
-  ];
-  details.getRow(1).font = { bold: true };
-  for (const { r, g } of rows) {
-    const group = g.group ? [g.group] : [];
-    for (const f of r.flags) details.addRow([idCell(g.id), f.no, f.text, f.points, f.detail ?? null, ...group]);
-    for (const reason of g.review) details.addRow([idCell(g.id), null, 'לבדיקה ידנית', null, reason, ...group]);
-  }
-  addMore(workbook);
-  return (await workbook.xlsx.writeBuffer()) as unknown as Uint8Array;
 }
 
 /** Feedback text for the student. Manual-review reasons are for the grader and are left out. */

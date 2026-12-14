@@ -7,10 +7,11 @@ import { docInfo, layerPdf } from '../doc/doc-info';
 import { exportAnnotated } from '../doc/export';
 import { deleteMark, upsertMark } from '../doc/marks';
 import { renderDir, renderPage } from '../doc/render';
+import { loadDocSettings, saveDocSettings } from '../doc/settings';
 import type { EventHub } from '../events';
 import { serveFile } from '../files';
 import { EXERCISE_BUSY, exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
-import { markProblem, type Layer, type Mark } from '../shared/doc';
+import { isTextSize, markProblem, type DocSettings, type Layer, type Mark } from '../shared/doc';
 
 const NO_SUBMISSION = 'אין הגשה כזו';
 const NO_PAGE = 'אין עמוד כזה';
@@ -24,6 +25,20 @@ export function submissionParams(params: Record<string, string>): { ex: string; 
 
 export function registerDocApi(router: Router, hub: EventHub): void {
   const marksChanged = (ex: string, id: string) => hub.broadcast({ type: 'changed', what: 'marks', exercise: ex, id });
+
+  // The exercise's settings of the document view (the written comments' size), the same on every device.
+  router.add('GET', '/api/exercises/:ex/doc-settings', (_req, res, params) => {
+    sendJson(res, 200, loadDocSettings(exerciseParam(params.ex)));
+  });
+  router.add('PUT', '/api/exercises/:ex/doc-settings', async (req, res, params) => {
+    const ex = exerciseParam(params.ex);
+    const body = await readJson<Partial<DocSettings>>(req);
+    if (!isTextSize(body?.textSize)) throw new HttpError(400, 'גודל הכיתוב אינו תקין');
+    const settings: DocSettings = { textSize: body.textSize };
+    saveDocSettings(ex, settings);
+    hub.broadcast({ type: 'changed', what: 'doc-settings', exercise: ex });
+    sendJson(res, 200, settings);
+  });
 
   router.add('GET', '/api/exercises/:ex/submissions/:id/doc', async (_req, res, params) => {
     const { ex, id } = submissionParams(params);

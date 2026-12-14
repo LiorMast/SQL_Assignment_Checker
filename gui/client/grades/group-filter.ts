@@ -1,13 +1,15 @@
-// The grades tab's search, filter and sort: one state shared by the list and the document view's groups pane, so
-// both show the same groups and prev/next follow them. Each place gets its own bar of controls; changing one bar
-// updates the others.
-import { el } from '../dom';
+// The grades tab's course, search, filter and sort: one state shared by the list and the document view's groups pane,
+// so both show the same groups and prev/next follow them. Each place gets its own bar of controls; changing one bar
+// updates the others. An exercise with groups from several courses shows one course at a time (a tab per course).
+import { el, plural } from '../dom';
 import type { GradesModel, GroupView } from './model';
 
 export type Filter = 'all' | 'deduct' | 'review' | 'ai' | 'edited' | 'unchecked' | 'checked';
 export type Sort = 'group' | 'asc' | 'desc';
 
 export interface FilterState {
+  /** The course shown ('' or a course no longer listed: the first one). */
+  course: string;
   query: string;
   sort: Sort;
   filter: Filter;
@@ -31,8 +33,14 @@ const SORTS: { key: Sort; label: string }[] = [
 
 export interface GroupFilter {
   readonly state: Readonly<FilterState>;
-  /** The groups that pass the search and the filter, in the sort order. */
+  /** The course's groups that pass the search and the filter, in the sort order. */
   visible(): GroupView[];
+  /** Every group of the course shown, for the totals. */
+  inCourse(): GroupView[];
+  /** Shows the course of the group `name` (when it is another one): the bars follow, the caller draws the groups. */
+  follow(name: string): void;
+  /** Shows the state again in every bar: after new results, which can change the courses. */
+  refresh(): void;
   /** Changes the state: every bar shows it, then `onChange` runs. */
   set(change: Partial<FilterState>): void;
   /**
@@ -40,17 +48,30 @@ export interface GroupFilter {
    * use (#search, #sort, #filters); other bars use data-k only.
    */
   controls(opts: { ids: boolean }): HTMLElement;
+  /** A new row of course tabs, hidden when the groups are not split by course. */
+  courseTabs(): HTMLElement;
 }
 
 export function createGroupFilter(model: GradesModel, onChange: () => void): GroupFilter {
-  const state: FilterState = { query: '', sort: 'group', filter: 'all' };
+  const state: FilterState = { course: '', query: '', sort: 'group', filter: 'all' };
   /** Each bar's way to show the current state. */
   const bars: (() => void)[] = [];
+  const showBars = () => bars.forEach((show) => show());
+
+  /** The course shown; undefined when the groups are not split by course. */
+  const course = (): string | undefined => {
+    const { courses } = model.view;
+    return courses.includes(state.course) ? state.course : courses[0];
+  };
+  const inCourse = (): GroupView[] => {
+    const shown = course();
+    return shown === undefined ? model.view.groups : model.view.groups.filter((g) => g.course === shown);
+  };
 
   function visible(): GroupView[] {
     const query = state.query.trim().toLowerCase();
     const commentNo = /^#\s*(\d+)$/.exec(query)?.[1];
-    const groups = model.view.groups.filter((g) => {
+    const groups = inCourse().filter((g) => {
       if (state.filter === 'deduct' && !g.deducted) return false;
       if (state.filter === 'review' && !g.needsReview) return false;
       if (state.filter === 'ai' && !g.aiPending) return false;
@@ -70,8 +91,16 @@ export function createGroupFilter(model: GradesModel, onChange: () => void): Gro
 
   function set(change: Partial<FilterState>): void {
     Object.assign(state, change);
-    bars.forEach((show) => show());
+    showBars();
     onChange();
+  }
+
+  function follow(name: string): void {
+    const g = model.view.byName.get(name);
+    const shown = course();
+    if (!g || shown === undefined || g.course === shown) return;
+    state.course = g.course;
+    showBars();
   }
 
   function controls({ ids }: { ids: boolean }): HTMLElement {
@@ -99,5 +128,26 @@ export function createGroupFilter(model: GradesModel, onChange: () => void): Gro
     return el('div', { class: 'tools' }, search, sortSelect, chips);
   }
 
-  return { state, visible, set, controls };
+  function courseTabs(): HTMLElement {
+    const tabs = el('div', { class: 'tabs course-tabs', role: 'tablist', 'aria-label': 'קורסים', 'data-k': 'course-tabs' });
+    tabs.addEventListener('click', (event) => {
+      const tab = (event.target as Element).closest<HTMLElement>('[data-course]');
+      if (tab) set({ course: tab.dataset.course! });
+    });
+    const show = () => {
+      const { courses, groups } = model.view;
+      tabs.hidden = !courses.length;
+      tabs.replaceChildren(
+        ...courses.map((c) => {
+          const count = groups.filter((g) => g.course === c).length;
+          return el('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': String(c === course()), 'data-k': 'course-tab', 'data-course': c }, `${c} `, el('span', { class: 'tab-count' }, `(${plural(count, 'קבוצה אחת', 'קבוצות')})`));
+        }),
+      );
+    };
+    bars.push(show);
+    show();
+    return tabs;
+  }
+
+  return { state, visible, inCourse, follow, refresh: showBars, set, controls, courseTabs };
 }

@@ -47,6 +47,12 @@ export const DEFS = {
   MISSING_DDL: def('ddl', 'auto', 'לא הוגש DDL', 35),
   OTHER_DIALECT: def('ddl', 'auto', 'נכתב בתחביר של מערכת אחרת – התקבל ללא הורדת נקודות', 0),
   OCR_SOURCE: def('ddl', 'auto', 'ה-DDL הוגש כתמונה – נבדק ידנית', 0),
+
+  // Added for the fact-sheet review (appended so that the numbers above stay as they were).
+  ERD_REDUNDANT_ENTITY: def('erd', 'ai', 'ישות מיותרת בתרשים (שאינה נדרשת בסיפור)', 2, { max: 6 }),
+  ERD_WRONG_RELATIONSHIP: def('erd', 'ai', 'קשר שגוי בתרשים (בין ישויות שאינן קשורות כך בסיפור)', 3, { max: 9 }),
+  NF_MISSING_TABLE: def('nf', 'ai', 'טבלה חסרה בטבלאות בנרמול 3', 3, { max: 12 }),
+  DDL_MISSING_CONSTRAINT: def('ddl', 'ai', 'אילוץ הנובע מהסיפור חסר ב-DDL', 1, { max: 6 }),
 } satisfies Record<string, CommentDef>;
 
 export const C = defineComments(DEFS, 1, SECTIONS);

@@ -64,11 +64,11 @@ test.describe('document API', () => {
     expect(info.layer).toBe('main');
     expect(info.pages.map((p) => p.page)).toEqual([1, 2]);
     expect(info.tabletPages).toBeUndefined();
-    expect(info.anchors[C.ERD_MISSING_ENTITY.no]).toMatchObject({ page: 1, found: true });
+    expect(info.anchors[C.ERD_MISSING_ENTITY.no]).toEqual([expect.objectContaining({ ...{ page: 1, found: true }, item: 0 })]);
     // The other suggestion's evidence is not on the page: the margin.
-    expect(info.anchors[C.ERD_ISA.no]).toMatchObject({ page: 1, x: 0.97, found: false });
+    expect(info.anchors[C.ERD_ISA.no]).toEqual([expect.objectContaining({ ...{ page: 1, x: 0.97, found: false }, item: 0 })]);
     // The automatic flag (DDL_ERRORS, "CREATE TABLE Trip") on the DDL's pages (no extract: page 1).
-    expect(info.anchors[C.DDL_ERRORS.no]).toMatchObject({ page: 1, found: true });
+    expect(info.anchors[C.DDL_ERRORS.no]).toEqual([expect.objectContaining({ ...{ page: 1, found: true }, item: 0 })]);
     expect(info.marks).toEqual([]);
   });
 

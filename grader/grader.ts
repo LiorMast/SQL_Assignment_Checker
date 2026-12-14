@@ -1,6 +1,6 @@
 import { expect, test, type TestInfo } from '@playwright/test';
 import { pointsFor, sectionOf, type Comment } from './comments';
-import type { Flag, StudentResult, Submission, Suggestion } from './types';
+import type { Flag, Place, StudentResult, Submission, Suggestion } from './types';
 
 export interface GraderOptions {
   /** Show deductions as failed soft assertions (red steps in the report). Off in the self-tests. */
@@ -54,7 +54,7 @@ export class Grader {
   }
 
   /** Records an AI suggestion; it costs nothing until the grader accepts it. Never fails the step. */
-  suggest(comment: Comment, s: { times?: number; detail?: string; evidence: string; page?: number; reason: string }) {
+  suggest(comment: Comment, s: { times?: number; detail?: string; evidence: string; page?: number; places?: Place[]; reason: string }) {
     if (this.has(comment) || this.suggestions.some((x) => x.key === comment.key)) return;
     this.suggestions.push({
       key: comment.key,
@@ -65,6 +65,7 @@ export class Grader {
       ...sectionOf(comment),
       evidence: s.evidence,
       ...(s.page !== undefined ? { page: s.page } : {}),
+      ...(s.places?.length ? { places: s.places } : {}),
       reason: s.reason,
     });
   }

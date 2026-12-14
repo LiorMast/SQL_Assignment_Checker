@@ -6,6 +6,7 @@ import { readExcelChanges } from '../../grader/excel-import';
 import { changesToEdits, isEmptyChanges, type SheetChanges } from '../../grader/sheet-changes';
 import { lockedBy } from '../../grader/lock';
 import { editsProblem, loadEdits, saveEdits, type GradeEdits } from '../../grader/edits';
+import { coursesOf } from '../../grader/courses';
 import { loadManifest } from '../../grader/manifest';
 import { staleIds } from '../../grader/moodle/result-members';
 import { GRADES_HASH_FILE, type OutputReport } from '../../grader/output';
@@ -62,11 +63,13 @@ export function registerGradesApi(router: Router, hub: EventHub, rebuilder: Rebu
     const info = exerciseOf(params.ex);
     const results = loadAutomaticResults(info.key);
     const edits = currentEdits(info.key);
+    const manifest = loadManifest(info.key);
     const base = {
       meta: { exercise: info.key, title: info.title, sheetName: info.sheetName, gradeHeader: info.gradeHeader, commentsVersion: String(info.commentsVersion) },
       comments: info.comments,
       results,
-      stale: staleIds(loadManifest(info.key), results),
+      stale: staleIds(manifest, results),
+      courses: coursesOf(manifest),
     };
     sendJson(res, 200, { base, edits, excel: await excelState(info.key, results, edits) });
   });

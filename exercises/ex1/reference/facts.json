@@ -1,0 +1,1084 @@
+{
+  "facts": [
+    {
+      "id": "F01",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות צי רכב (VehicleFleet / Fleet)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F02",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח צי רכב: מספר צי (fleetNo) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F03",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות צי רכב: מספר מזהה (fleetNo), תאריך הקמה (establishDate), מחוז (district)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F04",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות רכב (Vehicle) – ישות-על של רכב דלק ורכב חשמלי",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F05",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח רכב: מספר רישוי (licensePlate / licenseNumber) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F06",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות רכב: מספר רישוי, שנת ייצור (manufactureYear), לחץ אוויר תקין של כל הגלגלים יחד (airPressure), מספר מקומות ברכב (noOfSeats), סוג רישיון מינימלי נדרש (licenseType)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F07",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות יצרן (Manufacturer)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F08",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח יצרן: מספר יצרן (manufacturerNo) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F09",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות יצרן: מספר יצרן (manufacturerNo), שם יצרן (manufacturerName)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F10",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות סוג שמן (OilType) – רשימה שיכולה להתעדכן, ולכן ישות נפרדת ולא רשימת ערכים קבועה",
+      "alternatives": "ישות סוג שמן עם קוד מזהה ושם, או עם שם בלבד",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F11",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח סוג שמן: שם סוג השמן (oilName) או קוד סוג שמן מסומן כמפתח",
+      "alternatives": "מפתח פונדקאי (קוד/מספר סוג שמן)",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F12",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות נהג (Driver)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F13",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח נהג: ת\"ז (ID) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F14",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות נהג: ת\"ז (ID), מספר רישיון (licenseNo / drivingLicense), שם פרטי (firstName), שם משפחה (lastName), גיל (age), סוג רישיון (licenseType)",
+      "alternatives": "תאריך לידה (dateOfBirth) במקום גיל; תמונה (picture) – תכונה נוספת רשות",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F15",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות חיישן (Sensor)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F16",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח חיישן: מספר מזהה חיישן (sensorNo) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F17",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות חיישן: מספר מזהה (sensorNo), תאריך ייצור (productionDate), תאריך התקנה ברכב (installationDate)",
+      "alternatives": "תאריך ההתקנה כתכונה של קשר 'מותקן ב' בין רכב לחיישן במקום תכונה של החיישן",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F18",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות נסיעה (Trip)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F19",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח נסיעה: מספר מזהה נסיעה רץ אוטומטי (tripNo) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F20",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות נסיעה: מספר נסיעה (tripNo), מועד התחלה (startDate – תאריך ושעה), מועד סיום (endDate – תאריך ושעה), כמות ק\"מ בנסיעה (noOfKm), מהירות ממוצעת (avgSpeed)",
+      "alternatives": "ק\"מ ומהירות ממוצעת כתכונות נגזרות",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F21",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות כביש (Road)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F22",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח כביש: מספר מזהה כביש (roadNo) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F23",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות כביש: מספר כביש (roadNo), שם כביש (roadName), סוג כביש (roadType)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F24",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות מקטע כביש (Section / SectionOfRoad)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F25",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות מקטע: מספר מקטע (sectionNo), מהירות מותרת (speedLimit), קואורדינטת התחלה (startPoint), קואורדינטת סיום (endPoint)",
+      "alternatives": "כל קואורדינטה כזוג אורך/רוחב",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F26",
+      "part": "erd",
+      "kind": "weak-entity",
+      "text": "ישות מקטע – ישות חלשה של כביש (מלבן כפול / קשר מזהה); מפתח חלקי: מספר מקטע; המפתח המלא: מספר כביש + מספר מקטע",
+      "alternatives": "",
+      "comment": "ERD_WEAK_ENTITY"
+    },
+    {
+      "id": "F27",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות אירוע (Event)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F28",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח אירוע: מספר מזהה אירוע (eventNo) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F29",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות אירוע: מספר אירוע (eventNo), מועד האירוע – תאריך ושעה (eventDateTime), קואורדינטת אורך (longitude), קואורדינטת רוחב (latitude), ציון חומרה (severityGrade), סוג אירוע (eventType: סטייה מנתיב/תאונה/האצה רגעית/בלימת פתע)",
+      "alternatives": "סוג אירוע כישות טבלת-עזר מקושרת",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F30",
+      "part": "erd",
+      "kind": "entity",
+      "text": "ישות נתון / דגימה (Datum / Reading / VehicleData)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ENTITY"
+    },
+    {
+      "id": "F31",
+      "part": "erd",
+      "kind": "key",
+      "text": "מפתח נתון: מספר מזהה נתון (datumNo) מסומן כמפתח",
+      "alternatives": "",
+      "comment": "ERD_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F32",
+      "part": "erd",
+      "kind": "attribute",
+      "text": "תכונות נתון: מספר נתון (datumNo), מהירות בזמן הדגימה (speed), קואורדינטת אורך (longitude), קואורדינטת רוחב (latitude), לחץ אוויר משוקלל (airPressure), טמפרטורת מנוע (engineTemp), אחוז דלק/סוללה (powerPercentage), ק\"מ מאז הדגימה האחרונה (noOfKm), טמפרטורת חוץ (outsideTemp)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_ATTRIBUTES"
+    },
+    {
+      "id": "F33",
+      "part": "erd",
+      "kind": "isa",
+      "text": "הורשה (ISA) של רכב לתת-סוגים: רכב דלק/בנזין (FuelVehicle) עם סוג דלק (fuelType) וסוג שמן (מקושר לסוג שמן), ורכב חשמלי (ElectricVehicle) עם גודל סוללה (batterySize) וטווח ק\"מ בטעינה מלאה (kmPerBattery)",
+      "alternatives": "כל סימון הורשה (משולש ISA, חץ הכללה UML, תת-ישויות בתוך ישות-העל); disjoint רשות",
+      "comment": "ERD_ISA"
+    },
+    {
+      "id": "F34",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר צי רכב – רכב (רכב נמצא בצי / משויך לצי)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F35",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "צי רכב 1:N רכב (כל רכב בצי אחד בדיוק)",
+      "alternatives": "",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F36",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר יצרן – רכב (רכב מיוצר ע\"י יצרן)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F37",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "יצרן 1:N רכב",
+      "alternatives": "",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F38",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר רכב דלק – סוג שמן (רכב דלק משתמש/נדרש סוג שמן)",
+      "alternatives": "הקשר יוצא מישות רכב אם אין תת-ישות נפרדת בתרשים לצורך זה, כל עוד ההורשה מוצגת",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F39",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "סוג שמן 1:N רכב דלק (לכל רכב דלק סוג שמן אחד)",
+      "alternatives": "",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F40",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר נהג – רכב: שיוך נהג לרכב (AssociateTo / Assignment)",
+      "alternatives": "ישות קשר (associative entity) שיוך בין נהג לרכב",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F41",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "נהג M:N רכב (נהג משויך לכמה רכבים ולרכב כמה נהגים)",
+      "alternatives": "ישות שיוך עם שני קשרי 1:N לנהג ולרכב",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F42",
+      "part": "erd",
+      "kind": "relationship-attribute",
+      "text": "תאריך השיוך האחרון (associationDate) – תכונה של קשר השיוך נהג–רכב, לא של הנהג ולא של הרכב",
+      "alternatives": "תכונה של ישות-הקשר שיוך",
+      "comment": "ERD_RELATIONSHIP_ATTRIBUTE"
+    },
+    {
+      "id": "F43",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר רכב – חיישן (חיישן מותקן ברכב)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F44",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "רכב 1:N חיישן (חיישן מותקן ברכב אחד)",
+      "alternatives": "",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F45",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר נסיעה – שיוך נהג-רכב (נסיעה מתבצעת ע\"י נהג המשויך לרכב; צבירה/aggregation של קשר השיוך)",
+      "alternatives": "נסיעה קשורה ישירות לנהג ולרכב (שני קשרים או קשר משולש); נסיעה קשורה לישות שיוך",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F46",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "שיוך (נהג-רכב) 1:N נסיעה – לכל נסיעה נהג אחד ורכב אחד",
+      "alternatives": "נהג 1:N נסיעה ורכב 1:N נסיעה",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F47",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר נסיעה – נתון (נתון מתקבל עבור נסיעה)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F48",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "נסיעה 1:N נתון",
+      "alternatives": "",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F49",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר מזהה כביש – מקטע (מקטע נמצא בכביש; יהלום כפול)",
+      "alternatives": "",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F50",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "כביש 1:N מקטע",
+      "alternatives": "",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F51",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "קשר נסיעה – מקטע (נסיעה מתרחשת במקטע / TripInSection)",
+      "alternatives": "ישות קשר 'נסיעה במקטע'",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F52",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "נסיעה M:N מקטע",
+      "alternatives": "ישות נסיעה-במקטע עם שני קשרי 1:N",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F53",
+      "part": "erd",
+      "kind": "relationship",
+      "text": "אירוע קשור לנסיעה במקטע (צבירה/aggregation של קשר נסיעה–מקטע או ישות קשר TripInSection), ולא לנסיעה בלבד",
+      "alternatives": "קשר משולש אירוע–נסיעה–מקטע",
+      "comment": "ERD_MISSING_RELATIONSHIP"
+    },
+    {
+      "id": "F54",
+      "part": "erd",
+      "kind": "cardinality",
+      "text": "נסיעה במקטע 1:N אירוע (כל אירוע בנסיעה אחת ובמקטע אחד)",
+      "alternatives": "",
+      "comment": "ERD_WRONG_CARDINALITY"
+    },
+    {
+      "id": "F55",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת צי רכב (tblVehicleFleet): fleetNo (PK), establishDate, district",
+      "alternatives": "district כמפתח זר לטבלת-עזר מחוזות",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F56",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת יצרן (tblManufacturer): manufacturerNo (PK), manufacturerName",
+      "alternatives": "",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F57",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת סוג שמן (tblOilType): oilName (PK)",
+      "alternatives": "oilTypeNo (PK) + oilName",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F58",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת רכב (tblVehicle): licensePlate (PK), manufactureYear, airPressure, noOfSeats, licenseType, fleetNo (FK), manufacturerNo (FK)",
+      "alternatives": "טבלת רכב אחת הכוללת גם את עמודות תת-הסוגים (fuelType, oilName, batterySize, kmPerBattery); או טבלאות תת-סוג בלבד שכל אחת כוללת את עמודות הרכב",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F59",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "רכב.fleetNo – מפתח זר ל-tblVehicleFleet",
+      "alternatives": "",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F60",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "רכב.manufacturerNo – מפתח זר ל-tblManufacturer",
+      "alternatives": "",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F61",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת חיישן (tblSensor): sensorNo (PK), productionDate, licensePlate (FK), installationDate",
+      "alternatives": "טבלת התקנה נפרדת (sensorNo PK/FK, licensePlate FK, installationDate)",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F62",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "חיישן.licensePlate – מפתח זר ל-tblVehicle",
+      "alternatives": "בטבלת התקנה נפרדת",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F63",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת רכב חשמלי (tblElectricVehicle): licensePlate (PK, FK), batterySize, kmPerBattery",
+      "alternatives": "עמודות אלה בטבלת רכב אחת (מיפוי ISA לטבלה אחת)",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F64",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "רכב חשמלי.licensePlate – מפתח זר ל-tblVehicle",
+      "alternatives": "אין צורך אם ה-ISA מופה לטבלה אחת או לטבלאות תת-סוג בלבד",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F65",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת רכב דלק (tblFuelVehicle): licensePlate (PK, FK), fuelType, oilName (FK)",
+      "alternatives": "עמודות אלה בטבלת רכב אחת; fuelType כמפתח זר לטבלת-עזר סוגי דלק",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F66",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "רכב דלק.licensePlate – מפתח זר ל-tblVehicle",
+      "alternatives": "אין צורך אם ה-ISA מופה לטבלה אחת או לטבלאות תת-סוג בלבד",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F67",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "רכב דלק.oilName – מפתח זר ל-tblOilType",
+      "alternatives": "מהטבלה שמחזיקה את עמודת סוג השמן (גם טבלת רכב אחת)",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F68",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת נהג (tblDriver): ID (PK), drivingLicense, firstName, lastName, age, licenseType",
+      "alternatives": "dateOfBirth במקום age; עמודת picture נוספת",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F69",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת שיוך נהג–רכב (tblAssociateTo): licensePlate (FK), ID (FK), associationDate; PK = (licensePlate, ID)",
+      "alternatives": "מפתח פונדקאי (assignmentNo) עם ייחודיות על (licensePlate, ID)",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F70",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "שיוך.licensePlate – מפתח זר ל-tblVehicle",
+      "alternatives": "",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F71",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "שיוך.ID – מפתח זר ל-tblDriver",
+      "alternatives": "",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F72",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת נסיעה (tblTrip): tripNo (PK), startDate, endDate, noOfKm, avgSpeed, licensePlate, ID (FK לשיוך)",
+      "alternatives": "assignmentNo (FK) במקום licensePlate+ID",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F73",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "נסיעה.(licensePlate, ID) – מפתח זר מורכב ל-tblAssociateTo",
+      "alternatives": "licensePlate FK ל-tblVehicle ו-ID FK ל-tblDriver בנפרד; או assignmentNo FK לטבלת השיוך",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F74",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת נתון (tblDatum): datumNo (PK), speed, longitude, latitude, airPressure, engineTemp, powerPercentage, noOfKm, outsideTemp, tripNo (FK)",
+      "alternatives": "",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F75",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "נתון.tripNo – מפתח זר ל-tblTrip",
+      "alternatives": "",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F76",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת כביש (tblRoad): roadNo (PK), roadName, roadType",
+      "alternatives": "roadType כמפתח זר לטבלת-עזר סוגי כביש",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F77",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת מקטע (tblSectionOfRoad): roadNo (FK), sectionNo, speedLimit, startPoint, endPoint; PK = (roadNo, sectionNo)",
+      "alternatives": "",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F78",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "מקטע.roadNo – מפתח זר ל-tblRoad",
+      "alternatives": "",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F79",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת נסיעה במקטע (tblTripInSection): tripNo (FK), roadNo, sectionNo (FK); PK = (tripNo, roadNo, sectionNo)",
+      "alternatives": "מפתח פונדקאי עם ייחודיות על (tripNo, roadNo, sectionNo)",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F80",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "נסיעה במקטע.tripNo – מפתח זר ל-tblTrip",
+      "alternatives": "",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F81",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "נסיעה במקטע.(roadNo, sectionNo) – מפתח זר מורכב ל-tblSectionOfRoad",
+      "alternatives": "",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F82",
+      "part": "nf",
+      "kind": "table",
+      "text": "טבלת אירוע (tblEvent): eventNo (PK), eventDateTime, longitude, latitude, eventType, severityGrade, tripNo, roadNo, sectionNo (FK לנסיעה במקטע)",
+      "alternatives": "מזהה פונדקאי של נסיעה-במקטע במקום שלוש העמודות; eventType כמפתח זר לטבלת-עזר",
+      "comment": "NF_MISSING_TABLE"
+    },
+    {
+      "id": "F83",
+      "part": "nf",
+      "kind": "foreign-key",
+      "text": "אירוע.(tripNo, roadNo, sectionNo) – מפתח זר מורכב ל-tblTripInSection",
+      "alternatives": "מפתח זר למזהה הפונדקאי של נסיעה-במקטע",
+      "comment": "NF_KEYS_NOT_MARKED"
+    },
+    {
+      "id": "F84",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE צי רכב (tblVehicleFleet) עם PRIMARY KEY על fleetNo",
+      "alternatives": "",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F85",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE יצרן (tblManufacturer) עם PRIMARY KEY על manufacturerNo",
+      "alternatives": "",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F86",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE סוג שמן (tblOilType) עם PRIMARY KEY על oilName",
+      "alternatives": "PK על קוד סוג שמן",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F87",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE רכב (tblVehicle) עם PRIMARY KEY על licensePlate",
+      "alternatives": "טבלת רכב אחת עם עמודות תת-הסוגים; או טבלאות תת-סוג בלבד",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F88",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblVehicle.fleetNo REFERENCES tblVehicleFleet(fleetNo)",
+      "alternatives": "",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F89",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblVehicle.manufacturerNo REFERENCES tblManufacturer(manufacturerNo)",
+      "alternatives": "",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F90",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE חיישן (tblSensor) עם PRIMARY KEY על sensorNo",
+      "alternatives": "טבלת התקנה נפרדת בנוסף",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F91",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblSensor.licensePlate REFERENCES tblVehicle(licensePlate)",
+      "alternatives": "בטבלת התקנה נפרדת",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F92",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE רכב חשמלי (tblElectricVehicle) עם PRIMARY KEY על licensePlate",
+      "alternatives": "עמודות batterySize, kmPerBattery בטבלת רכב אחת",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F93",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblElectricVehicle.licensePlate REFERENCES tblVehicle(licensePlate)",
+      "alternatives": "אין צורך במיפוי ISA לטבלה אחת או לטבלאות תת-סוג בלבד",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F94",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE רכב דלק (tblFuelVehicle) עם PRIMARY KEY על licensePlate",
+      "alternatives": "עמודות fuelType, oilName בטבלת רכב אחת",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F95",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblFuelVehicle.licensePlate REFERENCES tblVehicle(licensePlate)",
+      "alternatives": "אין צורך במיפוי ISA לטבלה אחת או לטבלאות תת-סוג בלבד",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F96",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblFuelVehicle.oilName REFERENCES tblOilType(oilName)",
+      "alternatives": "מהטבלה שמחזיקה את סוג השמן (גם טבלת רכב אחת)",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F97",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE נהג (tblDriver) עם PRIMARY KEY על ID",
+      "alternatives": "",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F98",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE שיוך (tblAssociateTo) עם PRIMARY KEY (licensePlate, ID)",
+      "alternatives": "PK פונדקאי (IDENTITY) עם UNIQUE (licensePlate, ID)",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F99",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblAssociateTo.licensePlate REFERENCES tblVehicle(licensePlate)",
+      "alternatives": "",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F100",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblAssociateTo.ID REFERENCES tblDriver(ID)",
+      "alternatives": "",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F101",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE נסיעה (tblTrip) עם PRIMARY KEY על tripNo",
+      "alternatives": "",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F102",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblTrip (licensePlate, ID) REFERENCES tblAssociateTo(licensePlate, ID)",
+      "alternatives": "licensePlate REFERENCES tblVehicle ו-ID REFERENCES tblDriver; או assignmentNo REFERENCES טבלת השיוך",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F103",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE נתון (tblDatum) עם PRIMARY KEY על datumNo",
+      "alternatives": "",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F104",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblDatum.tripNo REFERENCES tblTrip(tripNo)",
+      "alternatives": "",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F105",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE כביש (tblRoad) עם PRIMARY KEY על roadNo",
+      "alternatives": "",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F106",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE מקטע (tblSectionOfRoad) עם PRIMARY KEY (roadNo, sectionNo)",
+      "alternatives": "",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F107",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblSectionOfRoad.roadNo REFERENCES tblRoad(roadNo)",
+      "alternatives": "",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F108",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE נסיעה במקטע (tblTripInSection) עם PRIMARY KEY (tripNo, roadNo, sectionNo)",
+      "alternatives": "PK פונדקאי עם UNIQUE (tripNo, roadNo, sectionNo)",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F109",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblTripInSection.tripNo REFERENCES tblTrip(tripNo)",
+      "alternatives": "",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F110",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblTripInSection (roadNo, sectionNo) REFERENCES tblSectionOfRoad(roadNo, sectionNo)",
+      "alternatives": "",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F111",
+      "part": "ddl",
+      "kind": "table",
+      "text": "CREATE TABLE אירוע (tblEvent) עם PRIMARY KEY על eventNo",
+      "alternatives": "",
+      "comment": "MISSING_TABLE"
+    },
+    {
+      "id": "F112",
+      "part": "ddl",
+      "kind": "foreign-key",
+      "text": "tblEvent (tripNo, roadNo, sectionNo) REFERENCES tblTripInSection(tripNo, roadNo, sectionNo)",
+      "alternatives": "מפתח זר למזהה הפונדקאי של נסיעה-במקטע",
+      "comment": "MISSING_FK"
+    },
+    {
+      "id": "F113",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על מחוז הצי: אחד מ-7 ערכים – צפון, חיפה, ת\"א, המרכז, ירושלים, הדרום, יהודה ושומרון",
+      "alternatives": "קודים (למשל N,H,T,C,J,S,Y); טבלת-עזר מחוזות עם מפתח זר",
+      "comment": "MISSING_CHECK"
+    },
+    {
+      "id": "F114",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על סוג הרישיון הנדרש ברכב: IN ('A','B','C','D')",
+      "alternatives": "טבלת-עזר סוגי רישיון עם מפתח זר",
+      "comment": "MISSING_CHECK"
+    },
+    {
+      "id": "F115",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על סוג הרישיון של הנהג: IN ('A','B','C','D')",
+      "alternatives": "טבלת-עזר סוגי רישיון עם מפתח זר",
+      "comment": "MISSING_CHECK"
+    },
+    {
+      "id": "F116",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על סוג הדלק: אחד מ-5 ערכים – אוקטן 95, אוקטן 96, אוקטן 98, סולר, גז",
+      "alternatives": "קודים לכל ערך; טבלת-עזר סוגי דלק עם מפתח זר",
+      "comment": "MISSING_CHECK"
+    },
+    {
+      "id": "F117",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על סוג הכביש: אחד מ-4 ערכים – ארצי ראשי, ארצי, אזורי, מקומי",
+      "alternatives": "קודים לכל ערך; טבלת-עזר סוגי כביש עם מפתח זר",
+      "comment": "MISSING_CHECK"
+    },
+    {
+      "id": "F118",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על סוג האירוע: אחד מ-4 ערכים – סטייה מנתיב, תאונה, האצה רגעית, בלימת פתע",
+      "alternatives": "קודים לכל ערך; טבלת-עזר סוגי אירוע עם מפתח זר",
+      "comment": "MISSING_CHECK"
+    },
+    {
+      "id": "F119",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על ציון החומרה של אירוע: BETWEEN 1 AND 5",
+      "alternatives": ">=1 AND <=5; IN (1,2,3,4,5)",
+      "comment": "MISSING_CHECK"
+    },
+    {
+      "id": "F120",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK בטבלת נסיעה: מועד ההתחלה לפני מועד הסיום (startDate < endDate, או endDate IS NULL)",
+      "alternatives": "endDate > startDate; <= במקום <",
+      "comment": "MISSING_CHECK"
+    },
+    {
+      "id": "F121",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "מספר הנסיעה (tripNo) מוגדר IDENTITY – מספר רץ אוטומטי",
+      "alternatives": "",
+      "comment": "NO_IDENTITY"
+    },
+    {
+      "id": "F122",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "UNIQUE על מספר הרישיון של הנהג (drivingLicense / licenseNo)",
+      "alternatives": "",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F123",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "NOT NULL על הצי של הרכב (fleetNo בטבלת רכב) – כל רכב משויך לצי",
+      "alternatives": "",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F124",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "NOT NULL על הנהג והרכב של הנסיעה (licensePlate, ID בטבלת נסיעה)",
+      "alternatives": "NOT NULL על מזהה השיוך אם הנסיעה מפנה לשיוך פונדקאי; עמודות במפתח ראשי",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F125",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "NOT NULL על מועד התחלת הנסיעה (startDate)",
+      "alternatives": "NOT NULL עם DEFAULT GETDATE()",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F126",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "NOT NULL על הנסיעה של נתון (tripNo בטבלת נתון)",
+      "alternatives": "",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F127",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "NOT NULL על הנסיעה והמקטע של אירוע (tripNo, roadNo, sectionNo בטבלת אירוע)",
+      "alternatives": "NOT NULL על מזהה נסיעה-במקטע הפונדקאי",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F128",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על מספר המקומות ברכב: חיובי (noOfSeats > 0), אפשר עם חסם עליון סביר",
+      "alternatives": "BETWEEN 1 AND n",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F129",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על שנת ייצור הרכב: טווח סביר (למשל > 1950 ו-<= YEAR(GETDATE()))",
+      "alternatives": "כל חסם תחתון סביר וחסם עליון של השנה הנוכחית",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F130",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על אחוז הדלק/הסוללה בנתון: בין 0 ל-100",
+      "alternatives": "BETWEEN 0 AND 100; >=0 AND <=100",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F131",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על תאריך ייצור החיישן לפני תאריך ההתקנה (productionDate < installationDate) כשהשניים באותה טבלה",
+      "alternatives": "<= במקום <; אם תאריך ההתקנה בטבלה נפרדת – אילוץ שלא ניתן ברמת הטבלה",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F132",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על גיל הנהג: טווח סביר (למשל גיל >= 17/18)",
+      "alternatives": "תאריך לידה עם CHECK (למשל DATEDIFF(year, dateOfBirth, GETDATE()) >= 18)",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F133",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על לחץ האוויר: חיובי (airPressure > 0) ברכב ובנתון",
+      "alternatives": "טווח סביר",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F134",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK ברכב חשמלי: גודל הסוללה וטווח הק\"מ בטעינה מלאה חיוביים (batterySize > 0, kmPerBattery > 0)",
+      "alternatives": "",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    },
+    {
+      "id": "F135",
+      "part": "ddl",
+      "kind": "constraint",
+      "text": "CHECK על המהירות המותרת במקטע: חיובית (speedLimit > 0), אפשר עם חסם עליון סביר",
+      "alternatives": ">= 0; BETWEEN 1 AND n",
+      "comment": "DDL_MISSING_CONSTRAINT"
+    }
+  ]
+}

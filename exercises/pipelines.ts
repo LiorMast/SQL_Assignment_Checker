@@ -1,6 +1,7 @@
+import type { FactsSpec } from '../grader/ai/facts';
 import type { ReviewSpec } from '../grader/ai/review';
 import type { Submission } from '../grader/types';
-import { review as ex1Review, runSql as runEx1Sql, submissionSql as ex1SubmissionSql } from './ex1/pipeline';
+import { facts as ex1Facts, review as ex1Review, runSql as runEx1Sql, submissionSql as ex1SubmissionSql } from './ex1/pipeline';
 
 /** How a submission's SQL ran, as the grades tab shows it. Text for the grader (Hebrew), nothing else to interpret. */
 export interface SubmissionSql {
@@ -37,11 +38,13 @@ export interface ExercisePipeline {
   runSql(sub: Submission): Promise<void>;
   /** The exercise's part of the AI review (grader/ai/review.ts). */
   review: ReviewSpec;
+  /** What the exercise's fact sheet is built from (grader/ai/facts.ts). */
+  facts?: FactsSpec;
   /** How the submission's SQL ran, for the grades tab; undefined when it did not run. */
   submissionSql?(id: string): SubmissionSql | undefined;
 }
 
 /** Every exercise's pipeline, by exercise key. */
 export const pipelines: Record<string, ExercisePipeline> = {
-  ex1: { runSql: runEx1Sql, review: ex1Review, submissionSql: ex1SubmissionSql },
+  ex1: { runSql: runEx1Sql, review: ex1Review, facts: ex1Facts, submissionSql: ex1SubmissionSql },
 };

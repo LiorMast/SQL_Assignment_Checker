@@ -14,6 +14,16 @@ import type { StudentResult } from './types';
  */
 export const DATA_SHEET = 'grader-data';
 
+/** Between the exercise's sheet name and the course in the name of a course's grades sheet. */
+const COURSE_SEPARATOR = ' – ';
+
+/**
+ * The name of a course's grades sheet when grades.xlsx has one per course: "ציוני מטלה 1 – הנדסת מחשבים". Excel
+ * refuses : \ / ? * [ ] in a sheet name and more than 31 characters.
+ */
+export const courseSheetName = (sheetName: string, course: string) =>
+  `${sheetName}${COURSE_SEPARATOR}${course.replace(/[:\\/?*[\]]/g, '-')}`.slice(0, 31);
+
 /** A cell's plain value (rich text, formula results and hyperlinks reduced to text/number). */
 function cellValue(cell: ExcelJS.Cell): string | number | undefined {
   let v = cell.value as unknown;
@@ -28,6 +38,18 @@ function cellValue(cell: ExcelJS.Cell): string | number | undefined {
   if (typeof v === 'number') return v;
   if (typeof v === 'string') return v;
   return undefined;
+}
+
+/** A sheet's values by row (index 0 is row 1). */
+function gridOf(sheet: ExcelJS.Worksheet): Grid {
+  const grid: Grid = [];
+  for (let i = 1; i <= sheet.rowCount; i++) {
+    const row = sheet.getRow(i);
+    const cells: Cell[] = [];
+    for (let c = 1; c <= Math.max(row.cellCount, 1); c++) cells.push(cellValue(row.getCell(c)));
+    grid.push(cells);
+  }
+  return grid;
 }
 
 /** What grades.xlsx was written from (its hidden sheet): the automatic results, the comments table and the edits. */
@@ -81,15 +103,10 @@ export async function readWorkbookBase(file: string, exercise?: string): Promise
 export async function readExcelChanges(file: string, exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits): Promise<SheetChanges> {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(file);
-  const sheet = workbook.getWorksheet(exercise.sheetName);
-  if (!sheet) return { groups: [], comments: [], warnings: [`הגיליון "${exercise.sheetName}" לא נמצא בקובץ`] };
-  const grid: Grid = [];
-  for (let i = 1; i <= sheet.rowCount; i++) {
-    const row = sheet.getRow(i);
-    const cells: Cell[] = [];
-    for (let c = 1; c <= Math.max(row.cellCount, 1); c++) cells.push(cellValue(row.getCell(c)));
-    grid.push(cells);
-  }
+  // The grades sheet, or one per course: read as one sheet (they share the header rows' layout).
+  const sheets = workbook.worksheets.filter((s) => s.name === exercise.sheetName || s.name.startsWith(`${exercise.sheetName}${COURSE_SEPARATOR}`));
+  if (!sheets.length) return { groups: [], comments: [], warnings: [`הגיליון "${exercise.sheetName}" לא נמצא בקובץ`] };
+  const grid: Grid = sheets.flatMap((sheet, i) => (i === 0 ? gridOf(sheet) : gridOf(sheet).slice(2)));
   const base = workbookBase(workbook, exercise.key) ?? { automatic, comments: exercise.comments, edits };
   return compareSheet(grid, exercise, base, { automatic, edits });
 }

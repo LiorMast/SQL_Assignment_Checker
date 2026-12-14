@@ -1,6 +1,7 @@
 // The document view's comment bank: the whole comments table (with the hand edits and the hand-added comments) under
 // the group's panel. + adds a comment to the group, ✎ opens the comments-table dialog on it, and its grip drags it onto
-// a page as a pin. Built once and kept across redraws, so its search box keeps its text and focus.
+// a page as a pin. A tap on its text selects it, for the next tap on a page to place it there. Built once and kept
+// across redraws, so its search box keeps its text and focus.
 import { pointsLabel, type Comment } from '../../../grader/comments';
 import { el, icon, num, overlayRoot } from '../dom';
 import { searchComments } from '../grades/group-body';
@@ -14,12 +15,17 @@ export interface BankOptions {
   add(no: number): void;
   /** A comment dropped at a screen point (a pin there, if it is on a page). */
   dropAt(no: number, clientX: number, clientY: number): void;
+  /** A tap on a comment's text selected it (or undefined: unselected it). */
+  onSelect(no: number | undefined): void;
 }
 
 export interface Bank {
   element: HTMLElement;
   /** Draws the rows again for the group shown (after any change of the model). */
   render(g: GroupView | undefined): void;
+  /** The comment selected to be placed on the next tap on a page. */
+  selected(): number | undefined;
+  select(no: number | undefined): void;
 }
 
 const GROUPS: { title: string; from: number; to: number }[] = [
@@ -32,6 +38,7 @@ const DRAG = 10;
 
 export function createBank(opts: BankOptions): Bank {
   let shown: GroupView | undefined;
+  let selected: number | undefined;
   const search = el('input', { class: 'field', type: 'search', 'data-k': 'bank-search', placeholder: 'חיפוש: מספר או טקסט', 'aria-label': 'חיפוש בטבלת ההערות', autocomplete: 'off' });
   const list = el('div', { class: 'bank-list' });
   const element = el(
@@ -48,12 +55,17 @@ export function createBank(opts: BankOptions): Bank {
     const grip = el('button', { class: 'bank-grip', type: 'button', 'data-k': `bank-grip-${c.no}`, 'aria-label': `גרירת הערה ${c.no} לעמוד`, title: 'גרירה לעמוד' }, '⠿');
     dragFrom(grip, c);
     const points = pointsLabel(c);
+    const on = selected === c.no;
     return el(
       'li',
-      { class: 'bank-row', 'data-k': `bank-${c.no}` },
+      { class: `bank-row${on ? ' selected' : ''}`, 'data-k': `bank-${c.no}` },
       grip,
-      num(c.no, 'no'),
-      el('span', { class: 'bank-text', dir: 'auto' }, c.text),
+      el(
+        'button',
+        { class: 'bank-pick', type: 'button', 'data-k': `bank-pick-${c.no}`, 'aria-pressed': String(on), title: on ? 'ביטול הבחירה' : 'בחירה, ואז הקשה על הדף למיקום', onclick: () => pickRow(c.no) },
+        num(c.no, 'no'),
+        el('span', { class: 'bank-text', dir: 'auto' }, c.text),
+      ),
       el('span', { class: 'num bank-points' }, typeof points !== 'number' ? points : points ? `−${points}` : '0'),
       flagged || pending ? el('span', { class: 'bank-on' }, flagged ? 'בקבוצה' : 'הצעת AI') : null,
       g && !flagged && !pending
@@ -98,6 +110,18 @@ export function createBank(opts: BankOptions): Bank {
     });
   }
 
+  /** A tap on a row's text selects it; a tap on the selected one unselects it. */
+  function pickRow(no: number): void {
+    select(selected === no ? undefined : no);
+    opts.onSelect(selected);
+  }
+
+  function select(no: number | undefined): void {
+    if (no === selected) return;
+    selected = no;
+    render(shown);
+  }
+
   function render(g: GroupView | undefined): void {
     shown = g;
     const comments = opts.model.view.comments;
@@ -113,5 +137,5 @@ export function createBank(opts: BankOptions): Bank {
   }
   search.addEventListener('input', () => render(shown));
 
-  return { element, render };
+  return { element, render, selected: () => selected, select };
 }

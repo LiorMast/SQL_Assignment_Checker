@@ -2,6 +2,7 @@
 // Ported from the standalone grades viewer; the rules for applying edits are the shared applyEdits / gradeOf.
 import { applyEdits, autoFlagsOf, FIRST_MANUAL_NO, type GradeEdits, type GroupEdits } from '../../../grader/apply-edits';
 import type { Comment } from '../../../grader/comments';
+import { courseList, courseOf } from '../../../grader/courses';
 import { computedGradeOf, deductionsOf, gradeOf } from '../../../grader/grade';
 import type { Flag, StudentResult, Suggestion } from '../../../grader/types';
 import type { EditsPatch } from '../../shared/edits-patch';
@@ -13,10 +14,14 @@ export interface GradesBase {
   results: StudentResult[];
   /** Submissions whose results are older than their members (derived on the server until the next grade run). */
   stale: string[];
+  /** Each submission's course by ID (`coursesOf`): the list is split by course when there are several. */
+  courses: Record<string, string>;
 }
 
 export interface GroupView {
   name: string;
+  /** The group's course (its Moodle department). */
+  course: string;
   r: StudentResult;
   auto: StudentResult;
   ge: GroupEdits | undefined;
@@ -44,6 +49,8 @@ export interface GroupView {
 
 export interface GradesView {
   groups: GroupView[];
+  /** The courses to split the list by, a tab each (`courseList`): empty when the groups are from one department. */
+  courses: string[];
   comments: Comment[];
   uses: Map<number, number>;
   byName: Map<string, GroupView>;
@@ -58,7 +65,7 @@ const automaticOf = (base: GradesBase, name: string) => base.results.find((r) =>
 /** The group's automatic flags and its accepted suggestions: a suggestion becomes a flag like an automatic one. */
 const autoFlagsOfGroup = (base: GradesBase, edits: GradeEdits, name: string): Flag[] => {
   const auto = automaticOf(base, name);
-  return auto ? autoFlagsOf(auto, edits.groups?.[name]?.suggestions) : [];
+  return auto ? autoFlagsOf(auto, edits.groups?.[name], base.comments) : [];
 };
 const isAutomatic = (base: GradesBase, edits: GradeEdits, name: string, no: number) => autoFlagsOfGroup(base, edits, name).some((f) => f.no === no);
 
@@ -73,6 +80,8 @@ export function prune(edits: GradeEdits, base: GradesBase): GradeEdits {
     }
     if (g.flags && !Object.keys(g.flags).length) delete g.flags;
     if (g.suggestions && !Object.keys(g.suggestions).length) delete g.suggestions;
+    for (const [no, items] of Object.entries(g.suggestionItems ?? {})) if (!Object.keys(items).length) delete g.suggestionItems![no];
+    if (g.suggestionItems && !Object.keys(g.suggestionItems).length) delete g.suggestionItems;
     if (g.dismissed && !g.dismissed.length) delete g.dismissed;
     if (g.notes && !g.notes.length) delete g.notes;
     if (!g.graded) delete g.graded;
@@ -103,7 +112,7 @@ export function buildView(base: GradesBase, edits: GradeEdits): GradesView {
     const deducted = deductionsOf(r);
     const stale = base.stale.includes(r.id);
     return {
-      name, r, auto, ge, autoFlags, removed, suggestions, aiPending: suggestions.filter((s) => s.status === 'pending').length, students, idNumbers, deducted, computed: computedGradeOf(r),
+      name, course: courseOf(base.courses, r.id), r, auto, ge, autoFlags, removed, suggestions, aiPending: suggestions.filter((s) => s.status === 'pending').length, students, idNumbers, deducted, computed: computedGradeOf(r),
       grade: gradeOf(r),
       stale,
       needsReview: !r.graded || r.review.length > 0 || stale,
@@ -114,7 +123,7 @@ export function buildView(base: GradesBase, edits: GradeEdits): GradesView {
   });
   const uses = new Map<number, number>();
   for (const g of groups) for (const f of g.r.flags) uses.set(f.no, (uses.get(f.no) ?? 0) + 1);
-  return { groups, comments: Object.values(applied.comments), uses, byName: new Map(groups.map((g) => [g.name, g])) };
+  return { groups, courses: courseList(groups.map((g) => g.course)), comments: Object.values(applied.comments), uses, byName: new Map(groups.map((g) => [g.name, g])) };
 }
 
 const groupEdits = (edits: GradeEdits, name: string): GroupEdits => ((edits.groups ??= {})[name] ??= {});
@@ -206,19 +215,52 @@ export class GradesModel {
     return Object.values(this.base.comments).find((c) => c.no === no);
   }
 
+  /** How many places (items) the AI gave the group's suggestion `no`. */
+  private placesOf(name: string, no: number): number {
+    return automaticOf(this.base, name)?.suggestions?.find((s) => s.no === no)?.places?.length ?? 0;
+  }
+
+  /** Sets the decision on the whole suggestion `no` in the group's edits `g`. */
+  private static settle(g: GroupEdits, no: number, status: 'accepted' | 'rejected' | undefined): void {
+    const was = g.suggestions?.[no];
+    // A flag entry of the same comment is the grader's own (hand-added, or from Excel): it stays on reject and reset,
+    // and on accept it keeps its points and detail. Only the values given to an accepted suggestion's flag go with it.
+    if (status === 'accepted') {
+      if (g.flags?.[no] === null) delete g.flags[no];
+    } else if (was === 'accepted') delete g.flags?.[no];
+    if (status) (g.suggestions ??= {})[no] = status;
+    else delete g.suggestions?.[no];
+  }
+
+  /** Accepting decides the items left (the rejected ones stay rejected); rejecting and resetting decide them all. */
   private decide(name: string, nos: number[], status: 'accepted' | 'rejected' | undefined): boolean {
     return this.commit((e) => {
       const g = groupEdits(e, name);
       for (const no of nos) {
-        const was = g.suggestions?.[no];
-        // A flag entry of the same comment is the grader's own (hand-added, or from Excel): it stays on reject and reset,
-        // and on accept it keeps its points and detail. Only the values given to an accepted suggestion's flag go with it.
-        if (status === 'accepted') {
-          if (g.flags?.[no] === null) delete g.flags[no];
-        } else if (was === 'accepted') delete g.flags?.[no];
-        if (status) (g.suggestions ??= {})[no] = status;
-        else delete g.suggestions?.[no];
+        const items = g.suggestionItems?.[no];
+        if (status === 'accepted' && items) {
+          for (let i = 0; i < this.placesOf(name, no); i++) items[i] ??= 'accepted';
+          if (!Object.values(items).includes('accepted')) delete g.suggestionItems![no];
+        } else delete g.suggestionItems?.[no];
+        GradesModel.settle(g, no, status);
       }
+    });
+  }
+
+  /** The grader's decision on one item of a suggestion; the suggestion is settled once every item is decided. */
+  private decideItem(name: string, no: number, item: number, status: 'accepted' | 'rejected' | undefined): boolean {
+    const count = this.placesOf(name, no);
+    if (item < 0 || item >= count) return false;
+    return this.commit((e) => {
+      const g = groupEdits(e, name);
+      const items = ((g.suggestionItems ??= {})[no] ??= {});
+      // A suggestion decided as a whole has every item decided that way.
+      const whole = g.suggestions?.[no];
+      if (whole) for (let i = 0; i < count; i++) items[i] ??= whole;
+      if (status) items[item] = status;
+      else delete items[item];
+      const decided = Array.from({ length: count }, (_, i): 'accepted' | 'rejected' | undefined => items[i]);
+      GradesModel.settle(g, no, decided.includes(undefined) ? undefined : decided.includes('accepted') ? 'accepted' : 'rejected');
     });
   }
 
@@ -260,6 +302,8 @@ export class GradesModel {
     rejectSuggestion: (name: string, no: number): boolean => this.decide(name, [no], 'rejected'),
     /** Back to pending. */
     resetSuggestion: (name: string, no: number): boolean => this.decide(name, [no], undefined),
+    /** One item (place) of a suggestion with several; undefined: back to pending. */
+    decideItem: (name: string, no: number, item: number, status: 'accepted' | 'rejected' | undefined): boolean => this.decideItem(name, no, item, status),
     /** Accepts every suggestion still pending, as one step. */
     acceptAllSuggestions: (name: string): boolean =>
       this.decide(name, (this.view.byName.get(name)?.suggestions ?? []).filter((s) => s.status === 'pending').map((s) => s.no), 'accepted'),

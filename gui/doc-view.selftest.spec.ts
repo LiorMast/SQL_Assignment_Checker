@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { C } from '../exercises/ex1/comments';
 import type { GradeEdits } from '../grader/apply-edits';
-import type { StudentResult } from '../grader/types';
+import type { StudentResult, Submission } from '../grader/types';
 import type { MarksFile } from './shared/doc';
 import { ex1Results, makeDataRoot, SUB_ID, textPdf } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
@@ -27,10 +27,10 @@ test.describe('document view', () => {
   });
 
   /** A data root with the fixture's group (2-page PDF, two pending suggestions, one automatic flag) and a plain second group. */
-  async function setup(page: Page, info: TestInfo) {
+  async function setup(page: Page, info: TestInfo, mine: StudentResult[] = ex1Results()) {
     const root = makeDataRoot(info.outputPath('data'));
     fs.writeFileSync(path.join(root, '.work/ex1', SUB_ID, 'main.pdf'), await textPdf(page, PAGES));
-    const results: StudentResult[] = [...ex1Results(), { id: OTHER, graded: true, flags: [], review: [] }];
+    const results: StudentResult[] = [...mine, { id: OTHER, graded: true, flags: [], review: [] }];
     fs.writeFileSync(path.join(root, 'results/ex1/results.json'), JSON.stringify(results, null, 2));
     const server = await startTestServer(root);
     servers.push(server);
@@ -114,8 +114,63 @@ test.describe('document view', () => {
     await card.locator('[data-k="pin-accept"]').click();
     await expect.poll(() => edits()?.groups?.[SUB_ID]?.suggestions?.[no('ERD_ISA')]).toBe('accepted');
     await expect(pin).not.toHaveClass(/pending/);
+    // An approved AI pin is written in red, as a comment from the bank is.
+    await expect(pin).toHaveClass(/written/);
+    await expect(pin).toHaveText(C.ERD_ISA.text);
     // The panel shows it as a comment now.
     await expect(docView(page).locator(`.doc-side [data-k="pts-${no('ERD_ISA')}"]`)).toBeVisible();
+  });
+
+  test('each item of a suggestion with several is approved or rejected from its pin', async ({ page }, info) => {
+    const entity = no('ERD_MISSING_ENTITY');
+    const results = ex1Results();
+    const place = (x: number, y: number, detail: string) => ({ page: 1, x, y, detail });
+    Object.assign(results[0].suggestions![0], { points: 8, places: [place(0.3, 0.3, 'חסרה הישות א'), place(0.7, 0.7, 'חסרה הישות ב')] });
+    const { server, edits, errors } = await setup(page, info, results);
+    await openDoc(page, server);
+    const pins = docView(page).locator(`.pin[data-no="${entity}"]`);
+    await expect(pins).toHaveCount(2);
+    const card = page.locator('.pin-card');
+
+    await pins.first().click();
+    await expect(card.locator('[data-k="pin-accept"]')).toHaveText('אישור הכל');
+    await card.locator(`[data-k^="item-accept-${entity}-"]`).click();
+    await expect(card).toHaveCount(0);
+    // Still pending as a whole: one pin is approved (written in red), the other waits.
+    await expect(docView(page).locator(`.pin.pending[data-no="${entity}"]`)).toHaveCount(1);
+    await expect(docView(page).locator(`.pin.written[data-no="${entity}"]`)).toHaveText(C.ERD_MISSING_ENTITY.text);
+    await expect(pins).toHaveCount(2);
+
+    await docView(page).locator(`.pin.pending[data-no="${entity}"]`).click();
+    await card.locator(`[data-k^="item-reject-${entity}-"]`).click();
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.suggestions?.[entity]).toBe('accepted');
+    expect(Object.values(edits()!.groups![SUB_ID].suggestionItems![entity]).sort()).toEqual(['accepted', 'rejected']);
+    // The rejected item's pin is gone; the comment counts the one item kept, and names it.
+    await expect(pins).toHaveCount(1);
+    await expect(pins).not.toHaveClass(/pending/);
+    await expect(docView(page).locator(`.doc-side [data-k="pts-${entity}"]`)).toHaveValue('4');
+    // The kept pin's card can undo its item: the suggestion is pending again.
+    await pins.click();
+    await card.locator(`[data-k^="item-undo-${entity}-"]`).click();
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.suggestions?.[entity]).toBeUndefined();
+    await expect(docView(page).locator(`.doc-side [data-k="pts-${entity}"]`)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("the suggestions list decides a suggestion's items one by one", async ({ page }, info) => {
+    const entity = no('ERD_MISSING_ENTITY');
+    const results = ex1Results();
+    const place = (x: number, y: number, detail: string) => ({ page: 1, x, y, detail });
+    Object.assign(results[0].suggestions![0], { points: 8, places: [place(0.3, 0.3, 'חסרה הישות א'), place(0.7, 0.7, 'חסרה הישות ב')] });
+    const { server, edits } = await setup(page, info, results);
+    await openDoc(page, server);
+    const side = docView(page).locator('.doc-side');
+    await expect(side.locator(`[data-k="sug-item-${entity}-0"]`)).toContainText('חסרה הישות א');
+    await side.locator(`[data-k="item-reject-${entity}-0"]`).click();
+    await expect(side.locator(`[data-k="sug-item-${entity}-0"]`)).toHaveClass(/rejected/);
+    await side.locator(`[data-k="item-accept-${entity}-1"]`).click();
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.suggestionItems?.[entity]).toEqual({ 0: 'rejected', 1: 'accepted' });
+    await expect(side.locator(`[data-k="pts-${entity}"]`)).toHaveValue('4');
   });
 
   test('reject hides the pin', async ({ page }, info) => {
@@ -145,13 +200,13 @@ test.describe('document view', () => {
   test("the exercise's tabs stay on the PC in the document view; the tablet app hides them", async ({ page }, info) => {
     const { server } = await setup(page, info);
     await openDoc(page, server);
-    await expect(page.locator('.tabs')).toBeVisible();
+    await expect(page.locator('main > .tabs')).toBeVisible();
     await expect(page.locator('.topbar')).toBeHidden();
-    await page.locator('.tabs .tab', { hasText: 'דוחות' }).click();
+    await page.locator('main > .tabs .tab', { hasText: 'דוחות' }).click();
     await expect(page).toHaveURL(/#\/ex\/ex1\/reports$/);
     await page.goto(`${server.url}/?app=1#/ex/ex1/grades/${SUB_ID}/doc`);
     await expect(docView(page).locator('.doc-page')).toHaveCount(2);
-    await expect(page.locator('.tabs')).toBeHidden();
+    await expect(page.locator('main > .tabs')).toBeHidden();
   });
 
   test('prev/next follow the list filter; the filter survives', async ({ page }, info) => {
@@ -783,6 +838,45 @@ test.describe('document view', () => {
     expect(errors).toEqual([]);
   });
 
+  test('groups from two courses: a tab each, shared by the list and the groups pane, and prev/next stays in the course', async ({ page }, info) => {
+    const THIRD = '345612';
+    const { root, server, errors } = await setup(page, info, [...ex1Results(), { id: THIRD, graded: true, flags: [], review: [] }]);
+    // The fixture's group is in course A; the other two in B.
+    const manifestFile = path.join(root, '.work/ex1/manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as Submission[];
+    for (const id of [OTHER, THIRD]) manifest.push({ id, source: id, dept: 'B' });
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+
+    // Opening a group of course B selects B's tab.
+    await page.goto(`${server.url}/#/ex/ex1/grades/${OTHER}/doc`);
+    await docView(page).locator('[data-k="side-groups"]').click();
+    const paneTabs = groupsPane(page).locator('[data-k="course-tab"]');
+    await expect(paneTabs).toHaveText(['A (קבוצה אחת)', 'B (2 קבוצות)']);
+    await expect(paneTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(groupsPane(page).locator('.groups-row')).toHaveCount(2);
+    await expect(groupsPane(page).locator('[data-k="groups-count"]')).toHaveText('2 קבוצות');
+    // Prev/next go through course B only.
+    await page.locator('[data-k="doc-next"]').click();
+    await expect(docView(page).locator('.doc-title .name')).toHaveText(THIRD);
+    await expect(page.locator('[data-k="doc-next"]')).toBeDisabled();
+
+    // The list shows the same course, and its stats count that course.
+    await page.locator('#view-toggle').click();
+    const listTabs = page.locator('.list-area [data-k="course-tab"]');
+    await expect(listTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.item')).toHaveCount(2);
+    await expect(page.locator('#stats .stat').first().locator('b')).toHaveText('2');
+    await listTabs.nth(0).click();
+    await expect(page.locator('.item')).toHaveCount(1);
+    await expect(page.locator('.item .name')).toContainText(SUB_ID);
+    await expect(page.locator('#stats .stat').first().locator('b')).toHaveText('1');
+    // The pane follows the list's tab.
+    await page.locator('#view-toggle').click();
+    await expect(groupsPane(page).locator('[data-k="course-tab"]').nth(0)).toHaveAttribute('aria-selected', 'true');
+    await expect(groupsPane(page).locator('.groups-row')).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
   test("the groups pane's filter is the list's: it limits prev/next, and the list shows it", async ({ page }, info) => {
     const { server } = await setup(page, info);
     await openDoc(page, server);
@@ -922,6 +1016,77 @@ test.describe('document view', () => {
     const before = box.width;
     await docView(page).locator('[data-k="zoom-in"]').click();
     await expect.poll(async () => (await written.boundingBox())!.width).toBeGreaterThan(before * 1.1);
+  });
+
+  test('a comment selected in the bank is written in red where the page is tapped next, once', async ({ page }, info) => {
+    const { server, edits, marks } = await setup(page, info);
+    await openDoc(page, server);
+    await tool(page, 'pen');
+    const pick = bank(page).locator(`[data-k="bank-pick-${no('MISSING_FK')}"]`);
+    await pick.click();
+    // Selecting it takes the comment tool.
+    await expect(pick).toHaveAttribute('aria-pressed', 'true');
+    await expect(bank(page).locator(`[data-k="bank-${no('MISSING_FK')}"]`)).toHaveClass(/selected/);
+    await expect(docView(page).locator('[data-k="tool-pin"]')).toHaveAttribute('aria-pressed', 'true');
+    const p = await at(page, 1, 0.4, 0.3);
+    await page.mouse.click(p.x, p.y);
+    const written = docView(page).locator(`.pin.written[data-no="${no('MISSING_FK')}"]`);
+    await expect(written).toHaveText(C.MISSING_FK.text);
+    await expect(page.locator('.picker')).toHaveCount(0);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toEqual({});
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    const pin = marks()!.marks[0] as { x: number; y: number; written?: true };
+    expect([pin.written, Math.round(pin.x * 10), Math.round(pin.y * 10)]).toEqual([true, 4, 3]);
+    // Placed once: the selection is cleared, and the next tap opens the picker.
+    await expect(pick).toHaveAttribute('aria-pressed', 'false');
+    const q = await at(page, 1, 0.6, 0.6);
+    await page.mouse.click(q.x, q.y);
+    await expect(page.locator('.picker')).toBeVisible();
+  });
+
+  test('one size for the red text: the buttons change it for every comment, and it is kept for the exercise', async ({ page }, info) => {
+    const { server, root } = await setup(page, info);
+    const settingsFile = path.join(root, 'manual-submissions/ex1/annotations/settings.json');
+    await openDoc(page, server);
+    // A comment from the bank and an approved AI pin, both written in red.
+    await bank(page).locator(`[data-k="bank-pick-${no('MISSING_FK')}"]`).click();
+    const p = await at(page, 1, 0.4, 0.3);
+    await page.mouse.click(p.x, p.y);
+    await docView(page).locator(`.pin[data-no="${no('ERD_ISA')}"]`).click();
+    await page.locator('.pin-card [data-k="pin-accept"]').click();
+    const written = docView(page).locator('.pin.written');
+    await expect(written).toHaveCount(2);
+    const sizes = () => written.evaluateAll((nodes) => nodes.map((n) => parseFloat(getComputedStyle(n).fontSize)));
+    const [a, b] = await sizes();
+    expect(a).toBeCloseTo(b, 1);
+
+    await docView(page).locator('[data-k="text-larger"]').click();
+    await expect.poll(async () => (await sizes())[0]).toBeGreaterThan(a * 1.1);
+    const [c, d] = await sizes();
+    expect(c).toBeCloseTo(d, 1);
+    await expect.poll(() => readJson<{ textSize: number }>(settingsFile)?.textSize).toBe(0.019);
+    // Kept for the exercise: a reload shows the same size.
+    await openDoc(page, server);
+    await expect.poll(async () => (await sizes())[0]).toBeCloseTo(c, 1);
+
+    // The server refuses a size outside the steps' range.
+    const refused = await page.request.put(`${server.url}/api/exercises/ex1/doc-settings`, { headers: { 'X-Grader': '1' }, data: { textSize: 1 } });
+    expect(refused.status()).toBe(400);
+  });
+
+  test('a bank selection is cancelled by tapping it again, by Esc and by another tool', async ({ page }, info) => {
+    const { server } = await setup(page, info);
+    await openDoc(page, server);
+    const pick = bank(page).locator(`[data-k="bank-pick-${no('MISSING_FK')}"]`);
+    await pick.click();
+    await pick.click();
+    await expect(pick).toHaveAttribute('aria-pressed', 'false');
+    await pick.click();
+    await page.keyboard.press('Escape');
+    await expect(pick).toHaveAttribute('aria-pressed', 'false');
+    await pick.click();
+    await tool(page, 'box');
+    await expect(pick).toHaveAttribute('aria-pressed', 'false');
   });
 
   test('✎ and "עריכת הטבלה" open the comments table', async ({ page }, info) => {

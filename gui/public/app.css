@@ -350,6 +350,11 @@ main > h1:first-child { margin-bottom: 16px; }
 }
 .tab:hover { color: var(--text); }
 .tab[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+button.tab { background: none; border-top: 0; border-inline: 0; cursor: pointer; }
+/* The grades tab's course tabs (the list and the groups pane): one course at a time. */
+.course-tabs { margin-bottom: 12px; }
+.course-tabs[hidden] { display: none; }
+.course-tabs .tab-count { white-space: nowrap; }
 
 @media (max-width: 600px) {
   .topbar { padding: 8px 16px; }
@@ -454,6 +459,15 @@ main > h1:first-child { margin-bottom: 16px; }
 .sug-points { color: var(--bad); font-weight: 700; padding-top: 2px; }
 .sug-actions { display: flex; gap: 6px; }
 .sug-rejected { display: flex; flex-direction: column; gap: 6px; }
+/* The items of a suggestion with several, each decided alone. */
+.sug-items { margin: 6px 0 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 4px; }
+.sug-item-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sug-item-text { flex: 1; color: var(--text); }
+.sug-item-row.rejected .sug-item-text { text-decoration: line-through; color: var(--muted); }
+.sug-item-actions { display: flex; align-items: center; gap: 6px; }
+.sug-item-actions .mark.accepted, .card-item .mark.accepted { color: var(--good); }
+.sug-item-actions .mark.rejected, .card-item .mark.rejected { color: var(--muted); }
+.card-item .mark { font-size: 12px; font-weight: 600; margin-inline-end: auto; }
 
 /* The submission panel */
 .submission { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; }
@@ -513,7 +527,8 @@ main.doc-mode .top { margin-bottom: 8px; }
 .doc-toolbar .btn[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .doc-title { display: flex; align-items: baseline; gap: 10px; flex: 1; min-width: 160px; font-weight: 600; }
 .doc-title .ids { color: var(--muted); font-weight: 400; font-size: 14px; }
-.doc-tools, .doc-zoom { display: flex; gap: 4px; align-items: center; }
+.doc-tools, .doc-zoom, .doc-textsize { display: flex; gap: 4px; align-items: center; }
+.doc-textsize { padding-inline: 4px; border-inline: 1px solid var(--line); }
 /* The group's "checked" box and grade field (doc/view.ts): in the collapsed full-screen toolbar too. */
 .doc-grade { display: flex; gap: 4px; align-items: center; }
 .doc-grade:empty { display: none; }
@@ -555,6 +570,22 @@ main.doc-mode .top { margin-bottom: 8px; }
 .pick-side { color: var(--muted); }
 .doc-side { overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .doc-side .body { padding: 12px; }
+/* The fact checklist: the fact sheet as the AI review found it, between the group's panel and the comment bank. */
+.facts { border-top: 1px solid var(--line); padding: 12px; }
+.facts-head { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 32px; }
+.facts-head h3 { margin: 0; font-size: 15px; flex: 1; }
+.fact-count { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.fact-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.fact-row { display: flex; align-items: start; gap: 8px; width: 100%; min-height: 40px; padding: 4px; border: 0; border-radius: 8px; background: none; text-align: start; font-size: 14px; }
+button.fact-row { cursor: pointer; }
+button.fact-row:hover { background: var(--sunken); }
+.fact-mark { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; margin-top: 1px; }
+.fact-text { flex: 1; display: flex; flex-direction: column; }
+.fact-note { color: var(--muted); font-size: 13px; }
+.fact-mark.missing, .fact-count.missing { background: var(--bad-soft); color: var(--bad); }
+.fact-mark.wrong, .fact-count.wrong { background: var(--warn-soft); color: var(--warn); }
+.fact-mark.unclear, .fact-count.unclear { background: var(--sunken); color: var(--muted); }
+.fact-mark.done, .fact-count.done { background: var(--good-soft); color: var(--good); }
 /* The comment bank: the whole comments table under the group's panel. */
 .bank { border-top: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .bank-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -564,6 +595,9 @@ main.doc-mode .top { margin-bottom: 8px; }
 .bank-row { display: flex; align-items: center; gap: 6px; min-height: 40px; font-size: 14px; border-radius: 8px; padding: 2px 4px; }
 .bank-row:hover { background: var(--sunken); }
 .bank-text { flex: 1; }
+/* A tap on a row's number and text selects it, to place it with the next tap on a page. */
+.bank-pick { flex: 1; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.bank-row.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .bank-points { color: var(--muted); white-space: nowrap; }
 .bank-on { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--edit-soft); color: var(--edit); white-space: nowrap; }
 .bank-grip { touch-action: none; cursor: grab; border: 0; background: none; color: var(--muted); font-size: 18px; min-width: 32px; min-height: 40px; padding: 0; }
@@ -584,6 +618,8 @@ main.doc-mode .top { margin-bottom: 8px; }
 /* The groups pane: the list's search, filter and sort, and one row per group. */
 .groups-pane { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .groups-pane .tools { margin: 0; gap: 8px; }
+.groups-pane .course-tabs { margin: 0 0 8px; }
+.groups-pane .course-tabs .tab { flex: 1 1 0; min-width: 0; padding: 6px; min-height: 44px; white-space: normal; line-height: 1.3; }
 .groups-pane .tools input[type=search] { flex-basis: 100%; }
 .groups-pane .tools select { flex: 1; }
 .groups-pane .chips { margin: 0; }
@@ -628,8 +664,10 @@ main.doc-mode .top { margin-bottom: 8px; }
 }
 .pin.pending { background: #fff; color: var(--edit); border: 2px dashed var(--edit); }
 .pin.faded { opacity: .4; }
-/* A comment dropped from the bank, written on the page in red (the size is set inline, in cqw: gui/client/doc/pages.ts). */
+/* A comment from the bank or an approved AI suggestion, written on the page in red; its size is the exercise's setting (a
+   fraction of the page's width in --written-size, set by gui/client/doc/pages.ts), in cqw of .doc-pins. */
 .pin.written {
+  font-size: calc(var(--written-size, 0.016) * 100cqw);
   min-width: 0; width: max-content; max-width: 40%; height: auto; padding: 0; border: 0; border-radius: 0; background: none;
   box-shadow: none; color: #e03131; font-family: system-ui, sans-serif; font-weight: 600; line-height: 1.3; text-align: start;
   white-space: normal; text-shadow: 0 0 2px #fff, 0 0 2px #fff;
@@ -641,7 +679,11 @@ main.doc-mode .top { margin-bottom: 8px; }
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.2); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 14px;
 }
 .pin-card p { margin: 0; color: var(--muted); }
-.pin-card .sug-detail { color: var(--text); }
+.pin-card .sug-detail, .pin-card .sug-item { color: var(--text); }
+/* A pin the fact checklist opened: it pulses twice. */
+.pin.flash { animation: pin-flash 0.6s ease-in-out 2; }
+@keyframes pin-flash { 50% { transform: translate(-50%, -50%) scale(1.6); box-shadow: 0 0 0 6px var(--accent-soft); } }
+@media (prefers-reduced-motion: reduce) { .pin.flash { animation: none; outline: 3px solid var(--accent); } }
 .card-head { display: flex; align-items: start; gap: 8px; }
 .card-head strong { flex: 1; }
 .card-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }

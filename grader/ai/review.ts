@@ -3,33 +3,56 @@ import path from 'node:path';
 import { z } from 'zod';
 import { pipelines } from '../../exercises/pipelines';
 import { exercises, type ExerciseInfo } from '../../exercises/registry';
+import { renderDir, renderPage } from '../../gui/doc/render';
 import type { Comment } from '../comments';
 import { sha256, writeFileAtomic } from '../files';
 import { firstLine } from '../grader';
-import { cacheDir, materialDir, ROOT, workDir } from '../paths';
+import { materialDir, workDir } from '../paths';
 import { runPool } from '../pool';
 import type { Submission } from '../types';
 import { AI_UNAVAILABLE, extractFile, loadExtract } from './extract';
+import { loadFacts } from './facts';
+import { copyReferences, type References } from './references';
 import { AI_CONCURRENCY, runAi } from './run';
 
 /** How the review explains a statement that failed on SQL Server; only 'student-error' may cost points. */
 export const FAILURE_CAUSES = ['student-error', 'pdf-artifact', 'other-dialect'] as const;
 export type FailureCause = (typeof FAILURE_CAUSES)[number];
 
-/** The review's answer for an exercise: `key` is one of the comments the AI may suggest (by: 'ai'). Text fields are Hebrew. */
+/** How the review finds a fact of the fact sheet in the submission. */
+export const FACT_STATUSES = ['done', 'missing', 'wrong', 'unclear'] as const;
+export type FactStatus = (typeof FACT_STATUSES)[number];
+
+/**
+ * The review's answer for an exercise: `key` is one of the comments the AI may suggest (by: 'ai'). Text fields are
+ * Hebrew. Each suggestion has a place per item: the point of the page it is about (fractions of the page image), with
+ * the text there when it is text, and the facts it is about.
+ */
 export function reviewSchema(info: ExerciseInfo) {
   const keys = Object.values(info.comments).filter((c) => c.by === 'ai').map((c) => c.key);
   return z.object({
     suggestions: z.array(
       z.object({
         key: z.enum(keys as [string, ...string[]]),
-        times: z.number().int().min(1).optional(),
         detail: z.string(),
         evidence: z.string(),
-        page: z.number().int().optional(),
         reason: z.string(),
+        places: z
+          .array(
+            z.object({
+              page: z.number().int().min(1),
+              x: z.number().min(0).max(1),
+              y: z.number().min(0).max(1),
+              quote: z.string().optional(),
+              detail: z.string(),
+              facts: z.array(z.string()),
+            }),
+          )
+          .min(1),
       }),
     ),
+    /** One entry per fact of the fact sheet: what the submission did with it. */
+    checklist: z.array(z.object({ fact: z.string(), status: z.enum(FACT_STATUSES), note: z.string(), page: z.number().int().min(1).optional() })),
     /** Entity → the student's table for it, for the entities no table name matched. */
     tableMap: z.record(z.string(), z.string()),
     failedStatements: z.array(z.object({ index: z.number().int(), cause: z.enum(FAILURE_CAUSES), note: z.string() })),
@@ -71,35 +94,6 @@ export function loadReview(ex: string, id: string): ReviewFile | undefined {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
 }
 
-/**
- * Fresh copies of only the exercise's reference files in .cache/ai/<ex>/reference/, the one folder the review reads
- * besides the submission's: exercises/<ex>/ holds every student's submission and the worksheets, so it is never given.
- */
-interface References {
-  dir: string;
-  files: string[];
-  /** The names of the reference files that are missing: the AI reviews without them. */
-  missing: string[];
-}
-
-function copyReferences(ex: string, references: Record<string, string>): References {
-  const dir = path.join(cacheDir, 'ai', ex, 'reference');
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
-  const files: string[] = [];
-  const missing: string[] = [];
-  for (const [name, source] of Object.entries(references)) {
-    if (!fs.existsSync(source)) {
-      console.warn(`  ! review: ${path.relative(ROOT, source)} is missing; the AI reviews without it`);
-      missing.push(name);
-      continue;
-    }
-    fs.copyFileSync(source, path.join(dir, name));
-    files.push(path.join(dir, name));
-  }
-  return { dir, files, missing };
-}
-
 /** The comments the AI may suggest, with their text and points, then those the automatic checks decide. */
 function commentsPrompt(info: ExerciseInfo): string {
   const comments = Object.values(info.comments).filter((c) => c.section);
@@ -124,21 +118,52 @@ function partsPrompt(ex: string, id: string): string {
 
 type Suggestion = ReviewResult['suggestions'][number];
 
-/** One suggestion per key (a comment counts once): a repeated key's items are added to the first. */
+/** One suggestion per key (a comment counts once): a repeated key's places are added to the first. */
 function mergeByKey(suggestions: Suggestion[]): Suggestion[] {
   const byKey = new Map<string, Suggestion>();
   for (const s of suggestions) {
     const first = byKey.get(s.key);
     if (!first) {
-      byKey.set(s.key, { ...s });
+      byKey.set(s.key, { ...s, places: [...s.places] });
       continue;
     }
-    first.times = (first.times ?? 1) + (s.times ?? 1);
+    first.places.push(...s.places);
     first.detail = `${first.detail}; ${s.detail}`;
     first.evidence = `${first.evidence}; ${s.evidence}`;
     first.reason = `${first.reason} ${s.reason}`;
   }
   return [...byKey.values()];
+}
+
+/**
+ * The answer kept within the submission: places on a page the PDF doesn't have are dropped (with a review reason), a
+ * checklist entry keeps its page only when the PDF has it, and entries of facts the sheet doesn't have (or a fact's
+ * second entry) are ignored. Pure.
+ */
+export function withinSubmission(r: ReviewResult, pages: number, factIds: Set<string>, reviews: string[]): ReviewResult {
+  const dropped: string[] = [];
+  const suggestions = mergeByKey(r.suggestions).map((s) => {
+    const places = s.places.filter((p) => p.page <= pages);
+    if (places.length < s.places.length) dropped.push(s.key);
+    return { ...s, places };
+  });
+  if (dropped.length) reviews.push(`ה-AI מיקם הערות בעמוד שאינו קיים בהגשה (${[...new Set(dropped)].join(', ')}) – המיקום הושמט`);
+  const seen = new Set<string>();
+  const checklist = r.checklist
+    .filter((c) => factIds.has(c.fact) && !seen.has(c.fact) && seen.add(c.fact))
+    .map(({ page, ...c }) => (page !== undefined && page <= pages ? { ...c, page } : c));
+  return { ...r, suggestions, checklist };
+}
+
+/** Each page of the PDF as an image (the document view's own renders), for placing the comments; none when poppler fails. */
+async function pageImages(pdf: string, ex: string, id: string, pages: number): Promise<string[]> {
+  try {
+    const images: string[] = [];
+    for (let page = 1; page <= pages; page++) images.push(await renderPage(pdf, renderDir(ex, id), 'main', page));
+    return images;
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -154,13 +179,15 @@ export async function reviewAll(ex: string, subs: Submission[], opts: { refresh?
   const spec = pipelines[ex].review;
   const schema = reviewSchema(info);
   const promptFile = path.join(materialDir(ex), 'ai', 'review.md');
-  const references = opts.skipAi ? undefined : copyReferences(ex, spec.references);
+  const references = opts.skipAi ? undefined : await copyReferences(ex, 'reference', spec.references);
+  const facts = references && loadFacts(ex, path.join(references.dir, 'facts.json'));
 
   const reviewOne = async (sub: Submission, references: References): Promise<ReviewFile> => {
     const dir = path.join(workDir(ex), sub.id);
     const imagesDir = path.join(dir, 'images');
     const images = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir).sort() : [];
     const pages = (JSON.parse(fs.readFileSync(path.join(dir, 'pages.json'), 'utf8')) as unknown[]).length;
+    const pageFiles = await pageImages(path.join(dir, sub.mainPdf!), ex, sub.id, pages);
     const extract = extractFile(ex, sub.id);
     const context = spec.context(sub);
     const inputs = inputHashes(context.inputs);
@@ -168,6 +195,9 @@ export async function reviewAll(ex: string, subs: Submission[], opts: { refresh?
     const prompt = [
       'Review this submission, following your instructions.',
       `main.pdf has ${pages} pages.`,
+      pageFiles.length
+        ? `Each page as an image, for placing the comments (x and y are fractions of the image): ${pageFiles.map((f, i) => `page ${i + 1}: ${path.relative(dir, f)}`).join(', ')}.`
+        : 'There are no page images: give x and y as fractions of the PDF page as you see it.',
       images.length ? `Images from the PDF: ${images.map((f) => `images/${f}`).join(', ')}.` : 'The PDF has no extracted images.',
       partsPrompt(ex, sub.id),
       names.length ? `The reference folder: ${references.dir} (${names.join(', ')}).` : 'There are no reference files.',
@@ -189,7 +219,8 @@ export async function reviewAll(ex: string, subs: Submission[], opts: { refresh?
     });
     if (!r.ok) return { ai: false, reviews: [`${AI_UNAVAILABLE} (סקירה): ${r.reason}`] };
     const reviews = references.missing.map((name) => `סקירת ה-AI נעשתה בלי קובץ הייחוס ${name}, שחסר – יש לבדוק ידנית את הסקירה`);
-    return { ai: true, inputs, ...(reviews.length && { reviews }), ...r.value, suggestions: mergeByKey(r.value.suggestions) };
+    const value = withinSubmission(r.value, pages, new Set(facts?.facts.map((f) => f.id)), reviews);
+    return { ai: true, inputs, ...(reviews.length && { reviews }), ...value };
   };
 
   await runPool(

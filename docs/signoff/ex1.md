@@ -163,6 +163,13 @@ Sections cap their deductions: ERD 30, tables in 3NF 20, constraints 15, DDL 35.
 | 24 | `MISSING_DDL` | 35 | DDL (ddl) | auto | לא הוגש DDL |
 | 25 | `OTHER_DIALECT` | 0 | DDL (ddl) | auto | נכתב בתחביר של מערכת אחרת – התקבל ללא הורדת נקודות |
 | 26 | `OCR_SOURCE` | 0 | DDL (ddl) | auto | ה-DDL הוגש כתמונה – נבדק ידנית |
+| 27 | `ERD_REDUNDANT_ENTITY` | 2 per item, max 6 | תרשים ERD (erd) | ai | ישות מיותרת בתרשים (שאינה נדרשת בסיפור) |
+| 28 | `ERD_WRONG_RELATIONSHIP` | 3 per item, max 9 | תרשים ERD (erd) | ai | קשר שגוי בתרשים (בין ישויות שאינן קשורות כך בסיפור) |
+| 29 | `NF_MISSING_TABLE` | 3 per item, max 12 | טבלאות בנרמול 3 (nf) | ai | טבלה חסרה בטבלאות בנרמול 3 |
+| 30 | `DDL_MISSING_CONSTRAINT` | 1 per item, max 6 | DDL (ddl) | ai | אילוץ הנובע מהסיפור חסר ב-DDL |
+
+Comments 27–30 came with the fact-sheet review (§6); their points are a proposal to confirm. `DDL_MISSING_CONSTRAINT` is only for a constraint the story implies that the automatic rules above (§2) don't check, for example a UNIQUE license number or a positive number of seats.
+
 
 ## 5. Before you grade: checklist
 
@@ -201,3 +208,13 @@ Sections cap their deductions: ERD 30, tables in 3NF 20, constraints 15, DDL 35.
    - Then enter the rest, with "Notify students: No" on every save, in both courses.
 7. **A late or emailed submission:** put it in `manual-submissions/ex1/`, then run a full `npm run grade -- ex1`. `--student` refuses a new or replaced manual submission.
 8. **The one Word submission** is converted again on every full grade. Each full grade therefore makes 2 new AI calls, and its suggestions may change. Re-check its accepted suggestions after each full grade.
+
+## 6. The fact sheet (`exercises/ex1/reference/facts.json`)
+
+The AI review checks each submission against this sheet, fact by fact: what the submission did and did not do in the ERD, the tables in 3NF and the DDL. `npm run facts -- ex1` built it once, with the AI, from the brief, the staff's solution (`פתרון מטלה 1.doc`) and `reference/schema.sql`.
+
+- **Read it before grading.** Every fact has a part (`erd`, `nf`, `ddl`), a Hebrew text, the accepted alternatives and the comment that applies when the fact is missing or wrong.
+- **Edit it by hand** to fix or add a fact. `npm run facts -- ex1` never overwrites it; `--force` builds it again from scratch and loses your edits.
+- After a change, run `npm run grade -- ex1`. The review's cache key covers the sheet, so every submission is reviewed again (one Opus call each).
+- In the document view, the comments pane shows each submission's checklist ("רשימת עובדות"). A missing or wrong fact opens its pin on the page.
+- DDL facts that the automatic checks cover (§2) get a status in the checklist but never an AI suggestion. A constraint the automatic checks don't cover gets `DDL_MISSING_CONSTRAINT` (§4).

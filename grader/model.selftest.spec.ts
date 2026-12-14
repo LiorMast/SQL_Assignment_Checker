@@ -61,6 +61,13 @@ test('editsProblem rejects suggestions value "maybe"', () => {
   expect(problem).toContain('suggestions');
 });
 
+test('editsProblem checks suggestionItems', () => {
+  expect(editsProblem({ version: 1, groups: { S1: { suggestionItems: { '1': { '0': 'accepted', '2': 'rejected' } } } } })).toBeUndefined();
+  expect(editsProblem({ version: 1, groups: { S1: { suggestionItems: { '1': { '0': 'maybe' } } } } })).toContain('suggestionItems');
+  expect(editsProblem({ version: 1, groups: { S1: { suggestionItems: { '1': { x: 'accepted' } } } } })).toContain('item number');
+  expect(editsProblem({ version: 1, groups: { S1: { suggestionItems: { '1': 'accepted' } } } })).toContain('suggestionItems');
+});
+
 test('moodleFeedback has no ID lines', () => {
   const text = moodleFeedback(result({ flags: [flag(1, 4)] }));
   expect(text).not.toContain('ת"ז');

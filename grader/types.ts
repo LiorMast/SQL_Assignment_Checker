@@ -45,12 +45,29 @@ export interface Flag {
   sectionPoints?: number;
 }
 
+/** One item of an AI suggestion where it sits in the PDF: x and y are fractions of the page; quote is the text there. */
+export interface Place {
+  page: number;
+  x: number;
+  y: number;
+  quote?: string;
+  /** Hebrew: this item (e.g. which entity is missing). */
+  detail: string;
+  /** The fact sheet's facts this item is about. */
+  facts?: string[];
+}
+
 /** A judgment-call comment proposed by the AI; it costs nothing until the grader accepts it. */
 export interface Suggestion extends Flag {
   evidence: string;
+  /** The page the evidence names (suggestions from before places). */
   page?: number;
+  /** One per item, where the item sits in the PDF. */
+  places?: Place[];
   reason: string;
   status?: 'pending' | 'accepted' | 'rejected';
+  /** The grader's decision on each place, one per place (set with the hand edits, like `status`). */
+  items?: ('pending' | 'accepted' | 'rejected')[];
 }
 
 export interface StudentResult {

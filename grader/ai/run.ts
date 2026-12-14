@@ -15,12 +15,14 @@ export const aiStats = { calls: 0 };
 export interface AiTask<T> {
   ex: string;
   subId: string;
-  name: 'extract' | 'review';
+  name: 'extract' | 'review' | 'facts';
   /** The system prompt file (exercises/<ex>/ai/<task>.md). */
   promptFile: string;
   prompt: string;
-  /** --add-dir. The cwd is always the submission's work dir. */
+  /** --add-dir. */
   dirs: string[];
+  /** The working folder; default: the submission's work dir (.work/<ex>/<subId>). */
+  cwd?: string;
   schema: z.ZodType<T>;
   /** Files whose contents are part of the cache key. */
   inputs: string[];
@@ -73,7 +75,7 @@ export async function runAi<T>(task: AiTask<T>): Promise<AiResult<T>> {
   for (let attempt = 1; attempt <= 2; attempt++) {
     const reply = await limited(() => {
       aiStats.calls++;
-      return callClaude({ prompt: task.prompt, systemPromptFile: task.promptFile, jsonSchema, dirs: task.dirs, cwd: path.join(workDir(task.ex), task.subId) });
+      return callClaude({ prompt: task.prompt, systemPromptFile: task.promptFile, jsonSchema, dirs: task.dirs, cwd: task.cwd ?? path.join(workDir(task.ex), task.subId) });
     });
     if (!reply.ok) {
       if (!reply.retry) return { ok: false, reason: reply.reason };

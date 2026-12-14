@@ -132,6 +132,8 @@ export function compareSheet(
     const text = textOf(at(row, 'text'));
     const points = numberOf(at(row, 'points'));
     const comment = table.get(commentNo);
+    // A workbook with a sheet per course repeats the table on each: the first sheet that changes a comment wins.
+    if (comment && comments.some((c) => c.no === comment.no)) continue;
     if (comment) {
       const change: SheetCommentChange = { no: comment.no };
       if (text && text !== comment.text.trim()) change.text = text;
@@ -228,7 +230,7 @@ export function compareSheet(
  */
 export function changesToEdits(changes: SheetChanges, edits: GradeEdits | undefined, automatic: StudentResult[]): GradeEdits {
   const result: GradeEdits = structuredClone(edits ?? { version: 1 });
-  const byName = new Map(automatic.map((r) => [r.group ?? r.id, new Set(autoFlagsOf(r, result.groups?.[r.group ?? r.id]?.suggestions).map((f) => f.no))]));
+  const byName = new Map(automatic.map((r) => [r.group ?? r.id, new Set(autoFlagsOf(r, result.groups?.[r.group ?? r.id]).map((f) => f.no))]));
   for (const change of changes.comments) {
     const edit = ((result.comments ??= {})[change.no] ??= {});
     if (change.text !== undefined) edit.text = change.text;

@@ -14,9 +14,10 @@ import { resultsDir } from '../../grader/paths';
 import { readRawResults } from '../../grader/results';
 import type { StudentResult } from '../../grader/types';
 import { HttpError } from '../http';
-import { boxSvg, inkSvg, WRITTEN_COLOR, WRITTEN_SIZE, type DocInfo, type DocPage, type PinMark } from '../shared/doc';
+import { approvedSuggestion, boxSvg, computedPins, inkSvg, rejectedItem, WRITTEN_COLOR, WRITTEN_SIZE, type DocInfo, type DocPage, type PinMark } from '../shared/doc';
 import { basePdf, docInfo } from './doc-info';
 import { renderDir, renderPage } from './render';
+import { loadDocSettings } from './settings';
 
 export interface ExportInput {
   title: string;
@@ -26,6 +27,8 @@ export interface ExportInput {
   info: DocInfo;
   /** The pages' PNG files, in order (next to the HTML when it is printed). */
   images: string[];
+  /** The written comments' font size, a fraction of the page's width (DocSettings); WRITTEN_SIZE by default. */
+  textSize?: number;
 }
 
 const pct = (n: number) => `${Math.round(n * 10_000) / 100}%`;
@@ -49,13 +52,16 @@ section.feedback { overflow: visible; break-after: auto; padding: 40pt 48pt; box
 /** The HTML Chromium prints. Pure. */
 export function exportHtml(input: ExportInput): string {
   const { result, info } = input;
+  const textSize = input.textSize ?? WRITTEN_SIZE;
   const pages: DocPage[] = (info.layer === 'tablet' ? info.tabletPages : info.pages) ?? [];
   const current = new Map(result.flags.map((f) => [f.no, f]));
-  // A current comment's stored pins, else its computed place.
-  const stored = info.marks.filter((m): m is PinMark => m.kind === 'pin' && current.has(m.no));
-  const pins: { no: number; page: number; x: number; y: number; written?: true }[] = [
-    ...stored.map(({ no, page, x, y, written }) => ({ no, page, x, y, written })),
-    ...[...current.keys()].filter((no) => !stored.some((m) => m.no === no) && info.anchors[no]).map((no) => ({ no, ...info.anchors[no] })),
+  // A current comment's stored pins, else its computed place; never an item of a suggestion the grader rejected.
+  const shown = (no: number, item: number | undefined) => current.has(no) && !rejectedItem(result.suggestions, no, item);
+  const stored = info.marks.filter((m): m is PinMark => m.kind === 'pin' && shown(m.no, m.item));
+  // An approved AI suggestion's places are written in red, as a comment from the bank is.
+  const pins: { no: number; page: number; x: number; y: number; written?: boolean }[] = [
+    ...stored.map(({ no, page, x, y, written, item }) => ({ no, page, x, y, written: written || approvedSuggestion(result.suggestions, no, item) })),
+    ...computedPins(info.anchors, stored, shown).map(({ no, page, x, y, item }) => ({ no, page, x, y, written: approvedSuggestion(result.suggestions, no, item) })),
   ];
   const sizes = [...new Set(pages.map((p) => `${p.width}pt ${p.height}pt`))];
   const sizeClass = (p: DocPage) => `s${sizes.indexOf(`${p.width}pt ${p.height}pt`)}`;
@@ -70,7 +76,7 @@ export function exportHtml(input: ExportInput): string {
       .map((pin) => {
         const f = current.get(pin.no)!;
         if (pin.written) {
-          return `<div class="written" dir="auto" style="left: ${pct(pin.x)}; top: ${pct(pin.y)}; font-size: ${Math.round(p.width * WRITTEN_SIZE * 100) / 100}pt">${escapeHtml(f.text)}</div>`;
+          return `<div class="written" dir="auto" style="left: ${pct(pin.x)}; top: ${pct(pin.y)}; font-size: ${Math.round(p.width * textSize * 100) / 100}pt">${escapeHtml(f.text)}</div>`;
         }
         // The callout opens toward the page's middle, so it stays on the page.
         const side = pin.x > 0.5 ? `right: calc(${pct(1 - pin.x)} + 10pt)` : `left: calc(${pct(pin.x)} + 10pt)`;
@@ -116,7 +122,7 @@ export async function exportAnnotated(ex: string, id: string): Promise<string> {
   const html = path.join(dir, `export-${unique}.html`);
   const out = path.join(resultsDir(ex), 'annotated', `${fileName(result.group ?? result.id)}.pdf`);
   const temp = `${out}.${unique}.tmp`;
-  fs.writeFileSync(html, exportHtml({ title: exercise.title, result, info, images }));
+  fs.writeFileSync(html, exportHtml({ title: exercise.title, result, info, images, textSize: loadDocSettings(ex).textSize }));
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const { chromium } = await import('@playwright/test');
   const browser = await chromium.launch();
