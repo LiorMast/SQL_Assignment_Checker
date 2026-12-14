@@ -53,9 +53,9 @@ export class MarksStore {
     return old ? this.change(mark, undefined, { put: old }) : this.add(mark);
   }
 
-  remove(markId: string): Promise<void> {
+  remove(markId: string, undoAlso?: () => void): Promise<void> {
     const old = this.marks.find((m) => m.id === markId);
-    return old ? this.change(undefined, markId, { put: old }) : Promise.resolve();
+    return old ? this.change(undefined, markId, { put: old, also: undoAlso }) : Promise.resolve();
   }
 
   /** Resolves once every change made so far was saved (or failed). */

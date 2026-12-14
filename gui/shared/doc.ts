@@ -7,10 +7,11 @@ export type Layer = 'main' | 'tablet';
 /**
  * A comment's place on a page (any comment number: the exercise's, the procedure's or a hand-added one). written: the
  * comment's text is written there in red (dropped from the comment bank), centred on (x, y), instead of a numbered pin.
+ * deducts: writing it deducted the comment (added it to the group, or once more), so deleting it gives the points back.
  * item: the computed place this pin was dragged from (Anchor.item), which it replaces; without it the pin replaces
  * every computed place of its comment.
  */
-export interface PinMark { id: string; kind: 'pin'; page: number; x: number; y: number; no: number; written?: true; item?: number }
+export interface PinMark { id: string; kind: 'pin'; page: number; x: number; y: number; no: number; written?: true; deducts?: true; item?: number }
 /** A highlighted area, optionally tied to a comment. */
 export interface BoxMark { id: string; kind: 'box'; page: number; x: number; y: number; w: number; h: number; no?: number }
 /** points: flattened x,y,pressure triples (0..1 each), 4 decimals. width: stroke width as a fraction of the page width. */
@@ -99,6 +100,7 @@ export function markProblem(value: unknown): string | undefined {
     if (!isFraction(m.x) || !isFraction(m.y)) return 'x and y: fractions 0..1';
     if (!isPositiveInt(m.no)) return 'no: a comment number';
     if (m.written !== undefined && m.written !== true) return 'written: true or absent';
+    if (m.deducts !== undefined && m.deducts !== true) return 'deducts: true or absent';
     if (m.item !== undefined && !(typeof m.item === 'number' && Number.isInteger(m.item) && m.item >= 0)) return 'item: a whole number from 0, or absent';
     return undefined;
   }

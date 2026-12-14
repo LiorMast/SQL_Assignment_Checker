@@ -615,6 +615,8 @@ button.fact-row:hover { background: var(--sunken); }
 }
 .side-tab[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); }
 .doc-side[data-pane=comments] > .side-pane[data-pane=groups], .doc-side[data-pane=groups] > .side-pane[data-pane=comments] { display: none !important; }
+/* Room under each pane's last row, so the tablet's navigation bar (or gesture bar) does not cover it when scrolled to the end. */
+.side-pane { padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px)); }
 /* The groups pane: the list's search, filter and sort, and one row per group. */
 .groups-pane { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .groups-pane .tools { margin: 0; gap: 8px; }

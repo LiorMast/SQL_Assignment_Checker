@@ -3,7 +3,7 @@
 // and the comment bank) or the groups (to open another one). Prev/next and the groups pane follow the list's filter
 // and sort. It shares the grades tab's model, saving and undo; the address follows with replaceState (not the router,
 // which would rebuild the tab).
-import { DEFAULT_DOC_SETTINGS, INK_COLORS, WRITTEN_SIZE, WRITTEN_SIZES, type DeviceState, type DocInfo, type DocSettings, type FactCheck, type Layer, type Mark } from '../../shared/doc';
+import { DEFAULT_DOC_SETTINGS, INK_COLORS, WRITTEN_SIZE, WRITTEN_SIZES, type DeviceState, type DocInfo, type DocSettings, type FactCheck, type Layer, type Mark, type PinMark } from '../../shared/doc';
 import { api, ApiError } from '../api';
 import { isApp } from '../app-mode';
 import { el, fmt, icon, num, setBusy, swap, toast } from '../dom';
@@ -491,9 +491,39 @@ export function createDocView(deps: DocViewDeps): DocView {
     };
   }
 
-  /** A comment from the bank (dropped there, or selected and then tapped) is written on the page in red. */
+  /**
+   * Writing the comment `no` on a page of group `name` deducts it: once more when the group has it, else it goes on the
+   * group (unless it is a pending AI suggestion: placing one never accepts it). Returns whether it deducted.
+   */
+  function deduct(name: string, no: number): boolean {
+    const g = model.view.byName.get(name);
+    if (!g) return false;
+    const changed = g.r.flags.some((f) => f.no === no)
+      ? ops.deductAgain(name, no)
+      : !g.suggestions.some((s) => s.no === no && s.status === 'pending') && ops.add(name, no);
+    after(changed, name);
+    return changed;
+  }
+  const giveBack = (name: string, no: number) => after(ops.giveBack(name, no), name);
+
+  /**
+   * A comment from the bank (dropped there, or selected and then tapped) is written on the page in red, and deducted
+   * each time. Deleting the text (or undoing it) gives the points back.
+   */
   function writeAt(no: number, at: { page: number; x: number; y: number }): void {
-    void store?.add({ id: newMarkId(), kind: 'pin', page: at.page, x: round4(at.x), y: round4(at.y), no, written: true }, ensureFlag(no));
+    const name = group()?.name;
+    const deducts = !!name && deduct(name, no);
+    const mark: PinMark = { id: newMarkId(), kind: 'pin', page: at.page, x: round4(at.x), y: round4(at.y), no, written: true, ...(deducts ? { deducts: true } : {}) };
+    void store?.add(mark, deducts ? () => giveBack(name!, no) : undefined);
+  }
+
+  /** Deletes a mark; red text that deducted gives its points back (and takes them again if the delete is undone). */
+  function deleteMark(markId: string): void {
+    const m = store?.marks.find((x) => x.id === markId);
+    const name = group()?.name;
+    if (m?.kind !== 'pin' || !m.deducts || !name) return void store?.remove(markId);
+    giveBack(name, m.no);
+    void store?.remove(markId, () => deduct(name, m.no));
   }
 
   function pick(screen: DOMRect, allowNone: boolean, onPick: (s: MarksStore, no: number | undefined) => void): void {
@@ -608,7 +638,7 @@ export function createDocView(deps: DocViewDeps): DocView {
       ...body,
       // The pin's place only: the comment stays on the group.
       markId
-        ? el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'pin-delete', onclick: () => (closeCard(), void store?.remove(markId)) }, icon('trash'), pin.written !== undefined ? 'מחיקת הכיתוב מהעמוד' : 'מחיקת המיקום')
+        ? el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'pin-delete', onclick: () => (closeCard(), deleteMark(markId)) }, icon('trash'), pin.written !== undefined ? 'מחיקת הכיתוב מהעמוד' : 'מחיקת המיקום')
         : null,
     );
     element.append(card);

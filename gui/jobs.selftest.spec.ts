@@ -18,9 +18,9 @@ const envFor = (dataRoot: string) => ({ ...process.env, GRADER_DATA_ROOT: dataRo
 const tsxEval = (dataRoot: string, code: string) =>
   execFileSync(process.execPath, [TSX, '-e', code], { env: envFor(dataRoot), encoding: 'utf8' });
 
-/** Starts a child that takes the lock and keeps it; resolves when it prints "locked". */
+/** Starts a child that takes the lock and keeps it (until killed, or 2 minutes: longer than a slow server start); resolves when it prints "locked". */
 async function holdLock(dataRoot: string, exercise: string): Promise<ChildProcess> {
-  const code = `const { tryLock } = require('${LOCK_MODULE}'); const l = tryLock('${exercise}', 'grade'); console.log('then' in l ? 'x' : ('heldBy' in l ? 'busy' : 'locked')); setTimeout(() => {}, 10000);`;
+  const code = `const { tryLock } = require('${LOCK_MODULE}'); const l = tryLock('${exercise}', 'grade'); console.log('then' in l ? 'x' : ('heldBy' in l ? 'busy' : 'locked')); setTimeout(() => {}, 120000);`;
   const child = spawn(process.execPath, [TSX, '-e', code], { env: envFor(dataRoot), stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise<void>((resolve, reject) => {
     child.on('error', reject);

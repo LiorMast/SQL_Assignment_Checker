@@ -291,6 +291,26 @@ export class GradesModel {
         if (isAutomatic(this.base, e, name, no)) delete g.flags?.[no];
         else (g.flags ??= {})[no] ??= {};
       }),
+    /** The comment `no`, already on the group, is deducted once more: its table points are added to the flag's (up to its max). */
+    deductAgain: (name: string, no: number): boolean => {
+      const flag = this.view.byName.get(name)?.r.flags.find((f) => f.no === no);
+      const comment = this.view.comments.find((c) => c.no === no);
+      if (!flag || !comment) return false;
+      return this.ops.setPoints(name, no, Math.min(flag.points + comment.points, comment.max ?? Infinity));
+    },
+    /**
+     * The other way: the comment's table points come off the flag's. A hand-added comment left with nothing to deduct
+     * leaves the group; an automatic one stays, at 0 at least.
+     */
+    giveBack: (name: string, no: number): boolean => {
+      const g = this.view.byName.get(name);
+      const flag = g?.r.flags.find((f) => f.no === no);
+      const comment = this.view.comments.find((c) => c.no === no);
+      if (!g || !flag || !comment) return false;
+      const left = flag.points - comment.points;
+      if (left <= 0 && !g.autoFlags.some((f) => f.no === no)) return this.ops.remove(name, no);
+      return this.ops.setPoints(name, no, Math.max(0, left));
+    },
     addNew: (name: string, text: string, points: number): boolean =>
       this.commit((e) => {
         const no = nextManualNo(this.base, e);

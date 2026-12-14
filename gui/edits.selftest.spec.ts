@@ -266,6 +266,46 @@ test.describe('grades model', () => {
     const flag = m.view.byName.get(SUB_ID)!.r.flags.find((f) => f.no === isa)!;
     expect([flag.text, flag.points]).toEqual(['נוסח חדש', 1]);
   });
+  test('a comment already on the group is deducted once more, up to its max', () => {
+    const m = new GradesModel(base(), { version: 1 });
+    const ddl = no('DDL_ERRORS');
+    const isa = no('ERD_ISA');
+    const pointsOf = (n: number) => m.view.byName.get(SUB_ID)!.r.flags.find((f) => f.no === n)?.points;
+    // Not on the group: nothing to deduct again.
+    expect(m.ops.deductAgain(SUB_ID, isa)).toBe(false);
+    m.ops.add(SUB_ID, isa);
+    expect(m.ops.deductAgain(SUB_ID, isa)).toBe(true);
+    expect(pointsOf(isa)).toBe(2 * C.ERD_ISA.points);
+    // A per-unit comment adds one unit each time, and stops at its max.
+    expect(m.ops.deductAgain(SUB_ID, ddl)).toBe(true);
+    expect(pointsOf(ddl)).toBe(2 * C.DDL_ERRORS.points);
+    expect(m.edits.groups![SUB_ID].flags![ddl]).toEqual({ points: 2 * C.DDL_ERRORS.points });
+    while (m.ops.deductAgain(SUB_ID, ddl));
+    expect(pointsOf(ddl)).toBe(C.DDL_ERRORS.max);
+    expect(grade(m)).toBe(100 - C.DDL_ERRORS.max! - 2 * C.ERD_ISA.points);
+  });
+
+  test('giving the points back: a hand-added comment left with nothing leaves the group, an automatic one stays at 0', () => {
+    const m = new GradesModel(base(), { version: 1 });
+    const ddl = no('DDL_ERRORS');
+    const isa = no('ERD_ISA');
+    const pointsOf = (n: number) => m.view.byName.get(SUB_ID)!.r.flags.find((f) => f.no === n)?.points;
+    m.ops.add(SUB_ID, isa);
+    m.ops.deductAgain(SUB_ID, isa);
+    expect(m.ops.giveBack(SUB_ID, isa)).toBe(true);
+    expect(pointsOf(isa)).toBe(C.ERD_ISA.points);
+    expect(m.edits.groups![SUB_ID].flags![isa]).toEqual({});
+    expect(m.ops.giveBack(SUB_ID, isa)).toBe(true);
+    expect(pointsOf(isa)).toBeUndefined();
+    expect(m.ops.giveBack(SUB_ID, isa)).toBe(false);
+
+    m.ops.deductAgain(SUB_ID, ddl);
+    m.ops.giveBack(SUB_ID, ddl);
+    expect(m.edits.groups?.[SUB_ID]).toBeUndefined();
+    m.ops.giveBack(SUB_ID, ddl);
+    expect(pointsOf(ddl)).toBe(0);
+  });
+
   test('a hand-added flag of a suggested comment survives reject and reset, and keeps its values on accept', () => {
     const isa = no('ERD_ISA');
     const m = new GradesModel(base(), { version: 1 });

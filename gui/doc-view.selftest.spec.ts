@@ -1000,10 +1000,14 @@ test.describe('document view', () => {
     const written = docView(page).locator(`.pin.written[data-no="${no('MISSING_FK')}"]`);
     await expect(written).toHaveText(C.MISSING_FK.text);
     await expect(written).toHaveCSS('color', 'rgb(224, 49, 49)');
-    // Centred on the drop point.
-    const box = (await written.boundingBox())!;
-    expect(Math.abs(box.x + box.width / 2 - target.x)).toBeLessThan(3);
-    expect(Math.abs(box.y + box.height / 2 - target.y)).toBeLessThan(3);
+    // Centred on the drop point (polled: the pins are redrawn once the flag is saved, and a replaced node has no box).
+    let width = 0;
+    const offCentre = async () => {
+      const b = await written.boundingBox();
+      width = b?.width ?? 0;
+      return b ? Math.max(Math.abs(b.x + b.width / 2 - target.x), Math.abs(b.y + b.height / 2 - target.y)) : Infinity;
+    };
+    await expect.poll(offCentre).toBeLessThan(3);
     await expect(page.locator('.bank-ghost')).toHaveCount(0);
     await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[no('MISSING_FK')]).toEqual({});
     await expect.poll(() => marks()?.marks.length).toBe(1);
@@ -1013,9 +1017,8 @@ test.describe('document view', () => {
     expect(pin.y).toBeCloseTo(0.3, 1);
     expect(pin.written).toBe(true);
     // Its text grows with the page, like ink.
-    const before = box.width;
     await docView(page).locator('[data-k="zoom-in"]').click();
-    await expect.poll(async () => (await written.boundingBox())!.width).toBeGreaterThan(before * 1.1);
+    await expect.poll(async () => (await written.boundingBox())?.width ?? 0).toBeGreaterThan(width * 1.1);
   });
 
   test('a comment selected in the bank is written in red where the page is tapped next, once', async ({ page }, info) => {
@@ -1042,6 +1045,64 @@ test.describe('document view', () => {
     const q = await at(page, 1, 0.6, 0.6);
     await page.mouse.click(q.x, q.y);
     await expect(page.locator('.picker')).toBeVisible();
+  });
+
+  test('a comment the group already has, written on a page again, is deducted again; undoing the mark gives the points back', async ({ page }, info) => {
+    const { server, edits, marks } = await setup(page, info);
+    await openDoc(page, server);
+    const ddl = no('DDL_ERRORS');
+    const points = docView(page).locator(`.doc-side [data-k="pts-${ddl}"]`);
+    await expect(points).toHaveValue(String(C.DDL_ERRORS.points));
+    for (const [y, times] of [[0.3, 2], [0.5, 3]] as const) {
+      await bank(page).locator(`[data-k="bank-pick-${ddl}"]`).click();
+      const p = await at(page, 1, 0.4, y);
+      await page.mouse.click(p.x, p.y);
+      await expect(points).toHaveValue(String(times * C.DDL_ERRORS.points));
+    }
+    await expect(docView(page).locator(`.pin.written[data-no="${ddl}"]`)).toHaveCount(2);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[ddl]).toEqual({ points: 3 * C.DDL_ERRORS.points });
+    await expect.poll(() => marks()?.marks.length).toBe(2);
+
+    await docView(page).locator('[data-k="mark-undo"]').click();
+    await expect(points).toHaveValue(String(2 * C.DDL_ERRORS.points));
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[ddl]).toEqual({ points: 2 * C.DDL_ERRORS.points });
+
+    // Deleting the red text gives its points back; undoing the delete takes them again.
+    await docView(page).locator(`.pin.written[data-no="${ddl}"]`).click();
+    await page.locator('.pin-card [data-k="pin-delete"]').click();
+    await expect(points).toHaveValue(String(C.DDL_ERRORS.points));
+    await expect.poll(() => marks()?.marks.length).toBe(0);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]).toBeUndefined();
+    await docView(page).locator('[data-k="mark-undo"]').click();
+    await expect(points).toHaveValue(String(2 * C.DDL_ERRORS.points));
+    await expect.poll(() => marks()?.marks.length).toBe(1);
+  });
+
+  test('deleting the red text of a comment it added takes the comment off; red text that deducted nothing gives nothing back', async ({ page }, info) => {
+    const { server, root, edits, marks } = await setup(page, info);
+    const ddl = no('DDL_ERRORS');
+    // Written before writing deducted: no `deducts`.
+    const file = path.join(root, 'manual-submissions/ex1/annotations', `${SUB_ID}.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ version: 1, marks: [{ id: 'aaaaaaaaaaaaaaaa', kind: 'pin', page: 1, x: 0.5, y: 0.6, no: ddl, written: true }] }));
+    await openDoc(page, server);
+    const fk = no('MISSING_FK');
+    await bank(page).locator(`[data-k="bank-pick-${fk}"]`).click();
+    const p = await at(page, 1, 0.4, 0.3);
+    await page.mouse.click(p.x, p.y);
+    await expect(docView(page).locator(`.doc-side [data-k="pts-${fk}"]`)).toBeVisible();
+    await expect.poll(() => marks()?.marks.find((m) => m.kind === 'pin' && m.no === fk)).toMatchObject({ written: true, deducts: true });
+
+    await docView(page).locator(`.pin.written[data-no="${fk}"]`).click();
+    await page.locator('.pin-card [data-k="pin-delete"]').click();
+    await expect(docView(page).locator(`.doc-side [data-k="pts-${fk}"]`)).toHaveCount(0);
+    await expect.poll(() => edits()?.groups?.[SUB_ID]?.flags?.[fk]).toBeUndefined();
+
+    await docView(page).locator(`.pin.written[data-no="${ddl}"]`).click();
+    await page.locator('.pin-card [data-k="pin-delete"]').click();
+    await expect.poll(() => marks()?.marks.length).toBe(0);
+    await expect(docView(page).locator(`.doc-side [data-k="pts-${ddl}"]`)).toHaveValue(String(C.DDL_ERRORS.points));
   });
 
   test('one size for the red text: the buttons change it for every comment, and it is kept for the exercise', async ({ page }, info) => {
