@@ -15,7 +15,8 @@ From the survey of the live site (`live.json`):
 - courses 2577 and 2561 with their names, ids, format and sections;
 - the six assignments ("מטלת בית 1–3", "מטלה 1–3") with their cmids and settings;
 - each assignment's participant ids;
-- the students with their user ids, the submissions with their files and times (from `exercises/<ex>/הגשות/`), and the grade records' times.
+- the students with their user ids, and the submissions with their files and times (from `exercises/<ex>/הגשות/`);
+- each assignment's grading state as its grading table shows it: the submission records, the grade records with their grade, comments and times, and each feedback file's name (the file itself is a stand-in).
 
 Not mirrored, and why:
 - **TomaGrade's plagiarism plugin:** it would send student files to the vendor.
@@ -38,6 +39,16 @@ a scratch folder, so the real data folders are not touched; with it set, the cli
 
 `compare.ts` should show only the Ex3 submission above. When the live site is upgraded, survey again, then run
 setup.sh.
+
+## The sync (the publish's dry run)
+`npm run publish -- <ex> --confirm <plan id> --dry-run` (`grader/moodle/dry-run.ts`) reads the live grading tables of
+the exercise, read-only, and `sync.php` brings the running mirror in line with them, in seconds:
+- the students: their live user ids and names, enrolled, and any other student unenrolled;
+- the exercise's assignment in each course: its grading state, as the seed makes it (`state.php`, shared by both).
+
+The sync does not copy the files of a submission made after the last rebuild (that row gets an empty submission record,
+which is all a publish reads), or any course or assignment setting. With `--rebuild`, the dry run surveys the live site
+again and runs setup.sh instead. A live user id that the mirror's own teacher account holds also needs a rebuild.
 
 ## check.ts
 It copies the exercise's results, work folder, manual submissions and worksheets into `.cache/moodle-local/check/`,

@@ -2,21 +2,15 @@
 // Seeds the local mirror (README.md) on a freshly installed site from seed.json, which seed-data.ts makes from the
 // survey of the live site: site settings, the students with their live user ids, the two courses with their live ids
 // and sections, the assignments with their live cmids and settings, the participant ids, the submissions with their
-// files and times, and any grades. Run inside the Moodle container: php /tools/seed.php /seed/seed.json
+// files and times, and each assignment's grading state as the live grading table shows it (state.php, shared with
+// sync.php). Run inside the Moodle container: php /tools/seed.php /seed/seed.json
 define('CLI_SCRIPT', true);
 require('/var/www/html/config.php');
 require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->dirroot . '/course/modlib.php');
-require_once($CFG->dirroot . '/mod/assign/locallib.php');
-require_once($CFG->dirroot . '/user/lib.php');
+require_once(__DIR__ . '/state.php');
 
 const TIMEZONE = 'Asia/Jerusalem';
-
-/** Makes the next insert into $table get $id, the live site's. */
-function next_id(string $table, int $id): void {
-    global $DB;
-    $DB->execute("SELECT setval('" . $DB->get_prefix() . $table . "_id_seq', ?, false)", [$id]);
-}
 
 /** A date selector's timestamp, read in the live user's time zone; 0 when it is optional and unticked. */
 function form_date(array $fields, string $name, bool $optional): int {
@@ -95,18 +89,8 @@ foreach ($seed['courses'] as $c) {
     }
 }
 ksort($students);
-// Made-up addresses under .test (RFC 2606): Moodle skips any address under .invalid without a word, so the check
-// could not see an email that would go out. Every email goes to the mirror's Mailpit, which relays nothing.
-foreach ($students as $id => $s) {
-    next_id('user', $id);
-    $created = user_create_user((object)[
-        'username' => "u{$id}", 'auth' => 'manual', 'confirmed' => 1, 'mnethostid' => $CFG->mnet_localhost_id,
-        'firstname' => $s['firstname'], 'lastname' => $s['lastname'], 'email' => "u{$id}@moodle-local.test",
-        'password' => random_string(24) . 'Aa1-', 'lang' => 'he', 'timezone' => '99',
-    ], true, false);
-    if ((int)$created !== (int)$id) {
-        throw new coding_exception("user {$id} was created as {$created}");
-    }
+foreach ($students as $s) {
+    mirror_student($s);
 }
 
 // The teacher: the grader's account, with quick grading on as on the live site.
@@ -149,9 +133,7 @@ foreach ($seed['courses'] as $c) {
     }
     $enrol = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
     $manual->enrol_user($enrol, $teacher, $roles['editingteacher']);
-    foreach ($c['students'] as $student) {
-        $manual->enrol_user($enrol, $student['userid'], $roles['student']);
-    }
+    mirror_enrolments($course, array_column($c['students'], 'userid'), $teacher);
     $counts['courses']++;
 
     foreach ($c['assignments'] as $a) {
@@ -206,41 +188,16 @@ foreach ($seed['courses'] as $c) {
             $counts['submissions']++;
         }
 
-        // An empty ("new") submission wherever the live row has one: a student who only opened the assignment.
-        foreach ($a['records'] as $row) {
-            if ($row['attempt'] !== '') {
-                $assign->get_user_submission($row['userid'], true);
-            }
-        }
-
-        // Grades and feedback already on the live site, saved without a notification.
-        foreach ($a['grades'] as $g) {
-            $grade = $assign->get_user_grade($g['userid'], true);
-            $grade->grade = $g['grade'];
-            $grade->grader = $teacher;
-            $assign->update_grade($grade);
-            if ($g['feedback'] !== '') {
-                $DB->insert_record('assignfeedback_comments', ['assignment' => $instance->id, 'grade' => $grade->id,
-                    'commenttext' => $g['feedback'], 'commentformat' => FORMAT_HTML]);
-            }
-            $counts['grades']++;
-        }
-        // The grade records the live rows have, with their times: quick grading posts the time back (grademodified).
-        foreach ($a['records'] as $row) {
-            if ($row['modified'] !== '') {
-                $grade = $assign->get_user_grade($row['userid'], true);
-                $DB->update_record('assign_grades',
-                    (object)['id' => $grade->id, 'timecreated' => (int)$row['modified'], 'timemodified' => (int)$row['modified']]);
-            }
-        }
+        // The grading state as the live grading table shows it: submission records, grades, comments, feedback
+        // file names and times, saved without a notification.
+        mirror_grading_state($assign, $a['rows'], $teacher);
+        $counts['grades'] += count(array_filter($a['rows'], fn($r) => $r['grade'] !== ''));
         $counts['assignments']++;
     }
 }
 
 // Later inserts continue after the highest live id.
-foreach (['user', 'course', 'course_modules', 'assign_user_mapping'] as $table) {
-    $DB->execute("SELECT setval('" . $DB->get_prefix() . $table . "_id_seq', (SELECT MAX(id) FROM {" . $table . "}))");
-}
+restore_sequences();
 theme_reset_all_caches();
 purge_all_caches();
 

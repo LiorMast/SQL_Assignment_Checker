@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
+import { mirrorEnv } from '../../tools/moodle-local/mirror';
 import { loadDryRun, planDifferences, reportGroups } from './dry-run';
 import type { Plan, PlanGroup, PlanStudent, PublishLog } from './publish';
 
@@ -90,4 +93,14 @@ test('reportGroups takes before from the live plan, after from the second previe
 
 test('loadDryRun refuses a malformed id', () => {
   expect(loadDryRun('ex1', '../x')).toBeUndefined();
+});
+
+test('mirrorEnv refuses a mirror URL that is not 127.0.0.1, and a missing mirror points to --rebuild', ({}, info) => {
+  const file = info.outputPath('env');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'GRADER_MOODLE_URL=https://moodle.ruppin.ac.il\nMOODLE_USERNAME=teacher\nMOODLE_PASSWORD=x\n');
+  expect(() => mirrorEnv(file)).toThrow(/not the local mirror/);
+  fs.writeFileSync(file, 'GRADER_MOODLE_URL=http://127.0.0.1:8085\nMOODLE_USERNAME=teacher\nMOODLE_PASSWORD=x\n');
+  expect(mirrorEnv(file)).toEqual({ url: 'http://127.0.0.1:8085', username: 'teacher', password: 'x' });
+  expect(() => mirrorEnv(info.outputPath('missing'))).toThrow(/--rebuild/);
 });

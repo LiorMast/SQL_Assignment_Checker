@@ -7,6 +7,7 @@ import { submissionsDir } from '../../grader/paths';
 import { MOODLE_FOLDER } from '../../grader/prepare/collect';
 import { listFiles } from '../../grader/prepare/unpack';
 import { LIVE_FILE, MIRROR_DIR, MIRROR_ENV, type LiveSurvey } from './live';
+import { splitName } from './mirror';
 
 /**
  * Turns the survey (live.json) and the local submissions (exercises/<ex>/הגשות/) into the mirror's seed: seed/seed.json
@@ -24,9 +25,7 @@ const COLUMNS = {
   id: ['מזהה', 'Identifier'],
   name: ['שם מלא', 'Full name'],
   status: ['מצב', 'Status'],
-  grade: ['ציונים', 'Grade'],
   submitted: ['עדכון אחרון (הגשה)', 'Last modified (submission)'],
-  feedback: ['הערות למשוב', 'Feedback comments'],
 };
 const SUBMITTED = /^(הוגש למתן ציון|Submitted for grading)/;
 
@@ -74,7 +73,6 @@ function main(): void {
       }
       const participants = [];
       const submissions = [];
-      const grades = [];
       for (const r of rows) {
         const participantId = Number(r[at.id].replace(/\D/g, ''));
         const uid = userid.get(r[at.name].trim());
@@ -97,16 +95,11 @@ function main(): void {
             submissions.push({ userid: uid, time: Math.floor(Date.parse(when) / 1000), files });
           }
         }
-        const grade = (r[at.grade] ?? '').trim();
-        if (/^\d+(\.\d+)?$/.test(grade)) grades.push({ userid: uid, grade: Number(grade), feedback: at.feedback >= 0 ? (r[at.feedback] ?? '') : '' });
       }
-      const records = (a.rows ?? []).map((r) => ({ userid: r.userid, attempt: r.attempt, modified: r.modified }));
-      return { cmid: a.cmid, settings: a.settings, participants, submissions, grades, records };
+      // The grading state as the grading table shows it (Moodle's stored values), for state.php.
+      return { cmid: a.cmid, settings: a.settings, participants, submissions, rows: a.rows ?? [] };
     });
-    const students = course.students.map((s) => {
-      const words = s.name.split(' ');
-      return { userid: s.userid, firstname: words.slice(0, -1).join(' ') || s.name, lastname: words.length > 1 ? words[words.length - 1] : '' };
-    });
+    const students = course.students.map((s) => ({ userid: s.userid, ...splitName(s.name) }));
     return { id: course.id, settings: course.settings, sections: course.sections, students, assignments };
   });
 
@@ -114,7 +107,7 @@ function main(): void {
   fs.writeFileSync(path.join(SEED_DIR, 'seed.json'), JSON.stringify(seed, null, 1));
   for (const w of warnings) console.warn(w);
   const count = (f: (a: (typeof courses)[number]['assignments'][number]) => number) => courses.flatMap((c) => c.assignments).reduce((n, a) => n + f(a), 0);
-  console.log(`Seed: ${courses.length} courses, ${courses.reduce((n, c) => n + c.students.length, 0)} students, ${count(() => 1)} assignments, ${count((a) => a.submissions.length)} submissions, ${count((a) => a.grades.length)} grades`);
+  console.log(`Seed: ${courses.length} courses, ${courses.reduce((n, c) => n + c.students.length, 0)} students, ${count(() => 1)} assignments, ${count((a) => a.submissions.length)} submissions, ${count((a) => a.rows.filter((r) => r.grade !== '').length)} grades`);
 }
 
 main();
