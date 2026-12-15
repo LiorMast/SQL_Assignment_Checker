@@ -1,18 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadExtract, readSql } from '../../grader/ai/extract';
+import { z } from 'zod';
+import { loadExtract, readSql, SQL_SOURCE_NAMES, type ExtractSpec } from '../../grader/ai/extract';
 import type { FactsSpec } from '../../grader/ai/facts';
+import { CAUSE_NAMES, FAILURE_CAUSES } from '../../grader/ai/failure-causes';
 import { loadReview, readSameInputs, type ReviewFile, type ReviewSpec } from '../../grader/ai/review';
 import { writeFileAtomic } from '../../grader/files';
 import { firstLine } from '../../grader/grader';
 import { materialDir, workDir } from '../../grader/paths';
-import { dialectFallback } from '../../grader/sql/dialects';
+import { DIALECT_NAMES, dialectFallback } from '../../grader/sql/dialects';
 import { runInSandbox, type SandboxRun } from '../../grader/sql/sandbox';
 import { isDml, splitStatements } from '../../grader/sql/split';
 import type { Submission } from '../../grader/types';
-import { DIALECT_NAMES, mapTables, type DdlRun } from './ddl-checks';
+import { mapTables, type DdlRun } from './ddl-checks';
 import type { SubmissionSql } from '../pipelines';
 import { model, type Rule } from './reference/model';
+
+/** Ex1's extract: the parts of the document, the DDL, and the number of constraints listed. */
+export const extract: ExtractSpec = { parts: ['assumptions', 'erd', 'constraints', 'tables', 'ddl'], answers: ['ddl'], constraints: true };
 
 /** .work/ex1/<id>/ddl-run.json; the AI review's classification and table map are added when grading. */
 export interface DdlRunFile extends Omit<DdlRun, 'classification' | 'tableMap'> {
@@ -124,31 +129,53 @@ const REFERENCE_SOURCES: Record<string, string> = {
   'schema.sql': path.join(materialDir('ex1'), 'reference', 'schema.sql'),
 };
 
+/** What an Ex1 fact can be about. */
+export const EX1_FACT_KINDS = [
+  'entity',
+  'attribute',
+  'relationship',
+  'cardinality',
+  'isa',
+  'weak-entity',
+  'relationship-attribute',
+  'key',
+  'table',
+  'foreign-key',
+  'constraint',
+] as const;
+
 /** Ex1's fact sheet is built from the brief and the staff's solution. */
-export const facts: FactsSpec = { sources: REFERENCE_SOURCES };
+export const facts: FactsSpec = { sources: REFERENCE_SOURCES, kinds: EX1_FACT_KINDS };
+
+/** Ex1's own fields of the review's answer: the table of each entity no name matched, and why each failed statement failed. */
+const REVIEW_FIELDS = {
+  /** Entity → the student's table for it, for the entities no table name matched. */
+  tableMap: z.record(z.string(), z.string()),
+  failedStatements: z.array(z.object({ index: z.number().int(), cause: z.enum(FAILURE_CAUSES), note: z.string() })),
+};
+export type Ex1Review = ReviewFile<z.infer<z.ZodObject<typeof REVIEW_FIELDS>>>;
+export const loadEx1Review = (id: string): Ex1Review | undefined => loadReview('ex1', id);
 
 /** Ex1's part of the AI review: the fact sheet, the brief and the staff's solution as references, and how the DDL ran.
  *  (facts.json's path is spelled out here: grader/ai/facts.ts imports the pipelines, so its helper isn't loaded yet.) */
 export const review: ReviewSpec = {
   references: { 'facts.json': path.join(materialDir('ex1'), 'reference', 'facts.json'), ...REFERENCE_SOURCES },
   context: reviewContext,
+  schema: REVIEW_FIELDS,
 };
 
 /** Whether the AI review classified the statements of the ddl-run.json there is now: its indexes are those of that run's
  *  statements, so another run's get no classification (fromReview in exercise.ts, and the cause the grades tab shows). */
 export const readsThisRun = (id: string, review: { inputs?: Record<string, string> }): boolean => readSameInputs(review, [ddlRunFile(id)]);
 
-const SOURCES: Record<string, string> = { ai: 'הועתק מהמסמך על ידי AI', pages: 'טקסט המסמך', file: 'קובץ SQL מצורף', ocr: 'זיהוי טקסט מתמונה (OCR)' };
-const CAUSES: Record<string, string> = { 'student-error': 'שגיאת הסטודנט', 'pdf-artifact': 'פגם בהעתקה מה-PDF', 'other-dialect': 'תחביר של מערכת אחרת' };
-
 /** How the DDL ran (ddl-run.json), with the AI's cause per failed statement when its review is of this run. */
 export function submissionSql(id: string): SubmissionSql | undefined {
   const run = loadDdlRun(id);
   if (!run) return undefined;
-  const review: ReviewFile | undefined = loadReview('ex1', id);
-  const causes = new Map(review?.ai && readsThisRun(id, review) ? review.failedStatements.map((f) => [f.index, `${CAUSES[f.cause] ?? f.cause}${f.note ? `: ${f.note}` : ''}`]) : []);
+  const review = loadEx1Review(id);
+  const causes = new Map(review?.ai && readsThisRun(id, review) ? review.failedStatements.map((f) => [f.index, `${CAUSE_NAMES[f.cause] ?? f.cause}${f.note ? `: ${f.note}` : ''}`]) : []);
   return {
-    source: SOURCES[run.sqlSource ?? ''] ?? '',
+    source: (run.sqlSource && SQL_SOURCE_NAMES[run.sqlSource]) ?? '',
     removed: run.removed ?? [],
     ...(run.error ? { error: run.error } : {}),
     statements: run.statements.map((s) => ({

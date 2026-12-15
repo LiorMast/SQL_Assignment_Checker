@@ -6,7 +6,7 @@ import { exercises, type ExerciseInfo } from '../../exercises/registry';
 import { renderDir, renderPage } from '../../gui/doc/render';
 import type { Comment } from '../comments';
 import { sha256, writeFileAtomic } from '../files';
-import { firstLine } from '../grader';
+import { firstLine, type Grader } from '../grader';
 import { materialDir, workDir } from '../paths';
 import { runPool } from '../pool';
 import type { Submission } from '../types';
@@ -15,9 +15,7 @@ import { loadFacts } from './facts';
 import { copyReferences, type References } from './references';
 import { AI_CONCURRENCY, runAi } from './run';
 
-/** How the review explains a statement that failed on SQL Server; only 'student-error' may cost points. */
-export const FAILURE_CAUSES = ['student-error', 'pdf-artifact', 'other-dialect'] as const;
-export type FailureCause = (typeof FAILURE_CAUSES)[number];
+export { FAILURE_CAUSES, type FailureCause } from './failure-causes';
 
 /** How the review finds a fact of the fact sheet in the submission. */
 export const FACT_STATUSES = ['done', 'missing', 'wrong', 'unclear'] as const;
@@ -26,9 +24,16 @@ export type FactStatus = (typeof FACT_STATUSES)[number];
 /**
  * The review's answer for an exercise: `key` is one of the comments the AI may suggest (by: 'ai'). Text fields are
  * Hebrew. Each suggestion has a place per item: the point of the page it is about (fractions of the page image), with
- * the text there when it is text, and the facts it is about.
+ * the text there when it is text, and the facts it is about. `extra` adds the exercise's own fields (ReviewSpec.schema),
+ * before reviewNotes: Ex1's answer keeps its exact shape, and so its cached answers (the schema is part of the key).
  */
-export function reviewSchema(info: ExerciseInfo) {
+export function reviewSchema(info: ExerciseInfo, extra: z.ZodRawShape = {}) {
+  const { suggestions, checklist, reviewNotes } = baseSchema(info).shape;
+  return z.object({ suggestions, checklist, ...extra, reviewNotes });
+}
+
+/** The fields every exercise's review answer holds. */
+function baseSchema(info: ExerciseInfo) {
   const keys = Object.values(info.comments).filter((c) => c.by === 'ai').map((c) => c.key);
   return z.object({
     suggestions: z.array(
@@ -53,20 +58,18 @@ export function reviewSchema(info: ExerciseInfo) {
     ),
     /** One entry per fact of the fact sheet: what the submission did with it. */
     checklist: z.array(z.object({ fact: z.string(), status: z.enum(FACT_STATUSES), note: z.string(), page: z.number().int().min(1).optional() })),
-    /** Entity → the student's table for it, for the entities no table name matched. */
-    tableMap: z.record(z.string(), z.string()),
-    failedStatements: z.array(z.object({ index: z.number().int(), cause: z.enum(FAILURE_CAUSES), note: z.string() })),
     reviewNotes: z.array(z.string()),
   });
 }
-export type ReviewResult = z.infer<ReturnType<typeof reviewSchema>>;
+/** What every exercise's review answer holds. */
+export type ReviewResult = z.infer<ReturnType<typeof baseSchema>>;
 
 /**
- * .work/<ex>/<id>/review.json: the AI's answer, with the sha256 of each exercise input it read (by file name; see
- * readSameInputs) and review reasons about the review itself (a missing reference file); or none (ai: false) with the
- * reason in `reviews` (none when the run skipped the AI).
+ * .work/<ex>/<id>/review.json: the AI's answer (with the exercise's own fields X), with the sha256 of each exercise
+ * input it read (by file name; see readSameInputs) and review reasons about the review itself (a missing reference
+ * file); or none (ai: false) with the reason in `reviews` (none when the run skipped the AI).
  */
-export type ReviewFile = ({ ai: true; inputs?: Record<string, string>; reviews?: string[] } & ReviewResult) | { ai: false; reviews?: string[] };
+export type ReviewFile<X = {}> = ({ ai: true; inputs?: Record<string, string>; reviews?: string[] } & ReviewResult & X) | { ai: false; reviews?: string[] };
 
 /** Each existing file's sha256, by its name. */
 const inputHashes = (files: string[]): Record<string, string> =>
@@ -85,11 +88,13 @@ export interface ReviewSpec {
   references: Record<string, string>;
   /** What the exercise tells the AI about the submission (e.g. how its SQL ran), and the files that comes from (cache key). */
   context(sub: Submission): { prompt: string; inputs: string[] };
+  /** The exercise's own fields of the answer (Ex1: tableMap, failedStatements). */
+  schema?: z.ZodRawShape;
 }
 
 export const reviewFile = (ex: string, id: string) => path.join(workDir(ex), id, 'review.json');
 
-export function loadReview(ex: string, id: string): ReviewFile | undefined {
+export function loadReview<X = {}>(ex: string, id: string): ReviewFile<X> | undefined {
   const file = reviewFile(ex, id);
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
 }
@@ -113,10 +118,27 @@ function partsPrompt(ex: string, id: string): string {
   const extract = loadExtract(ex, id);
   if (!extract?.ai) return 'No map of the parts is available: find them yourself.';
   const parts = extract.sections.map((s) => `${s.kind} ${s.pages.join(', ')}`).join('; ');
-  return `Pages of each part, as the extract found them: ${parts || '(none)'}. The constraints section lists ${extract.constraintsListed} constraint(s).`;
+  const constraints = extract.constraintsListed === undefined ? '' : ` The constraints section lists ${extract.constraintsListed} constraint(s).`;
+  return `Pages of each part, as the extract found them: ${parts || '(none)'}.${constraints}`;
 }
 
 type Suggestion = ReviewResult['suggestions'][number];
+
+/**
+ * The review's notes become review reasons and its suggestions the grade's suggestions (they cost nothing until the
+ * grader accepts them). review.json may come from another version of the comments table: a key that is no AI comment
+ * of `comments` is a review reason.
+ */
+export function suggestFromReview(review: ReviewResult, comments: Record<string, Comment>, g: Grader): void {
+  for (const note of review.reviewNotes) g.review(note);
+  for (const { key, ...suggestion } of review.suggestions) {
+    // A comment counted per item counts its places, one per item; a review.json from before places has `times`.
+    const { places, times } = suggestion as { places?: unknown[]; times?: number };
+    const items = places?.length || times || 1;
+    if (comments[key]?.by === 'ai') g.suggest(comments[key], { ...suggestion, times: comments[key].perUnit ? items : undefined });
+    else g.review(`הצעת AI להערה שאינה בטבלה (${key}) לא נלקחה בחשבון`);
+  }
+}
 
 /** One suggestion per key (a comment counts once): a repeated key's places are added to the first. */
 function mergeByKey(suggestions: Suggestion[]): Suggestion[] {
@@ -140,7 +162,7 @@ function mergeByKey(suggestions: Suggestion[]): Suggestion[] {
  * checklist entry keeps its page only when the PDF has it, and entries of facts the sheet doesn't have (or a fact's
  * second entry) are ignored. Pure.
  */
-export function withinSubmission(r: ReviewResult, pages: number, factIds: Set<string>, reviews: string[]): ReviewResult {
+export function withinSubmission<R extends ReviewResult>(r: R, pages: number, factIds: Set<string>, reviews: string[]): R {
   const dropped: string[] = [];
   const suggestions = mergeByKey(r.suggestions).map((s) => {
     const places = s.places.filter((p) => p.page <= pages);
@@ -177,7 +199,7 @@ async function pageImages(pdf: string, ex: string, id: string, pages: number): P
 export async function reviewAll(ex: string, subs: Submission[], opts: { refresh?: boolean; skipAi?: boolean } = {}): Promise<void> {
   const info = exercises[ex];
   const spec = pipelines[ex].review;
-  const schema = reviewSchema(info);
+  const schema = reviewSchema(info, spec.schema ?? {});
   const promptFile = path.join(materialDir(ex), 'ai', 'review.md');
   const references = opts.skipAi ? undefined : await copyReferences(ex, 'reference', spec.references);
   const facts = references && loadFacts(ex, path.join(references.dir, 'facts.json'));

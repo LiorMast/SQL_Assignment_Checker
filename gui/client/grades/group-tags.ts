@@ -7,11 +7,21 @@ import type { GroupView } from './model';
 
 const gradeClass = (grade: number | undefined) => (grade === undefined ? '' : grade >= 90 ? 'good' : grade >= 70 ? 'mid' : 'low');
 
-/** The group's status tags: checked, needs review, stale members, edited. */
+/** A submission by one student: a warning when the staff's approval to submit alone wasn't found (GROUP_SIZE, unless
+ *  the grader removed it). Nothing when the members are unknown. */
+function soloTag(g: GroupView): HTMLElement | null {
+  if (g.r.memberNames?.length !== 1) return null;
+  return g.r.flags.some((f) => f.key === 'GROUP_SIZE')
+    ? el('span', { class: 'tag', 'data-k': 'solo', title: 'לא נמצא אישור מהמרצה להגשה ביחיד' }, 'ביחיד ללא אישור')
+    : el('span', { class: 'tag info', 'data-k': 'solo' }, 'ביחיד');
+}
+
+/** The group's status tags: checked, needs review, submitted alone, stale members, edited. */
 export function groupTags(g: GroupView): HTMLElement[] {
   return [
     g.checked ? el('span', { class: 'tag done' }, 'נבדק') : null,
     g.needsReview ? el('span', { class: 'tag' }, REVIEW) : null,
+    soloTag(g),
     g.stale ? el('span', { class: 'tag', 'data-k': 'stale', title: MEMBERS_CHANGED }, 'נדרשת בדיקה מחדש') : null,
     g.edited ? el('span', { class: 'tag edit' }, 'נערך') : null,
   ].filter((t): t is HTMLSpanElement => t !== null);

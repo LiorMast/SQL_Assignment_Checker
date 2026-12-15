@@ -2,11 +2,21 @@ import sql from 'mssql';
 import { readCatalog, type Catalog } from './catalog';
 import { connect, ensureServer, RUNNER } from './server';
 
+/** The rows a statement returned (its last result set), positional: a query may name two columns alike. */
+export interface ResultSet {
+  columns: string[];
+  rows: unknown[][];
+  /** More rows came back than MAX_ROWS: only the first ones are kept. */
+  truncated?: boolean;
+}
+
 export interface StatementRun {
   /** Position in the statements given to runInSandbox. */
   index: number;
   sql: string;
   ok: boolean;
+  /** Only when asked for (`execute(…, { rows: true })`) and the statement returned a result set. */
+  result?: ResultSet;
   /** The batch's first error: SQL Server often adds a vaguer one after it ("Could not create constraint…"). */
   error?: { number: number; message: string };
   timedOut?: boolean;
@@ -27,6 +37,8 @@ export type Fallback = (
 
 const SANDBOX_NAME = /^s_[a-z0-9_]{1,100}$/;
 const STATEMENT_TIMEOUT_MS = 10_000;
+/** A query joined into a cross product would otherwise hold its whole result in memory. */
+export const MAX_ROWS = 5_000;
 /** Sandboxes run one at a time: runner is one login, so two live sandboxes would each be open to the other's runner. */
 const LOCK_WAIT_MS = 10 * 60_000;
 /** Errors of a statement that needs an object created later in the script: rerun once that object exists. */
@@ -45,16 +57,26 @@ export async function runInSandbox(
   statements: string[],
   opts: { fallback?: Fallback } = {},
 ): Promise<{ runs: SandboxRun[]; catalog: Catalog }> {
+  return withSandbox(name, async (db) => {
+    const runs = await asRunner(db, (pool) => runStatements(pool, statements, opts.fallback));
+    // A fresh session: whatever the student left open or switched on in theirs can't hide tables from this read.
+    const catalog = await asRunner(db, readCatalog);
+    return { runs, catalog };
+  });
+}
+
+/**
+ * Creates the database `name` for runner, gives it to fn (open sessions there with asRunner), then drops it. Holds
+ * the server-wide sandbox lock throughout; a failure of SQL Server itself throws.
+ */
+export async function withSandbox<T>(name: string, fn: (database: string) => Promise<T>): Promise<T> {
   if (!SANDBOX_NAME.test(name)) throw new Error(`Invalid sandbox database name ${JSON.stringify(name)} (expected ${SANDBOX_NAME})`);
   await ensureServer();
   return withSandboxLock(async (sa) => {
     await dropLeftoverSandboxes(sa);
     await createSandbox(sa, name);
     try {
-      const runs = await asRunner(name, (pool) => runStatements(pool, statements, opts.fallback));
-      // A fresh session: whatever the student left open or switched on in theirs can't hide tables from this read.
-      const catalog = await asRunner(name, readCatalog);
-      return { runs, catalog };
+      return await fn(name);
     } finally {
       await dropSandbox(sa, name);
     }
@@ -116,7 +138,7 @@ END`);
 
 /** Runs fn on a runner pool of one connection (one session, like an SSMS window), then closes it.
  *  The close is bounded: the drop that follows ends a session that hangs anyway. */
-async function asRunner<T>(database: string, fn: (pool: sql.ConnectionPool) => Promise<T>): Promise<T> {
+export async function asRunner<T>(database: string, fn: (pool: sql.ConnectionPool) => Promise<T>): Promise<T> {
   const pool = await connect(RUNNER, { database, requestTimeout: STATEMENT_TIMEOUT_MS });
   try {
     return await fn(pool);
@@ -156,8 +178,13 @@ async function runStatements(pool: sql.ConnectionPool, statements: string[], fal
   return runs;
 }
 
-async function execute(pool: sql.ConnectionPool, stmt: string, index: number): Promise<StatementRun> {
+/**
+ * Runs one statement in the pool's session, stopped after 10 seconds. With `rows`, the last result set it returned is
+ * kept (at most MAX_ROWS rows). A statement's error or timeout is its run; a broken connection throws.
+ */
+export async function execute(pool: sql.ConnectionPool, stmt: string, index: number, opts: { rows?: boolean } = {}): Promise<StatementRun> {
   const request = pool.request();
+  if (opts.rows) request.arrayRowMode = true;
   // The pool's requestTimeout only limits the wait for the first reply: a loop that keeps reporting
   // "1 row affected" would run forever. This cancels at 10 s of wall time (if the cancel itself stalls,
   // the driver drops the connection and the pool opens a new one for the next statement).
@@ -169,8 +196,9 @@ async function execute(pool: sql.ConnectionPool, stmt: string, index: number): P
   try {
     // batch, not query: query wraps the text in sp_executesql, which would undo the session's SET options
     // and drop its #temp tables after each statement.
-    await request.batch(stmt);
-    return { index, sql: stmt, ok: true };
+    const out = await request.batch(stmt);
+    const result = opts.rows ? lastResultSet(out) : undefined;
+    return { index, sql: stmt, ok: true, ...(result && { result }) };
   } catch (error) {
     if (timedOut || (error instanceof sql.RequestError && error.code === 'ETIMEOUT')) return { index, sql: stmt, ok: false, timedOut: true };
     const serverError = statementError(error);
@@ -179,6 +207,14 @@ async function execute(pool: sql.ConnectionPool, stmt: string, index: number): P
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** In arrayRowMode each recordset's rows are arrays, and its `columns` is an array of its columns' metadata, in order. */
+function lastResultSet(out: sql.IResult<unknown>): ResultSet | undefined {
+  const sets = out.recordsets as unknown as (unknown[][] & { columns?: { name: string }[] })[];
+  const last = sets.at(-1);
+  if (!last?.columns) return undefined;
+  return { columns: last.columns.map((c) => c.name), rows: last.slice(0, MAX_ROWS), ...(last.length > MAX_ROWS && { truncated: true }) };
 }
 
 /** SQL Server's errors for the statement, or undefined when the error isn't SQL Server's (a broken connection). */

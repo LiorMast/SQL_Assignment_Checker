@@ -29,6 +29,8 @@ export interface Submission {
   reviews?: string[];
   members?: Member[];
   uploaders?: string[];
+  /** Each uploader's name as their Moodle folder gives it (participant ID → name): names one the worksheets lack. */
+  uploaderNames?: Record<string, string>;
 }
 
 /** A comment from the exercise's comments table that applies to a submission. */

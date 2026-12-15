@@ -24,7 +24,8 @@ const USAGE = `Usage: npm run grade -- <exercise> [--student <subId>] [--refresh
   npm run grade -- ex1 --student 123456     re-grade one submission as the last full grade prepared it, and keep the
                                             others' results (a new or changed manual submission needs a full grade)
   npm run grade -- ex1 --refresh-ai         ask the AI again instead of using its cached answers
-  npm run grade -- ex1 --skip-ai            no AI: the DDL is taken from the pages, and the AI's part goes to manual review
+  npm run grade -- ex1 --skip-ai            no AI: Ex1's DDL is taken from the pages (a query exercise's answers can't
+                                            be), and the AI's part goes to manual review
   npm run grade -- ex1 --workers=4          Playwright's number of workers`;
 
 /** SQL runs in flight (the sandbox itself runs one at a time; this overlaps the reading and the dialect fallback). */

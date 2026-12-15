@@ -112,7 +112,7 @@ test.describe('job command lines', () => {
     expect(status(() => jobArgs('grade', 'ex1', { student: 123456 as never }))).toBe(400);
     expect(status(() => jobArgs('format' as never, 'ex1', {}))).toBe(400);
     expect(status(() => jobArgs('fetch' as never, 'ex1', {}))).toBe(400);
-    expect(status(() => jobArgs('grade', 'ex2', {}))).toBe(400); // not in the registry
+    expect(status(() => jobArgs('grade', 'ex9', {}))).toBe(400); // not in the registry
     expect(status(() => jobArgs('report', '../ex1', {}))).toBe(400);
     expect(status(() => jobArgs('report', undefined, {}))).toBe(400);
   });

@@ -18,21 +18,42 @@ function statusOf(s: Statement): { mark: string; label: string; cls: string } {
   return { mark: '✗', label: 'נכשלה', cls: 'fail' };
 }
 
+/** A query's sample rows that differ from the staff's: the rows it lacks and the rows it has besides. */
+function sampleRows(rows: NonNullable<Statement['rows']>): HTMLElement {
+  const line = (kind: string, row: string[]) => el('tr', {}, el('th', {}, kind), row.map((v) => el('td', { dir: 'auto' }, v)));
+  return el(
+    'details',
+    { 'data-k': 'rows' },
+    el('summary', {}, 'שורות לדוגמה'),
+    el(
+      'table',
+      { class: 'rows', dir: 'ltr' },
+      el('thead', {}, el('tr', {}, el('th', {}, ''), rows.columns.map((c) => el('th', {}, c)))),
+      el('tbody', {}, [...rows.missing.map((r) => line('חסרה', r)), ...rows.extra.map((r) => line('מיותרת', r))]),
+    ),
+  );
+}
+
 function statementRow(s: Statement): HTMLElement {
   const status = statusOf(s);
   const tags = [s.unverified ? 'לא אומת מול ה-PDF' : '', s.uncounted ? 'לא נספר (DML)' : '', s.retried ? 'הורצה בסבב שני' : ''].filter(Boolean);
   return el(
     'tr',
     { class: `stmt ${status.cls}`, 'data-k': `stmt-${s.index}` },
-    el('td', { class: 'num' }, String(s.index + 1)),
+    el('td', { class: 'num' }, s.label ?? String(s.index + 1)),
     el('td', { class: 'status', title: status.label }, el('span', { 'data-role': 'status' }, status.mark)),
     el(
       'td',
       { class: 'sql' },
       el('code', { dir: 'ltr', title: s.sql }, firstLine(s.sql)),
       tags.map((t) => el('span', { class: 'mark' }, t)),
+      s.renames?.length ? el('span', { class: 'mark', 'data-k': 'renames' }, `שמות שהוחלפו: ${s.renames.join(', ')}`) : null,
+      // A query exercise's answer: the whole query, since its first line says little.
+      s.label ? el('details', { 'data-k': 'query' }, el('summary', {}, 'השאילתה'), el('pre', { dir: 'ltr' }, s.sql)) : null,
       // A failed run's translation is information only: the statement still failed.
       s.transpiled ? el('details', {}, el('summary', {}, s.ok ? `התרגום שהורץ (מ-${s.dialect ?? 'תחביר אחר'})` : `ניסיון תרגום מ-${s.dialect ?? 'תחביר אחר'} (נכשל גם הוא)`), el('pre', { dir: 'ltr' }, s.transpiled)) : null,
+      s.result ? el('p', { class: 'result', 'data-k': 'result', dir: 'auto' }, s.result) : null,
+      s.rows ? sampleRows(s.rows) : null,
     ),
     el('td', { class: 'err', dir: 'auto' }, s.error ?? ''),
     el('td', { class: 'cause', dir: 'auto' }, s.cause ?? ''),
@@ -40,6 +61,8 @@ function statementRow(s: Statement): HTMLElement {
 }
 
 function sqlSection(sql: SubmissionSql): HTMLElement {
+  // A query exercise's rows are its answers, one per question.
+  const answers = sql.statements.some((s) => s.label);
   return el(
     'section',
     { class: 'sub-sql', 'data-k': 'sql' },
@@ -50,7 +73,7 @@ function sqlSection(sql: SubmissionSql): HTMLElement {
       ? el(
           'table',
           { class: 'sql-table' },
-          el('thead', {}, el('tr', {}, ['#', 'סטטוס', 'פקודה', 'שגיאה', 'סיבה לפי ה-AI'].map((h) => el('th', {}, h)))),
+          el('thead', {}, el('tr', {}, [answers ? 'שאלה' : '#', 'סטטוס', answers ? 'שאילתה' : 'פקודה', 'שגיאה', 'סיבה לפי ה-AI'].map((h) => el('th', {}, h)))),
           el('tbody', {}, sql.statements.map(statementRow)),
         )
       : el('p', { class: 'placeholder' }, 'לא הורצו פקודות SQL.'),

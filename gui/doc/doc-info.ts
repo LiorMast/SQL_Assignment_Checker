@@ -14,9 +14,6 @@ import { evidenceSegments, placeAnchors, type AnchorRequest } from './anchors';
 import { loadMarks } from './marks';
 import { pageLines, pdfPages, renderDir, type Line } from './render';
 
-/** The comments table's section → the extract's part of the document that section grades. */
-const SECTION_PART: Record<string, string> = { erd: 'erd', nf: 'tables', constraints: 'constraints', ddl: 'ddl' };
-
 export const mainPdf = (ex: string, id: string) => path.join(workDir(ex), id, 'main.pdf');
 
 /** The file a layer shows: the tablet copy or main.pdf; undefined when it doesn't exist. */
@@ -58,9 +55,10 @@ export function automaticResult(ex: string, id: string): StudentResult | undefin
 function anchorRequests(ex: string, id: string, result: StudentResult | undefined): AnchorRequest[] {
   if (!result) return [];
   const extract = loadExtract(ex, id) as { sections?: { kind: string; pages: number[] }[] } | undefined;
-  const partPages = (section: string) => (extract?.sections ?? []).filter((s) => s.kind === SECTION_PART[section]).flatMap((s) => s.pages);
+  const parts = exercises[ex]?.sectionParts ?? {};
+  const partPages = (section: string) => (extract?.sections ?? []).filter((s) => parts[section]?.includes(s.kind)).flatMap((s) => s.pages);
   const flags = result.flags
-    .filter((f) => f.section && SECTION_PART[f.section])
+    .filter((f) => f.section && parts[f.section])
     .map((f): AnchorRequest => {
       const pages = partPages(f.section!);
       const text = f.detail ?? f.text;
@@ -97,7 +95,7 @@ function factChecks(ex: string, id: string): FactCheck[] | undefined {
   const found = new Map(checklist.map((c) => [c.fact, c]));
   return sheet.facts.flatMap((f) => {
     const c = found.get(f.id);
-    return c ? [{ id: f.id, part: f.part, text: f.text, status: c.status, note: c.note, ...(c.page ? { page: c.page } : {}) }] : [];
+    return c ? [{ id: f.id, part: f.part, partTitle: exercises[ex].sections[f.part]?.title ?? f.part, text: f.text, status: c.status, note: c.note, ...(c.page ? { page: c.page } : {}) }] : [];
   });
 }
 

@@ -15,37 +15,26 @@ import { runAi } from './run';
  * The review checks every submission against it.
  */
 
-export const FACT_PARTS = ['erd', 'nf', 'ddl'] as const;
-export type FactPart = (typeof FACT_PARTS)[number];
-export const FACT_KINDS = [
-  'entity',
-  'attribute',
-  'relationship',
-  'cardinality',
-  'isa',
-  'weak-entity',
-  'relationship-attribute',
-  'key',
-  'table',
-  'foreign-key',
-  'constraint',
-] as const;
-
 /** The exercise's part of the fact sheet (exercises/pipelines.ts). */
 export interface FactsSpec {
   /** What the fact sheet is built from, by the name the AI reads it under; a Word source of a `.pdf` name is converted. */
   sources: Record<string, string>;
+  /** What a fact can be about (Ex1: entity, relationship, …; a query exercise: column, condition, …). */
+  kinds: readonly string[];
 }
 
-export function factsSchema(info: ExerciseInfo) {
+const enumOf = (values: readonly string[]) => z.enum(values as [string, ...string[]]);
+
+/** A fact's part is one of the exercise's sections (the GUI groups the checklist by them). */
+export function factsSchema(info: ExerciseInfo, kinds: readonly string[]) {
   const keys = Object.values(info.comments).filter((c) => c.section).map((c) => c.key);
   return z.object({
     facts: z
       .array(
         z.object({
           id: z.string().regex(/^F\d{2,3}$/),
-          part: z.enum(FACT_PARTS),
-          kind: z.enum(FACT_KINDS),
+          part: enumOf(Object.keys(info.sections)),
+          kind: enumOf(kinds),
           /** Hebrew: what the submission must hold. */
           text: z.string().min(1),
           /** Hebrew: the variants that count as done; empty when there are none. */
@@ -65,9 +54,10 @@ export const factsFile = (ex: string) => path.join(materialDir(ex), 'reference',
 
 /** The exercise's fact sheet, or undefined when there is none or it doesn't validate (a hand edit gone wrong). */
 export function loadFacts(ex: string, file = factsFile(ex)): FactSheet | undefined {
-  if (!exercises[ex] || !fs.existsSync(file)) return undefined;
+  const spec = pipelines[ex]?.facts;
+  if (!exercises[ex] || !spec || !fs.existsSync(file)) return undefined;
   try {
-    const parsed = factsSchema(exercises[ex]).safeParse(JSON.parse(fs.readFileSync(file, 'utf8')));
+    const parsed = factsSchema(exercises[ex], spec.kinds).safeParse(JSON.parse(fs.readFileSync(file, 'utf8')));
     return parsed.success ? parsed.data : undefined;
   } catch {
     return undefined;
@@ -94,7 +84,7 @@ export async function buildFacts(ex: string, opts: { force?: boolean; out?: stri
   if (fs.existsSync(out) && !opts.force) throw new Error(`${path.relative(ROOT, out)} exists (it may hold your edits): pass --force to build it again`);
   const refs = await copyReferences(ex, 'facts-sources', spec.sources);
   if (refs.missing.length) throw new Error(`missing source(s): ${refs.missing.join(', ')}`);
-  const schema = factsSchema(info);
+  const schema = factsSchema(info, spec.kinds);
   const r = await runAi({
     ex,
     subId: 'facts',

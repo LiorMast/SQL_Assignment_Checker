@@ -3,11 +3,6 @@
 import type { FactCheck } from '../../shared/doc';
 import { el, num } from '../dom';
 
-const PARTS: [FactCheck['part'], string][] = [
-  ['erd', 'תרשים ERD'],
-  ['nf', 'טבלאות בנרמול 3'],
-  ['ddl', 'DDL'],
-];
 const STATUS: Record<FactCheck['status'], { mark: string; label: string }> = {
   missing: { mark: '✗', label: 'חסר' },
   wrong: { mark: '!', label: 'שגוי' },
@@ -58,7 +53,8 @@ export function createFactsPanel(opts: { reveal(fact: FactCheck): void }): Facts
           el('h3', {}, 'רשימת עובדות'),
           ...ORDER.filter((st) => count(st)).map((st) => el('span', { class: `fact-count ${st}`, title: STATUS[st].label }, STATUS[st].mark, ' ', num(count(st)))),
         ),
-        ...PARTS.filter(([part]) => facts.some((f) => f.part === part)).map(([part, title]) =>
+        // The sections in the sheet's order (facts come part by part), each under its title.
+        ...[...new Map(facts.map((f) => [f.part, f.partTitle]))].map(([part, title]) =>
           el(
             'section',
             {},

@@ -164,6 +164,7 @@ a.view-link:hover { color: var(--accent); background: var(--accent-soft); }
 .tag { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
 .tag.edit { background: var(--edit-soft); color: var(--edit); }
 .tag.done { background: var(--good-soft); color: var(--good); }
+.tag.info { background: var(--sunken); color: var(--muted); }
 .brief { color: var(--muted); font-size: 14px; white-space: nowrap; text-align: end; }
 .brief .minus { color: var(--bad); font-weight: 600; }
 .grade {
@@ -490,6 +491,9 @@ button.tab { background: none; border-top: 0; border-inline: 0; cursor: pointer;
 .sql-table tr.fail .status { color: var(--bad); }
 .sql-table tr.dialect .status, .sql-table tr.timeout .status { color: var(--warn); }
 .sql-table pre { margin: 4px 0 0; white-space: pre-wrap; background: var(--sunken); padding: 6px; border-radius: 6px; }
+.sql-table .result { margin: 4px 0 0; font-weight: 600; }
+.sql-table .rows { margin-top: 4px; border-collapse: collapse; font-size: 12px; }
+.sql-table .rows th, .sql-table .rows td { padding: 2px 6px; border: 1px solid var(--line); }
 
 /* The Moodle list */
 .moodle-table td.moodle-feedback { white-space: pre-wrap; }

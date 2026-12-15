@@ -3,9 +3,10 @@ import type { FailureCause } from '../../grader/ai/review';
 import type { Comment } from '../../grader/comments';
 import type { Grader } from '../../grader/grader';
 import type { Catalog, Column, Table } from '../../grader/sql/catalog';
+import { DIALECT_NAMES } from '../../grader/sql/dialects';
 import type { SandboxRun } from '../../grader/sql/sandbox';
 import { bareName, isDml, statementLabel, targetTables } from '../../grader/sql/split';
-import { normalizeName } from '../../grader/text';
+import { normalizeName, tableKey } from '../../grader/text';
 import { C } from './comments';
 import type { Entity, Model, Rule } from './reference/model';
 import { TYPE_RULES } from './type-rules';
@@ -23,16 +24,9 @@ export interface DdlRun {
   tableMap?: Record<string, string>;
 }
 
-export const DIALECT_NAMES: Record<string, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', oracle: 'Oracle', sqlite: 'SQLite' };
-
 /** SQL Server compares names case-insensitively. */
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const list = (items: string[]) => [...new Set(items)].join(', ');
-
-/** A table name as compared with the model's aliases: Hebrew via normalizeName, lowercase, no tbl / t_ prefix, no '_' or spaces, no trailing s. */
-export function tableKey(name: string): string {
-  return normalizeName(name).replace(/^(tbl|t_)/, '').replace(/[_\s]/g, '').replace(/s$/, '');
-}
 
 const byAlias = (model: Model, name: string): Entity | undefined => {
   const key = tableKey(name);

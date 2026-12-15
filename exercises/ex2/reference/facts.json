@@ -1,0 +1,324 @@
+{
+  "facts": [
+    {
+      "id": "F01",
+      "part": "q1",
+      "kind": "columns",
+      "text": "א: הפלט מחזיר את מספר האירוע (tblEvent.eventNo), מועד האירוע (tblEvent.eventDateTime), מזהה הנסיעה (tripNo), מועד ההתחלה (tblTrip.startDate) ומועד הסיום (tblTrip.EndDate)",
+      "alternatives": "שמות עמודות, כינויים וסדר עמודות שונים; עמודות נוספות; tripNo מ-tblEvent או מ-tblTrip",
+      "comment": "Q1_COLUMNS"
+    },
+    {
+      "id": "F02",
+      "part": "q1",
+      "kind": "tables",
+      "text": "א: השאילתה משתמשת בטבלאות tblEvent ו-tblTrip",
+      "alternatives": "מעבר נוסף דרך tblTripInSection",
+      "comment": "Q1_JOIN"
+    },
+    {
+      "id": "F03",
+      "part": "q1",
+      "kind": "join",
+      "text": "א: האירוע מצורף לנסיעה שבה התרחש לפי מספר הנסיעה (tblEvent.tripNo = tblTrip.tripNo)",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE; צירוף דרך tblTripInSection לפי tripNo",
+      "comment": "Q1_JOIN"
+    },
+    {
+      "id": "F04",
+      "part": "q1",
+      "kind": "condition",
+      "text": "א: מועד האירוע מחוץ לטווח הנסיעה: eventDateTime לפני startDate או אחרי EndDate (eventDateTime NOT BETWEEN startDate AND EndDate). השוואה של הגבול העליון ל-eventDateTime במקום ל-EndDate שגויה",
+      "alternatives": "NOT BETWEEN startDate AND EndDate; eventDateTime < startDate OR eventDateTime > EndDate; טיפול נוסף בנסיעה ש-EndDate שלה NULL (נסיעה שלא הסתיימה)",
+      "comment": "Q1_CONDITION"
+    },
+    {
+      "id": "F05",
+      "part": "q1",
+      "kind": "columns",
+      "text": "ב: הפלט מחזיר את מזהה החיישן (tblSensor.sensorNo), תאריך הייצור, מספר רישוי הרכב שבו הוא מותקן (licensePlate) ותאריך ההתקנה (tblSensor.installationDate)",
+      "alternatives": "תאריך הייצור כתאריך ייצור החיישן (tblSensor.producationDate) או כשנת ייצור הרכב (tblVehicle.manufactureYear), או שתיהן (כמו בפתרון הצוות); שמות, כינויים וסדר עמודות שונים; עמודות נוספות",
+      "comment": "Q1_COLUMNS"
+    },
+    {
+      "id": "F06",
+      "part": "q1",
+      "kind": "tables",
+      "text": "ב: השאילתה משתמשת בטבלאות tblSensor ו-tblVehicle",
+      "alternatives": "",
+      "comment": "Q1_JOIN"
+    },
+    {
+      "id": "F07",
+      "part": "q1",
+      "kind": "join",
+      "text": "ב: החיישן מצורף לרכב שבו הוא מותקן לפי מספר הרישוי (tblSensor.licensePlate = tblVehicle.licensePlate)",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q1_JOIN"
+    },
+    {
+      "id": "F08",
+      "part": "q1",
+      "kind": "condition",
+      "text": "ב: שנת ההתקנה ברכב קטנה משנת ייצור הרכב: YEAR(tblSensor.installationDate) < tblVehicle.manufactureYear",
+      "alternatives": "DATEPART(year, installationDate) < manufactureYear; installationDate < DATEFROMPARTS(manufactureYear, 1, 1) או ניסוח שקול",
+      "comment": "Q1_CONDITION"
+    },
+    {
+      "id": "F09",
+      "part": "q1",
+      "kind": "columns",
+      "text": "ג: הפלט מחזיר את מספר רישוי הרכב (tblVehicle.licensePlate), סוג הרישיון הנדרש לרכב (tblVehicle.licenseType), ת\"ז הנהג (tblDriver.ID) וסוג הרישיון של הנהג (tblDriver.licenseType)",
+      "alternatives": "מספר הרישוי וה-ת\"ז מ-tblAssociateTo; שמות, כינויים וסדר עמודות שונים; עמודות נוספות",
+      "comment": "Q1_COLUMNS"
+    },
+    {
+      "id": "F10",
+      "part": "q1",
+      "kind": "tables",
+      "text": "ג: השאילתה משתמשת בטבלאות tblDriver, tblAssociateTo ו-tblVehicle",
+      "alternatives": "",
+      "comment": "Q1_JOIN"
+    },
+    {
+      "id": "F11",
+      "part": "q1",
+      "kind": "join",
+      "text": "ג: השיוך מצורף לנהג לפי ת\"ז (tblAssociateTo.ID = tblDriver.ID)",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q1_JOIN"
+    },
+    {
+      "id": "F12",
+      "part": "q1",
+      "kind": "join",
+      "text": "ג: השיוך מצורף לרכב לפי מספר הרישוי (tblAssociateTo.licensePlate = tblVehicle.licensePlate)",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q1_JOIN"
+    },
+    {
+      "id": "F13",
+      "part": "q1",
+      "kind": "condition",
+      "text": "ג: לנהג סוג רישיון נמוך מזה של הרכב: tblDriver.licenseType < tblVehicle.licenseType",
+      "alternatives": "tblVehicle.licenseType > tblDriver.licenseType",
+      "comment": "Q1_CONDITION"
+    },
+    {
+      "id": "F14",
+      "part": "q2",
+      "kind": "columns",
+      "text": "הפלט מחזיר את מספר צי הרכב (tblVehicleFleet.fleetNo), מחוז הצי (district), מספר הרישוי (tblVehicle.licensePlate), שנת הייצור (manufactureYear), מספר המקומות (noOfSeats) ושם היצרן (tblManufacturer.manufacturerName)",
+      "alternatives": "לצי אין עמודת שם בבסיס הנתונים: מספרו ומחוזו מספיקים; החזרת establishDate (בחירת פתרון הצוות) או tblVehicle.fleeNo במקום fleetNo; שמות, כינויים וסדר עמודות שונים; עמודות נוספות",
+      "comment": "Q2_COLUMNS"
+    },
+    {
+      "id": "F15",
+      "part": "q2",
+      "kind": "tables",
+      "text": "השאילתה משתמשת בטבלאות tblVehicleFleet, tblVehicle, tblManufacturer ו-tblAssociateTo",
+      "alternatives": "tblAssociateTo בתת-שאילתה (EXISTS / IN) במקום בצירוף",
+      "comment": "Q2_JOIN"
+    },
+    {
+      "id": "F16",
+      "part": "q2",
+      "kind": "join",
+      "text": "הרכב מצורף לצי שלו: tblVehicleFleet.fleetNo = tblVehicle.fleeNo",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q2_JOIN"
+    },
+    {
+      "id": "F17",
+      "part": "q2",
+      "kind": "join",
+      "text": "הרכב מצורף ליצרן שלו: tblVehicle.manufacturerNo = tblManufacturer.manufacturerNo",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q2_JOIN"
+    },
+    {
+      "id": "F18",
+      "part": "q2",
+      "kind": "join",
+      "text": "רק רכבים שיש להם לפחות שיוך אחד לנהג: הרכב מצורף ל-tblAssociateTo לפי מספר הרישוי (tblAssociateTo.licensePlate = tblVehicle.licensePlate)",
+      "alternatives": "EXISTS (תת-שאילתה על tblAssociateTo לפי licensePlate); licensePlate IN (SELECT licensePlate FROM tblAssociateTo); JOIN … ON או תנאי ב-WHERE",
+      "comment": "Q2_JOIN"
+    },
+    {
+      "id": "F19",
+      "part": "q2",
+      "kind": "condition",
+      "text": "רכבים שיוצרו לפני 2019: tblVehicle.manufactureYear < 2019 (קטן ממש מ-2019)",
+      "alternatives": "manufactureYear <= 2018",
+      "comment": "Q2_CONDITION"
+    },
+    {
+      "id": "F20",
+      "part": "q2",
+      "kind": "condition",
+      "text": "יותר מ-5 מקומות ברכב: tblVehicle.noOfSeats > 5",
+      "alternatives": "noOfSeats >= 6",
+      "comment": "Q2_CONDITION"
+    },
+    {
+      "id": "F21",
+      "part": "q2",
+      "kind": "distinct",
+      "text": "כל רכב מוחזר פעם אחת בלבד, גם כשיש לו כמה שיוכים לנהגים (DISTINCT)",
+      "alternatives": "SELECT DISTINCT; GROUP BY על עמודות הפלט; בדיקת השיוך ב-EXISTS / IN במקום צירוף, כך שאין כפילויות",
+      "comment": "Q2_DUPLICATES"
+    },
+    {
+      "id": "F22",
+      "part": "q3",
+      "kind": "columns",
+      "text": "הפלט מחזיר את ת\"ז הנהג (tblDriver.ID), שמו המלא (firstName ו-lastName), סוג הרישיון של הנהג (tblDriver.licenseType), גיל הנהג (מחושב מ-dateOfbirth), מספר רישוי הרכב (licensePlate), שנת ייצור הרכב (tblVehicle.manufactureYear) ותאריך השיוך (tblAssociateTo.associationDate)",
+      "alternatives": "השם המלא בעמודה אחת (firstName + ' ' + lastName) או בשתי עמודות; הגיל ב-DATEDIFF(year, dateOfbirth, GETDATE()) או כגיל מדויק; שמות, כינויים וסדר עמודות שונים; עמודות נוספות",
+      "comment": "Q3_COLUMNS"
+    },
+    {
+      "id": "F23",
+      "part": "q3",
+      "kind": "tables",
+      "text": "השאילתה משתמשת בטבלאות tblDriver, tblAssociateTo, tblVehicle ו-tblTrip",
+      "alternatives": "tblTrip בצירוף חיצוני או בתת-שאילתה (NOT EXISTS / NOT IN / EXCEPT)",
+      "comment": "Q3_JOIN"
+    },
+    {
+      "id": "F24",
+      "part": "q3",
+      "kind": "join",
+      "text": "השיוך מצורף לנהג לפי ת\"ז (tblAssociateTo.ID = tblDriver.ID)",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q3_JOIN"
+    },
+    {
+      "id": "F25",
+      "part": "q3",
+      "kind": "join",
+      "text": "השיוך מצורף לרכב לפי מספר הרישוי (tblAssociateTo.licensePlate = tblVehicle.licensePlate)",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q3_JOIN"
+    },
+    {
+      "id": "F26",
+      "part": "q3",
+      "kind": "join",
+      "text": "הנסיעה מותאמת לשיוך לפי מספר הרישוי וגם לפי ת\"ז הנהג (tblTrip.licensePlate = tblAssociateTo.licensePlate AND tblTrip.ID = tblAssociateTo.ID)",
+      "alternatives": "LEFT JOIN tblTrip על שתי העמודות; תת-שאילתה מתואמת ב-NOT EXISTS על שתי העמודות; NOT IN / EXCEPT על הזוג (licensePlate, ID)",
+      "comment": "Q3_JOIN"
+    },
+    {
+      "id": "F27",
+      "part": "q3",
+      "kind": "condition",
+      "text": "שיוכים שבוצעו בחצי השנה האחרונה מיום הרצת השאילתה: DATEDIFF(month, tblAssociateTo.associationDate, GETDATE()) <= 6",
+      "alternatives": "associationDate >= DATEADD(month, -6, GETDATE()); הפרש של 182–183 ימים (DATEDIFF(day, …) או DATEADD(day, …))",
+      "comment": "Q3_CONDITION"
+    },
+    {
+      "id": "F28",
+      "part": "q3",
+      "kind": "condition",
+      "text": "אף פעם לא בוצעה נסיעה עבור השיוך: אין ב-tblTrip שורה לזוג (licensePlate, ID) של השיוך (למשל tblTrip.tripNo IS NULL אחרי LEFT JOIN)",
+      "alternatives": "LEFT JOIN … WHERE tblTrip.tripNo IS NULL (או עמודה אחרת של tblTrip שאינה NULL); NOT EXISTS; NOT IN; EXCEPT — כל עוד הנסיעה מותאמת גם לרכב וגם לנהג",
+      "comment": "Q3_CONDITION"
+    },
+    {
+      "id": "F29",
+      "part": "q4",
+      "kind": "columns",
+      "text": "הפלט מחזיר את מספר הכביש (roadNo), שם הכביש (tblRoad.roadName), סוג הכביש (tblRoad.roadType), מספר המקטע הקודם והמהירות המותרת בו (sectionNo, speedLimit), מספר המקטע העוקב והמהירות המותרת בו, והפרש המהירויות (מהירות העוקב פחות מהירות הקודם)",
+      "alternatives": "שמות עמודות באנגלית, כינויים וסדר עמודות שונים; עמודות נוספות; ההפרש כערך מוחלט",
+      "comment": "Q4_COLUMNS"
+    },
+    {
+      "id": "F30",
+      "part": "q4",
+      "kind": "tables",
+      "text": "השאילתה משתמשת ב-tblRoad וב-tblSectionOfRoad פעמיים (צירוף עצמי: מקטע קודם ומקטע עוקב)",
+      "alternatives": "המופע השני של tblSectionOfRoad בתת-שאילתה מתואמת",
+      "comment": "Q4_JOIN"
+    },
+    {
+      "id": "F31",
+      "part": "q4",
+      "kind": "join",
+      "text": "שני המקטעים שייכים לאותו כביש: SR1.roadNo = SR2.roadNo",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q4_JOIN"
+    },
+    {
+      "id": "F32",
+      "part": "q4",
+      "kind": "join",
+      "text": "הכביש מצורף למקטעים לפי מספר הכביש: tblRoad.roadNo = tblSectionOfRoad.roadNo",
+      "alternatives": "צירוף ל-SR1 או ל-SR2; JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q4_JOIN"
+    },
+    {
+      "id": "F33",
+      "part": "q4",
+      "kind": "condition",
+      "text": "המקטעים עוקבים: מספר המקטע העוקב גדול באחד ממספר המקטע הקודם (SR1.sectionNo + 1 = SR2.sectionNo)",
+      "alternatives": "SR2.sectionNo - 1 = SR1.sectionNo; התנאי ב-ON של הצירוף העצמי או ב-WHERE",
+      "comment": "Q4_CONDITION"
+    },
+    {
+      "id": "F34",
+      "part": "q4",
+      "kind": "condition",
+      "text": "המהירות המותרת במקטע העוקב גבוהה פי 1.5 לפחות מזו של המקטע הקודם: SR2.speedLimit >= 1.5 * SR1.speedLimit",
+      "alternatives": "SR1.speedLimit * 1.5 <= SR2.speedLimit; חלוקה עם שברים (למשל SR2.speedLimit * 1.0 / SR1.speedLimit >= 1.5); 2 * SR2.speedLimit >= 3 * SR1.speedLimit. חלוקה שלמה של smallint ב-smallint (בלי שברים) אינה נכונה",
+      "comment": "Q4_CONDITION"
+    },
+    {
+      "id": "F35",
+      "part": "q5",
+      "kind": "columns",
+      "text": "הפלט מחזיר את מספר צי הרכב (fleetNo), מחוז הצי (tblVehicleFleet.district), מספר רישוי הרכב (tblVehicle.licensePlate), שנת הייצור (manufactureYear) וסוג הרישיון הנדרש לרכב (tblVehicle.licenseType)",
+      "alternatives": "מספר הצי מ-tblVehicleFleet.fleetNo או מ-tblVehicle.fleeNo; שמות, כינויים וסדר עמודות שונים; עמודות נוספות",
+      "comment": "Q5_COLUMNS"
+    },
+    {
+      "id": "F36",
+      "part": "q5",
+      "kind": "tables",
+      "text": "השאילתה משתמשת בטבלאות tblVehicleFleet, tblVehicle ו-tblAssociateTo",
+      "alternatives": "",
+      "comment": "Q5_JOIN"
+    },
+    {
+      "id": "F37",
+      "part": "q5",
+      "kind": "join",
+      "text": "הרכב מצורף לצי שלו: tblVehicleFleet.fleetNo = tblVehicle.fleeNo",
+      "alternatives": "JOIN … ON, או רשימת הטבלאות ב-FROM ותנאי הצירוף ב-WHERE",
+      "comment": "Q5_JOIN"
+    },
+    {
+      "id": "F38",
+      "part": "q5",
+      "kind": "join",
+      "text": "הרכב מצורף לשיוכים לפי מספר הרישוי (tblVehicle.licensePlate = tblAssociateTo.licensePlate), בצירוף ששומר את כל הרכבים",
+      "alternatives": "tblVehicle LEFT JOIN tblAssociateTo או tblAssociateTo RIGHT JOIN tblVehicle",
+      "comment": "Q5_JOIN"
+    },
+    {
+      "id": "F39",
+      "part": "q5",
+      "kind": "condition",
+      "text": "רק רכבים שאף נהג לא שויך אליהם: אחרי הצירוף החיצוני, tblAssociateTo.ID IS NULL",
+      "alternatives": "IS NULL על עמודה אחרת של tblAssociateTo שאינה NULL בשיוך קיים (למשל licensePlate)",
+      "comment": "Q5_CONDITION"
+    },
+    {
+      "id": "F40",
+      "part": "q5",
+      "kind": "construct",
+      "text": "השאילתה פתורה בצירוף חיצוני (OUTER JOIN) בין tblVehicle ל-tblAssociateTo, כפי שהתרגיל דורש",
+      "alternatives": "LEFT OUTER JOIN / LEFT JOIN, RIGHT OUTER JOIN / RIGHT JOIN או FULL OUTER JOIN. NOT EXISTS / NOT IN / EXCEPT בלי צירוף חיצוני אינם עונים על הדרישה",
+      "comment": "Q5_NO_OUTER_JOIN"
+    }
+  ]
+}

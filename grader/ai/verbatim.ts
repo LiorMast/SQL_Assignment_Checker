@@ -3,7 +3,11 @@
 // pdftotext reverses Hebrew inside SQL and puts page numbers anywhere, so the comparison tolerates exactly this:
 // - number-only lines in the page text (page numbers: "7", "- 3 -", "עמוד 2 מתוך 3", "Page 3 of 9"); the copy keeps them;
 // - a Hebrew run compares as its sorted characters: in any order, letter for letter;
-// - a quote, an N prefix (next to a quote), [ ] or a parenthesis at a Hebrew run's edge may sit on either side of it.
+// - a quote, an N prefix (next to a quote), [ ] or a parenthesis at a Hebrew run's edge (on the same line) may sit on
+//   either side of it;
+// - a line's last , ; or ) may sit at its start, right before a letter: where pdftotext puts it when the code is in a
+//   right-to-left paragraph;
+// - a zero-width space counts as a space.
 // Four more relaxations are deliberate (ratified): comments are ignored, whitespace next to punctuation is ignored,
 // [ ] count as edge quotes, and so do parentheses (bidi moves them with the run: N'גז')) comes out as N'))'זג).
 // Accepted risks: an unterminated /* in the PDF that the AI's copy closes is not caught (the commented-out statements
@@ -30,10 +34,23 @@ const HEBREW_RUN = new RegExp(`${EDGE}[${HEBREW}](?:[${HEBREW}\\s'",_.\\-׳״]*[
 /** A Hebrew run as its characters in sorted order, between markers that are punctuation to LOOSE_SPACE. */
 const sorted = (run: string) => `\u0001${[...run.replace(/\s+/g, '')].sort().join('')}\u0002`;
 
-/** SQL text as the check compares it: no comments, whitespace collapsed and dropped next to punctuation, each Hebrew
- *  run (with the quotes, N prefix, brackets and parentheses at its edges) as its sorted characters. */
+/** A line's last punctuation where pdftotext puts it when the code sits in a right-to-left paragraph: at the line's
+ *  start (",SELECT a, b" for "SELECT a, b,", ";WHERE …" for "WHERE …;", ")OR (…" for "OR (…)"). Only right before a
+ *  letter, so a line such as "); ש" or ", b" stays as it is. */
+const MOVED_PUNCTUATION = /^\s*([,;)]+)([A-Za-z].*)$/;
+
+/** SQL text as the check compares it: no comments, a line's punctuation moved back from its start (MOVED_PUNCTUATION),
+ *  whitespace collapsed and dropped next to punctuation, each Hebrew run (with the quotes, N prefix, brackets and
+ *  parentheses at its edges on the same line) as its sorted characters. */
 export function comparable(text: string): string {
-  return normalizeSql(withoutComments(text)).replace(LOOSE_SPACE, '').replace(HEBREW_RUN, sorted).replace(LOOSE_SPACE, '');
+  return withoutComments(text)
+    .split('\n')
+    .map((line) => normalizeSql(line.replace(MOVED_PUNCTUATION, '$2 $1')).replace(LOOSE_SPACE, ''))
+    .join('\n')
+    .replace(HEBREW_RUN, sorted)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(LOOSE_SPACE, '');
 }
 
 /**

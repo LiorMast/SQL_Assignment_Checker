@@ -10,7 +10,7 @@ import { writeWorkbook } from '../grader/output';
 import { PROCEDURE_C } from '../grader/procedure-comments';
 import { STUDENT_ISSUES } from '../grader/students';
 import type { StudentResult } from '../grader/types';
-import { ex1Results, flag, makeDataRoot, SUB_ID } from './test-fixtures';
+import { addQueryExercise, EX2_APPROVED, EX2_PAIR, EX2_SOLO, ex1Results, flag, makeDataRoot, SUB_ID } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
 
 const ex = exercises.ex1;
@@ -402,6 +402,48 @@ test.describe('grades tab', () => {
     await expect(field(SUB_ID, 'sug-accept-all')).toHaveCount(0);
     await expect(panel).toHaveAttribute('open', '');
     await expect(panel.locator('[data-k^="stmt-"]')).toHaveCount(5);
+    expect(errors).toEqual([]);
+  });
+
+  test("a query exercise: the panel shows each question's run, and a group by one student is tagged", async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    addQueryExercise(root);
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${server.url}/#/ex/ex2/grades/${EX2_SOLO}`);
+    const { item, field } = gradesTab(page);
+    await expect(item(EX2_SOLO)).toHaveClass(/open/);
+
+    // One student: a warning without the staff's approval (GROUP_SIZE), a plain tag with it; a pair has none.
+    await expect(field(EX2_SOLO, 'solo')).toHaveText('ביחיד ללא אישור');
+    await expect(field(EX2_SOLO, 'solo')).not.toHaveClass(/info/);
+    await expect(field(EX2_APPROVED, 'solo')).toHaveText('ביחיד');
+    await expect(field(EX2_APPROVED, 'solo')).toHaveClass(/info/);
+    await expect(field(EX2_PAIR, 'solo')).toHaveCount(0);
+
+    const panel = field(EX2_SOLO, 'submission');
+    await panel.locator('summary').click();
+    await expect(panel.locator('.sql-table th').first()).toHaveText('שאלה');
+    // A row per answered question, by its place in the exercise (q1a 0, q2 3, q3 4, q5 6).
+    await expect(panel.locator('[data-k^="stmt-"]')).toHaveCount(4);
+    const q = (index: number) => panel.locator(`[data-k="stmt-${index}"]`);
+    await expect(q(0).locator('.num')).toHaveText('שאלה 1א');
+    await expect(q(0).locator('[data-k="result"]')).toHaveText('תואם לפתרון');
+    await expect(q(3).locator('[data-k="result"]')).toHaveText('שונה מהפתרון – שורות חסרות: 1 מתוך 2');
+    // The whole query, and the sample rows of a result that differs.
+    await expect(q(3).locator('[data-k="query"] pre')).toHaveText('select plate, district\nfrom tblVehicle');
+    await q(3).locator('[data-k="rows"] summary').click();
+    await expect(q(3).locator('[data-k="rows"] thead th')).toHaveText(['', 'licensePlate', 'district']);
+    await expect(q(3).locator('[data-k="rows"] tbody tr')).toHaveText([/חסרה\s*10000005\s*N/]);
+    await expect(q(4).locator('[data-role="status"]')).toHaveText('✗');
+    await expect(q(4).locator('.err')).toContainText('Incorrect syntax');
+    await expect(q(6).locator('[data-k="renames"]')).toHaveText('שמות שהוחלפו: fleetNo → tblVehicle.fleeNo (השם הקרוב בסכמה)');
+
+    // The document view opens on the group too (ex2 has no fact sheet yet: no checklist).
+    await page.goto(`${server.url}/#/ex/ex2/grades/${EX2_SOLO}/doc`);
+    await expect(page.locator('.doc-view')).toBeVisible();
+    await expect(page.locator('.doc-view img').first()).toBeVisible();
     expect(errors).toEqual([]);
   });
 

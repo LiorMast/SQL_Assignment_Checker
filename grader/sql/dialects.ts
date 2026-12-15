@@ -5,6 +5,8 @@ import { splitStatements } from './split';
 
 export const DIALECTS = ['mysql', 'postgres', 'oracle', 'sqlite'] as const;
 export type Dialect = (typeof DIALECTS)[number];
+/** As the grader and the student read them. */
+export const DIALECT_NAMES: Record<string, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', oracle: 'Oracle', sqlite: 'SQLite' };
 
 /** Syntax error, unknown keyword or function, unknown data type: the errors another dialect's syntax can cause. */
 const FALLBACK_ERRORS = new Set([102, 156, 195, 243, 2715]);

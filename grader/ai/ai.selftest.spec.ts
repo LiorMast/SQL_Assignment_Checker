@@ -67,7 +67,7 @@ function scenario() {
   const subs: Submission[] = [];
   const work = (...p: string[]) => path.join(tmp, '.work', 'ex1', ...p);
 
-  const submission = (id: string, o: { pages?: Page[]; uploaders?: string[]; files?: Record<string, string> } = {}) => {
+  const submission = (id: string, o: { pages?: Page[]; uploaders?: string[]; uploaderNames?: Record<string, string>; files?: Record<string, string> } = {}) => {
     const dir = work(id);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'main.pdf'), `%PDF-1.4 synthetic ${id}`);
@@ -76,7 +76,7 @@ function scenario() {
       fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
       fs.writeFileSync(path.join(dir, f), content);
     }
-    subs.push({ id, source: 'moodle', dept: 'מחלקה', rootDir: dir, mainPdf: 'main.pdf', files: Object.keys(o.files ?? {}), uploaders: o.uploaders ?? [id] });
+    subs.push({ id, source: 'moodle', dept: 'מחלקה', rootDir: dir, mainPdf: 'main.pdf', files: Object.keys(o.files ?? {}), uploaders: o.uploaders ?? [id], ...(o.uploaderNames && { uploaderNames: o.uploaderNames }) });
   };
   const roster = (rows: [string, string][]) => {
     const dir = path.join(tmp, 'exercises', 'ex1', 'moodle');
@@ -389,6 +389,24 @@ test('unmatched partner is a review reason, not a deduction', () => {
     expect(b.members?.[1]).toEqual({ name: NOA, matched: false });
     expect(b.reviews).toEqual([`שותף/ה לא זוהה/תה ברשימת המודל: ${NOA}`]);
     expect(b.notes ?? []).toEqual([]);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('an uploader the worksheets lack is named by their folder, and their name in the PDF is the same member', () => {
+  const s = scenario();
+  try {
+    // No worksheets yet: nobody is in the roster.
+    s.submission('900001', { uploaderNames: { '900001': DANA } });
+    s.submission('900002');
+    s.responses['extract:900001'] = answer([{ name: DANA, id: ID_A }]);
+    s.responses['extract:900002'] = answer([{ name: YOAV }]);
+    const subs = s.run();
+    expect(byId(subs, '900001').members).toEqual([{ participantId: '900001', name: DANA, idNumber: ID_A, matched: false }]);
+    expect(byId(subs, '900001').notes).toEqual(['GROUP_SIZE']);
+    // No folder name (an older manifest): the participant ID stands for the uploader, as before.
+    expect(byId(subs, '900002').members?.map((m) => m.name)).toEqual(['900002', YOAV]);
   } finally {
     s.cleanup();
   }

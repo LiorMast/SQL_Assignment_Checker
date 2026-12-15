@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { C } from '../exercises/ex1/comments';
+import { exercises } from '../exercises/registry';
 import { ROOT } from '../grader/paths';
 import { safeJoin } from './files';
 import { HttpError, isAllowedHost, readJson, readRaw, Router } from './http';
@@ -162,7 +163,7 @@ test.describe('server', () => {
     expect(typeof s.sql.ok).toBe('boolean');
     if (!s.sql.ok) expect(s.sql.problem).toMatch(/[\u0590-\u05ff]/);
     expect(typeof s.sqlglot).toBe('boolean');
-    expect(s.worksheets).toEqual([{ exercise: 'ex1', files: ['A.csv'] }]);
+    expect(s.worksheets).toEqual(Object.keys(exercises).map((exercise) => ({ exercise, files: exercise === 'ex1' ? ['A.csv'] : [] })));
     expect(s.urls).toEqual([]);
     expect(text).not.toMatch(/PASSWORD=|\.env/);
   });
@@ -205,7 +206,7 @@ test.describe('server', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${server.url}/`);
     const card = page.locator('article.card[data-ex="ex1"]');
-    await expect(page.locator('article.card')).toHaveCount(1);
+    await expect(page.locator('article.card')).toHaveCount(Object.keys(exercises).length);
     await expect(card).toContainText('הגשות');
     await expect(card).toContainText('הצעות AI ממתינות');
     await expect(card.getByRole('link', { name: 'לציונים' })).toHaveAttribute('href', '#/ex/ex1/grades');

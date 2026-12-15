@@ -23,6 +23,7 @@ export default defineConfig({
   },
   projects: [
     { name: 'ex1', testDir: './exercises', testMatch: 'ex1/grade.spec.ts' },
+    { name: 'ex2', testDir: './exercises', testMatch: 'ex2/grade.spec.ts' },
     { name: 'selftest', testDir: '.', testMatch: /(exercises\/[^/]+\/selftest|grader\/.+\.selftest|gui\/(?:[^/]+\/)?[^/]+\.selftest)\.spec\.ts$/ },
   ],
 });

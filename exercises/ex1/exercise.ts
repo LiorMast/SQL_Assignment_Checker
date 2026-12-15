@@ -1,11 +1,10 @@
 import { loadExtract } from '../../grader/ai/extract';
-import { loadReview, type ReviewFile } from '../../grader/ai/review';
-import type { Comment } from '../../grader/comments';
+import { suggestFromReview } from '../../grader/ai/review';
 import type { Grader } from '../../grader/grader';
 import type { Submission } from '../../grader/types';
 import { C } from './comments';
 import { checkDdl, type DdlRun } from './ddl-checks';
-import { loadDdlRun, readsThisRun } from './pipeline';
+import { loadDdlRun, loadEx1Review, readsThisRun, type Ex1Review } from './pipeline';
 import { model } from './reference/model';
 import { SECTIONS } from './sections';
 
@@ -21,7 +20,7 @@ export const AI_REVIEW_OUTDATED =
 
 /** The AI review's table map and classification of the failed statements, when the review read this ddl-run.json; none
  *  otherwise (the DDL checks then send what they can't decide to manual review). */
-function fromReview(id: string, review: ReviewFile | undefined, g: Grader): Pick<DdlRun, 'tableMap' | 'classification'> {
+function fromReview(id: string, review: Ex1Review | undefined, g: Grader): Pick<DdlRun, 'tableMap' | 'classification'> {
   if (!review?.ai) return {};
   // Its indexes are those of the statements it saw: another run's statements would get the wrong classification.
   if (!readsThisRun(id, review)) {
@@ -42,7 +41,7 @@ function fromReview(id: string, review: ReviewFile | undefined, g: Grader): Pick
  */
 export async function gradeEx1(s: Submission, g: Grader): Promise<void> {
   const extract = loadExtract('ex1', s.id);
-  const review = loadReview('ex1', s.id);
+  const review = loadEx1Review(s.id);
   for (const reason of extract?.reviews ?? []) g.review(reason);
   for (const reason of review?.reviews ?? []) g.review(reason);
 
@@ -74,8 +73,9 @@ export async function gradeEx1(s: Submission, g: Grader): Promise<void> {
         g.review('מספר האילוצים שלא ניתן לממש ברמת הטבלה לא נספר (בדיקת AI לא זמינה) – יש לבדוק ידנית');
         return;
       }
-      const missing = Math.max(0, MIN_CONSTRAINTS - extract.constraintsListed);
-      if (missing) g.flag(C.FEW_CONSTRAINTS, `נמצאו ${extract.constraintsListed}`, { times: missing });
+      const listed = extract.constraintsListed ?? 0;
+      const missing = Math.max(0, MIN_CONSTRAINTS - listed);
+      if (missing) g.flag(C.FEW_CONSTRAINTS, `נמצאו ${listed}`, { times: missing });
     });
   });
 
@@ -83,14 +83,5 @@ export async function gradeEx1(s: Submission, g: Grader): Promise<void> {
     g.review(AI_REVIEW_UNAVAILABLE);
     return;
   }
-  for (const note of review.reviewNotes) g.review(note);
-  const comments: Record<string, Comment> = C;
-  for (const { key, ...suggestion } of review.suggestions) {
-    // A comment counted per item counts its places, one per item; a review.json from before places has `times`.
-    const { places, times } = suggestion as { places?: unknown[]; times?: number };
-    const items = places?.length || times || 1;
-    // review.json may come from another version of the comments table.
-    if (comments[key]?.by === 'ai') g.suggest(comments[key], { ...suggestion, times: comments[key].perUnit ? items : undefined });
-    else g.review(`הצעת AI להערה שאינה בטבלה (${key}) לא נלקחה בחשבון`);
-  }
+  suggestFromReview(review, C, g);
 }

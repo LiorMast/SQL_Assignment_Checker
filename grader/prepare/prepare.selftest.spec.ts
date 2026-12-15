@@ -114,6 +114,7 @@ test('identical PDFs from two depts merge into one submission with DUPLICATE_UPL
     expect(submissions).toHaveLength(1);
     expect(submissions[0].id).toBe('900001');
     expect(submissions[0].uploaders).toEqual(['900001', '900002']);
+    expect(submissions[0].uploaderNames).toEqual({ '900001': 'Sam Example', '900002': 'דנה לדוגמה' });
     expect(submissions[0].notes).toContain('DUPLICATE_UPLOAD');
     expect(fs.existsSync(d.work('900002'))).toBe(false);
   } finally {

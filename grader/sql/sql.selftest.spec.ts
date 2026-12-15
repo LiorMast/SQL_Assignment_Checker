@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { splitStatements } from './split';
-import { runInSandbox, withSandboxLock, type Fallback, type StatementRun } from './sandbox';
+import { splitBatches, splitStatements } from './split';
+import { asRunner, execute, MAX_ROWS, runInSandbox, withSandbox, withSandboxLock, type Fallback, type StatementRun } from './sandbox';
 import { connect, ensureServer } from './server';
 
 // The sandbox tests need the SQL Server container (`npm run db:up`). Sandboxes run one at a time
@@ -47,6 +47,15 @@ test('GO with a count or a trailing comment separates statements', () => {
   const script = ['CREATE TABLE A (x int)', 'GO -- next table', 'CREATE TABLE B (x int)', '  go 2  ', 'CREATE TABLE C (x int)', 'GO 3; -- three times', '-- D', 'CREATE TABLE D (x int)'].join('\n');
   // GO 2 runs its batch twice in SSMS; here it is a separator, and the batch runs once. The comment on the next line stays.
   expect(splitStatements(script).statements).toEqual(['CREATE TABLE A (x int)', 'CREATE TABLE B (x int)', 'CREATE TABLE C (x int)', '-- D\nCREATE TABLE D (x int)']);
+});
+
+test('splitBatches keeps each GO batch whole (its variables live on) and drops only the database setup', () => {
+  const script = 'USE Fleet;\nDECLARE @d date = GETDATE()\nSELECT * FROM T WHERE d < @d\nGO\nCREATE VIEW V AS SELECT 1 AS x\nGO\n\nSELECT * FROM V';
+  expect(splitBatches(script)).toEqual({
+    batches: ['DECLARE @d date = GETDATE()\nSELECT * FROM T WHERE d < @d', 'CREATE VIEW V AS SELECT 1 AS x', 'SELECT * FROM V'],
+    removed: ['USE Fleet;'],
+  });
+  expect(splitBatches('SELECT 1 -- the answer')).toEqual({ batches: ['SELECT 1 -- the answer'], removed: [] });
 });
 
 test('keeps IF bodies, ALTER TABLE clauses and module bodies whole', () => {
@@ -282,6 +291,31 @@ test('fallback runs right after a failed statement and records dialect and trans
     ['CREATE TABLE Bad (id INT,,)', false, 'number'],
   ]);
   expect(catalog.tables.find((t) => t.name === 'Items')?.columns[0]).toEqual({ name: 'id', type: 'int', nullable: false, identity: true });
+});
+
+test("a query's rows come back with its column names, a repeated name and NULL included", async () => {
+  const run = await withSandbox(sandbox('rows'), (db) =>
+    asRunner(db, async (pool) => {
+      await execute(pool, 'CREATE TABLE T (a int, b char(3))', 0);
+      await execute(pool, "INSERT INTO T VALUES (1, 'x'), (2, NULL)", 1);
+      return execute(pool, 'SELECT a, b, a + 10 AS a FROM T ORDER BY 1', 2, { rows: true });
+    }),
+  );
+  expect(run.ok).toBe(true);
+  expect(run.result).toEqual({ columns: ['a', 'b', 'a'], rows: [[1, 'x  ', 11], [2, null, 12]] });
+});
+
+test('a result set past MAX_ROWS keeps its first rows and is marked truncated; a statement without rows has no result', async () => {
+  const [big, none] = await withSandbox(sandbox('cap'), (db) =>
+    asRunner(db, async (pool) => [
+      await execute(pool, `SELECT TOP ${MAX_ROWS + 5} 1 AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b`, 0, { rows: true }),
+      await execute(pool, 'DECLARE @x int = 1', 1, { rows: true }),
+    ]),
+  );
+  expect(big.error).toBeUndefined();
+  expect(big.result?.rows.length).toBe(MAX_ROWS);
+  expect(big.result?.truncated).toBe(true);
+  expect(none.result).toBeUndefined();
 });
 
 test('runner cannot touch other databases', async () => {

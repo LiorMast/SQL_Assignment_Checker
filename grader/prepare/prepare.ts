@@ -38,7 +38,10 @@ function unpackEntry(work: string, id: string, entries: RawEntry[]): Unpacked {
   const manual = entries.some((e) => e.manual);
   const submission: Submission = { id, source: manual ? 'manual' : 'moodle', dept: entries[0].dept, rootDir };
   if (manual) submission.manual = true;
-  if (!id.startsWith('m')) submission.uploaders = [id];
+  if (!id.startsWith('m')) {
+    submission.uploaders = [id];
+    if (entries[0].uploaderName) submission.uploaderNames = { [id]: entries[0].uploaderName };
+  }
   try {
     const filesDir = path.join(rootDir, FILES);
     for (const e of entries) unpack(e.dir, filesDir);
@@ -130,6 +133,8 @@ export async function prepare(ex: string): Promise<PrepareReport> {
       continue;
     }
     first.submission.uploaders = [...new Set([...(first.submission.uploaders ?? []), ...(u.submission.uploaders ?? [])])];
+    const names = { ...first.submission.uploaderNames, ...u.submission.uploaderNames };
+    if (Object.keys(names).length) first.submission.uploaderNames = names;
     first.submission.notes = add(first.submission.notes, 'DUPLICATE_UPLOAD');
     fs.rmSync(u.submission.rootDir!, { recursive: true, force: true });
     warnings.push(`${u.submission.id}: same file as ${first.submission.id}, merged`);

@@ -44,7 +44,7 @@ function resolveOne(ex: string, sub: Submission, byParticipant: Map<string, Rost
   const notes = (sub.notes ?? []).filter((n) => n !== 'GROUP_SIZE');
   const byId = (pid: string): Member => {
     const r = byParticipant.get(pid);
-    return r ? fromRoster(r) : { participantId: pid, name: pid, matched: false };
+    return r ? fromRoster(r) : { participantId: pid, name: sub.uploaderNames?.[pid] ?? pid, matched: false };
   };
   let members: Member[];
   /** People on the submission; undefined = unknown (no AI extract). */
@@ -80,6 +80,12 @@ function resolveOne(ex: string, sub: Submission, byParticipant: Map<string, Rost
       }
       if (match.candidates.length) reviews.push(`${AMBIGUOUS}${s.name} – ${match.candidates.map((c) => `${c.name} (${c.participantId})`).join(', ')}`);
       else reviews.push(`${UNMATCHED}${[s.name, id].filter(Boolean).join(' ')}`);
+      // An uploader the worksheets lack, named by their folder: the PDF's name for them is that member.
+      const uploader = members.find((m) => !m.matched && m.participantId && sub.uploaderNames?.[m.participantId] && sameName(m.name, s.name));
+      if (uploader) {
+        if (id && !uploader.idNumber) uploader.idNumber = id;
+        continue;
+      }
       members.push({ name: s.name, ...(id && { idNumber: id }), matched: false });
     }
     if (extract?.ai && !extract.submitters.length) reviews.push(NO_NAMES);

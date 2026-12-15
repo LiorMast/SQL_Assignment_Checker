@@ -117,3 +117,47 @@ test('a statement the page does not hold is caught', () => {
   const extra = `${COPY}\n\nCREATE TABLE tblExtra (extraId INT PRIMARY KEY);`;
   expect(unverified(extra)).toEqual([2]);
 });
+
+/** A query as the student wrote it (synthetic), and the same query as pdftotext gives it from a right-to-left paragraph. */
+const QUERY = [
+  'SELECT v.licensePlate, v.licenseType AS requiredLicense,',
+  'd.ID, d.licenseType',
+  'FROM tblAssociateTo AS a JOIN tblDriver AS d ON a.ID = d.ID',
+  'WHERE d.licenseType < v.licenseType',
+  '   OR (d.ID IS NULL AND a.ID > 0)',
+  'ORDER BY d.ID;',
+].join('\n');
+const RTL_PAGE = [
+  ',SELECT v.licensePlate, v.licenseType AS requiredLicense',
+  'd.ID, d.licenseType',
+  'FROM tblAssociateTo AS a JOIN tblDriver AS d ON a.ID = d.ID',
+  'WHERE d.licenseType < v.licenseType',
+  '   )OR (d.ID IS NULL AND a.ID > 0',
+  ';ORDER BY d.ID',
+].join('\n');
+
+test("a line's last punctuation that a right-to-left paragraph moved to the line's start verifies", () => {
+  expect(unverified(QUERY, RTL_PAGE)).toEqual([]);
+});
+
+test('punctuation at a line\'s start still counts: one added, dropped or moved to another line is caught', () => {
+  expect(unverified(QUERY.replace('requiredLicense,', 'requiredLicense'), RTL_PAGE)).toEqual([0]);
+  expect(unverified(QUERY.replace('requiredLicense,\nd.ID', 'requiredLicense\n,d.ID'), RTL_PAGE)).toEqual([0]);
+  // A missing comma the AI added: the page has none.
+  expect(unverified(QUERY, RTL_PAGE.replace(',SELECT', 'SELECT'))).toEqual([0]);
+});
+
+test('a leading comma written by the student verifies, on its own line as on the page', () => {
+  const leading = 'SELECT a\n,b\n, c\nFROM t;';
+  expect(unverified(leading, leading)).toEqual([]);
+});
+
+test('a parenthesis that ends a query verifies when Hebrew text follows it on a later line', () => {
+  const query = 'SELECT a FROM t\nWHERE (a > 1)';
+  expect(unverified(query, `${query}\n\nשאלה 2: הסבר\n`)).toEqual([]);
+});
+
+test('a zero-width space in place of a space verifies', () => {
+  const query = 'SELECT DISTINCT F.fleetNo, F.district FROM tblVehicleFleet F;';
+  expect(unverified(query, query.replace('DISTINCT F', 'DISTINCT​F').replace(', F.d', ',​F.d'))).toEqual([]);
+});

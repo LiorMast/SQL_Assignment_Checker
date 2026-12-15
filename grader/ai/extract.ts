@@ -3,25 +3,70 @@ import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '../files';
 import { firstLine } from '../grader';
+import { pipelines } from '../../exercises/pipelines';
 import { materialDir, workDir } from '../paths';
 import { runPool } from '../pool';
 import type { PageText } from '../prepare/pdf';
 import { splitStatements, statementLabel } from '../sql/split';
 import type { Submission } from '../types';
+import { copyReferences, type References } from './references';
 import { AI_CONCURRENCY, runAi } from './run';
 import { PAGE_NUMBER, unverifiedStatements } from './verbatim';
 
-export const ExtractResult = z.object({
-  submitters: z.array(z.object({ name: z.string(), id: z.string().optional() })),
-  approval: z.object({ found: z.boolean(), page: z.number().int().optional(), quote: z.string().optional() }),
-  sections: z.array(z.object({ kind: z.enum(['assumptions', 'erd', 'constraints', 'tables', 'ddl', 'other']), pages: z.array(z.number().int()) })),
-  constraintsListed: z.number().int(),
-  answers: z.array(z.object({ key: z.string(), sql: z.string(), page: z.number().int() })),
-});
-export type ExtractResult = z.infer<typeof ExtractResult>;
+/** What the extract asks of one exercise (exercises/pipelines.ts). */
+export interface ExtractSpec {
+  /** The parts of the document mapped to pages (sections[].kind), besides 'other'. */
+  parts: readonly string[];
+  /** The answer keys: 'ddl' (Ex1), or one per question. Only a 'ddl' answer has the CREATE TABLE fallbacks. */
+  answers: readonly string[];
+  /** Ex1: count the constraints the constraints section lists. */
+  constraints?: boolean;
+  /** Query exercises: map the student's table and column names to the reference schema's. */
+  names?: boolean;
+  /** Files the extract reads besides the submission (the reference schema, for the name map), by the name it reads them under. */
+  references?: Record<string, string>;
+}
+
+/** A name in the student's SQL that the reference schema calls otherwise: a table (`means` is a table) or, with
+ *  `table`, a column of that reference table. */
+export interface NameMapEntry {
+  name: string;
+  table?: string;
+  means: string;
+}
+
+export interface ExtractResult {
+  submitters: { name: string; id?: string }[];
+  approval: { found: boolean; page?: number; quote?: string };
+  sections: { kind: string; pages: number[] }[];
+  /** Ex1 only: how many constraints the constraints section lists. */
+  constraintsListed?: number;
+  answers: { key: string; sql: string; page: number }[];
+  /** Query exercises only (ExtractSpec.names). */
+  names?: NameMapEntry[];
+}
+
+const enumOf = (values: readonly string[]) => z.enum(values as [string, ...string[]]);
+
+/**
+ * The AI's answer for an exercise: its parts, and the constraint count or the name map it asks for. Answer keys are
+ * checked in `finish` (a schema of Ex1's exact shape keeps its cached answers valid: the schema is part of the key).
+ */
+export function extractSchema(spec: ExtractSpec) {
+  return z.object({
+    submitters: z.array(z.object({ name: z.string(), id: z.string().optional() })),
+    approval: z.object({ found: z.boolean(), page: z.number().int().optional(), quote: z.string().optional() }),
+    sections: z.array(z.object({ kind: enumOf([...spec.parts, 'other']), pages: z.array(z.number().int()) })),
+    ...(spec.constraints ? { constraintsListed: z.number().int() } : {}),
+    answers: z.array(z.object({ key: z.string(), sql: z.string(), page: z.number().int() })),
+    ...(spec.names ? { names: z.array(z.object({ name: z.string().min(1), table: z.string().optional(), means: z.string().min(1) })) } : {}),
+  });
+}
 
 /** Where an answer's SQL comes from: the AI's copy, the page text, an attached .sql file, or OCR'd pages. */
 export type SqlSource = 'ai' | 'pages' | 'file' | 'ocr';
+/** As the grades tab shows them. */
+export const SQL_SOURCE_NAMES: Record<SqlSource, string> = { ai: 'הועתק מהמסמך על ידי AI', pages: 'טקסט המסמך', file: 'קובץ SQL מצורף', ocr: 'זיהוי טקסט מתמונה (OCR)' };
 
 /** .work/<ex>/<id>/extract.json */
 export type Extract = ExtractResult & {
@@ -80,14 +125,16 @@ function answerPages(r: ExtractResult, key: string, page: number, pages: PageTex
   return on.length ? on : tablePages(pages);
 }
 
-/** Without the AI: the pages that hold CREATE TABLE are the DDL. */
-function withoutAi(pages: PageText[]): ExtractResult {
-  const ddl = tablePages(pages);
+const hasDdl = (spec: ExtractSpec) => spec.answers.includes('ddl');
+
+/** Without the AI: the pages that hold CREATE TABLE are the DDL, in an exercise that has one; else nothing is known. */
+export function withoutAi(pages: PageText[], spec: ExtractSpec): ExtractResult {
+  const ddl = hasDdl(spec) ? tablePages(pages) : [];
   return {
     submitters: [],
     approval: { found: false },
     sections: ddl.length ? [{ kind: 'ddl', pages: ddl }] : [],
-    constraintsListed: 0,
+    ...(spec.constraints ? { constraintsListed: 0 } : {}),
     answers: ddl.length ? [{ key: 'ddl', sql: joinPages(pages, ddl), page: ddl[0] }] : [],
   };
 }
@@ -99,10 +146,12 @@ function withoutAi(pages: PageText[]): ExtractResult {
  * CREATE TABLE (+ a review reason). Each statement of the AI's copy is looked for in the PDF text (see comparable);
  * the ones not found still run, and are listed in `unverified` and named in a review reason.
  */
-function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submission, dir: string, reviews: string[]): Extract {
-  let answers = r.answers;
+export function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submission, dir: string, reviews: string[], spec: ExtractSpec): Extract {
+  const unknown = r.answers.filter((a) => !spec.answers.includes(a.key));
+  if (unknown.length) reviews.push(`ה-AI החזיר תשובות למפתחות שאינם בתרגיל (${unknown.map((a) => a.key).join(', ')}) – לא נלקחו בחשבון`);
+  let answers = r.answers.filter((a) => spec.answers.includes(a.key));
   // The AI missed DDL that the pages hold: use the pages rather than report it missing.
-  const fallback = withoutAi(pages).answers;
+  const fallback = withoutAi(pages, spec).answers;
   if (ai && !answers.some((a) => a.key === 'ddl') && fallback.length) {
     answers = [...answers, ...fallback];
     reviews.push(`ה-AI לא החזיר DDL, אך בעמוד ${fallback[0].page} יש CREATE TABLE – נלקח טקסט העמודים`);
@@ -114,8 +163,9 @@ function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submissio
     const on = answerPages(r, a.key, a.page, pages);
     const fromAi = ai && r.answers.includes(a);
     const { statements } = splitStatements(a.sql);
-    // The copy may be cut short (a missed last page, a dropped statement): it must hold every CREATE/ALTER TABLE of its pages.
-    const [have, want] = [countStatements(a.sql), countStatements(joinPages(pages, on))];
+    // The DDL's copy may be cut short (a missed last page, a dropped statement): it must hold every CREATE/ALTER TABLE
+    // of its pages. A query's page may hold the student's own DDL too: that is no part of the query.
+    const [have, want] = a.key === 'ddl' ? [countStatements(a.sql), countStatements(joinPages(pages, on))] : [0, 0];
     const complete = statements.length > 0 && have >= want;
     let sql = a.sql;
     if (fromAi && !complete) {
@@ -134,7 +184,8 @@ function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submissio
     out.answers.push({ ...a, sql });
   }
   const sqlFiles = (sub.files ?? []).filter((f) => /\.sql$/i.test(f));
-  if (sqlFiles.length) {
+  if (sqlFiles.length && !hasDdl(spec)) reviews.push(`קובץ SQL מצורף (${sqlFiles.join(', ')}) לא הורץ: התשובות נלקחות מהמסמך – יש לבדוק ידנית אם הוא שונה ממנו`);
+  else if (sqlFiles.length) {
     const ddl = out.answers.find((a) => a.key === 'ddl');
     const want = ddl ? countTables(ddl.sql) : 0;
     const counts = sqlFiles.map((file) => ({ file, tables: countTables(readSql(path.join(dir, file))) }));
@@ -161,18 +212,27 @@ function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Submissio
   return out;
 }
 
-const extractPrompt = (sub: Submission, pages: PageText[], images: string[]) =>
+const extractPrompt = (sub: Submission, pages: PageText[], images: string[], refs: References | undefined) =>
   [
     'Extract this submission, following your instructions.',
     `main.pdf has ${pages.length} pages.`,
     images.length ? `Images from the PDF: ${images.map((f) => `images/${f}`).join(', ')}.` : 'The PDF has no extracted images.',
     sub.files?.length ? `The student's original files: ${sub.files.join(', ')}.` : '',
+    refs?.files.length ? `The reference folder: ${refs.dir} (${refs.files.map((f) => path.basename(f)).join(', ')}).` : '',
   ]
     .filter(Boolean)
     .join('\n');
 
+interface ExtractRun {
+  spec: ExtractSpec;
+  promptFile: string;
+  /** The exercise's reference files for the extract, copied once for every submission. */
+  refs?: References;
+  opts: { refresh?: boolean; skipAi?: boolean };
+}
+
 /** One submission's extract: the AI's (or, without it, the pages with CREATE TABLE), checked against the PDF text. */
-async function extractOne(ex: string, sub: Submission, promptFile: string, opts: { refresh?: boolean; skipAi?: boolean }): Promise<void> {
+async function extractOne(ex: string, sub: Submission, { spec, promptFile, refs, opts }: ExtractRun): Promise<void> {
   const dir = path.join(workDir(ex), sub.id);
   const pages = (JSON.parse(fs.readFileSync(path.join(dir, 'pages.json'), 'utf8')) as PageText[]).map((p) => ({ ...p, text: pageBody(p.text) }));
   const imagesDir = path.join(dir, 'images');
@@ -182,21 +242,22 @@ async function extractOne(ex: string, sub: Submission, promptFile: string, opts:
   if (opts.skipAi) {
     reviews.push(`${AI_UNAVAILABLE} – ההרצה הייתה ללא AI`);
   } else {
+    if (refs?.missing.length) reviews.push(`החילוץ נעשה בלי קובץ הייחוס ${refs.missing.join(', ')}, שחסר – יש לבדוק ידנית את מיפוי השמות`);
     const r = await runAi({
       ex,
       subId: sub.id,
       name: 'extract',
       promptFile,
-      prompt: extractPrompt(sub, pages, images),
-      dirs: [dir],
-      schema: ExtractResult,
-      inputs: [path.join(dir, sub.mainPdf!), ...(sub.files ?? []).map((f) => path.join(dir, f))],
+      prompt: extractPrompt(sub, pages, images, refs),
+      dirs: [dir, ...(refs ? [refs.dir] : [])],
+      schema: extractSchema(spec),
+      inputs: [path.join(dir, sub.mainPdf!), ...(sub.files ?? []).map((f) => path.join(dir, f)), ...(refs?.files ?? [])],
       refresh: opts.refresh,
     });
-    if (r.ok) result = r.value;
+    if (r.ok) result = r.value as ExtractResult;
     else reviews.push(`${AI_UNAVAILABLE} (חילוץ): ${r.reason}`);
   }
-  const out = finish(result ?? withoutAi(pages), !!result, pages, sub, dir, reviews);
+  const out = finish(result ?? withoutAi(pages, spec), !!result, pages, sub, dir, reviews, spec);
   writeFileAtomic(extractFile(ex, sub.id), JSON.stringify(out, null, 2));
   console.log(`extract ${sub.id}: ${opts.skipAi ? 'skipped (no AI)' : result ? 'ok' : 'AI unavailable'}`);
 }
@@ -209,16 +270,19 @@ async function extractOne(ex: string, sub: Submission, promptFile: string, opts:
  * main PDF are skipped.
  */
 export async function extractAll(ex: string, subs: Submission[], opts: { refresh?: boolean; skipAi?: boolean } = {}): Promise<void> {
+  const spec = pipelines[ex].extract;
   const promptFile = path.join(materialDir(ex), 'ai', 'extract.md');
+  const refs = spec.references && !opts.skipAi ? await copyReferences(ex, 'extract-reference', spec.references) : undefined;
+  const run: ExtractRun = { spec, promptFile, ...(refs && { refs }), opts };
   await runPool(
     subs.filter((s) => s.mainPdf && !s.error),
     AI_CONCURRENCY,
     async (sub) => {
       try {
-        await extractOne(ex, sub, promptFile, opts);
+        await extractOne(ex, sub, run);
       } catch (error) {
         const message = firstLine(error);
-        const out: Extract = { ...withoutAi([]), ai: false, verified: {}, sqlSource: {}, reviews: [`חילוץ ההגשה נכשל: ${message} – יש לבדוק ידנית`] };
+        const out: Extract = { ...withoutAi([], spec), ai: false, verified: {}, sqlSource: {}, reviews: [`חילוץ ההגשה נכשל: ${message} – יש לבדוק ידנית`] };
         writeFileAtomic(extractFile(ex, sub.id), JSON.stringify(out, null, 2));
         console.log(`extract ${sub.id}: failed – ${message}`);
       }

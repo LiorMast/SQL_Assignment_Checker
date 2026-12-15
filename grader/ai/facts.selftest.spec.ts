@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { pipelines } from '../../exercises/pipelines';
 import { exercises } from '../../exercises/registry';
+import { EX1_FACT_KINDS } from '../../exercises/ex1/pipeline';
 import { factsSchema, loadFacts } from './facts';
 import type { FakeResponse } from './fake-claude';
 import { withinSubmission, type ReviewResult } from './review';
@@ -13,7 +14,7 @@ import { withinSubmission, type ReviewResult } from './review';
 const FAKE = path.join(__dirname, 'fake-claude.ts');
 const FACTS = path.join(__dirname, 'facts.ts');
 
-const fact = (id: string, part: 'erd' | 'nf' | 'ddl' = 'erd') => ({ id, part, kind: 'entity', text: `עובדה ${id}`, alternatives: '', comment: 'ERD_MISSING_ENTITY' });
+const fact = (id: string, part = 'erd') => ({ id, part, kind: 'entity', text: `עובדה ${id}`, alternatives: '', comment: 'ERD_MISSING_ENTITY' });
 const place = (page: number, x = 0.5) => ({ page, x, y: 0.5, detail: `פריט בעמוד ${page}`, facts: [] });
 
 /** Runs buildFacts in a child with a temp data root and a fake claude; returns its error message, if any. */
@@ -38,11 +39,18 @@ function buildFactsIn(out: string, response: FakeResponse, opts: { force?: boole
 }
 
 test('the fact sheet schema needs unique ids and a comment of the table', () => {
-  const schema = factsSchema(exercises.ex1);
+  const schema = factsSchema(exercises.ex1, EX1_FACT_KINDS);
   expect(schema.safeParse({ facts: [fact('F01'), fact('F02', 'ddl')] }).success).toBe(true);
   expect(schema.safeParse({ facts: [fact('F01'), fact('F01')] }).success).toBe(false);
   expect(schema.safeParse({ facts: [{ ...fact('F01'), comment: 'NO_SUCH_COMMENT' }] }).success).toBe(false);
   expect(schema.safeParse({ facts: [] }).success).toBe(false);
+});
+
+test("a fact's part is one of the exercise's sections, and its kind one of the exercise's kinds", () => {
+  const schema = factsSchema(exercises.ex1, ['column', 'condition']);
+  expect(schema.safeParse({ facts: [{ ...fact('F01', 'constraints'), kind: 'condition' }] }).success).toBe(true);
+  expect(schema.safeParse({ facts: [{ ...fact('F01'), kind: 'entity' }] }).success).toBe(false);
+  expect(schema.safeParse({ facts: [{ ...fact('F01', 'q1'), kind: 'column' }] }).success).toBe(false);
 });
 
 test('loadFacts: a sheet that does not validate is no sheet', () => {
@@ -86,7 +94,7 @@ test('buildFacts keeps an existing sheet unless forced, and writes what the AI a
 });
 
 test('withinSubmission merges places by key, drops places and pages past the last page, keeps known facts once', () => {
-  const r: ReviewResult = {
+  const r: ReviewResult & { tableMap: Record<string, string>; failedStatements: [] } = {
     suggestions: [
       { key: 'ERD_MISSING_ENTITY', detail: 'א', evidence: 'e1', reason: 'r1', places: [place(2, 0.1), place(9)] },
       { key: 'ERD_MISSING_ENTITY', detail: 'ב', evidence: 'e2', reason: 'r2', places: [place(3, 0.3)] },

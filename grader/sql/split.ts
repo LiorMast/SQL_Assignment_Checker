@@ -35,6 +35,22 @@ export function splitStatements(sql: string): { statements: string[]; removed: s
   return { statements, removed };
 }
 
+/** The script's batches as SSMS runs them, split on GO lines only (a DECLARE stays with the statements that use it),
+ *  without the statements that set up the student's own database. */
+export function splitBatches(sql: string): { batches: string[]; removed: string[] } {
+  const batches: string[] = [];
+  const removed: string[] = [];
+  for (let batch of sql.split(GO_LINE)) {
+    for (const chunk of splitBatch(batch)) {
+      if (!DATABASE_SETUP.test(chunk.words.join(' '))) continue;
+      removed.push(chunk.text);
+      batch = batch.replace(chunk.text, '');
+    }
+    if (batch.trim()) batches.push(batch.trim());
+  }
+  return { batches, removed };
+}
+
 function splitBatch(batch: string): Chunk[] {
   const chunks: Chunk[] = [];
   let start = 0;

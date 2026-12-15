@@ -10,9 +10,10 @@ export function cleanText(s: string): string {
     .replace(/[ \t]+$/gm, '');
 }
 
-/** Cleaned text with every whitespace run collapsed to one space; used for verbatim SQL checks. */
+/** Cleaned text with every whitespace run collapsed to one space (a zero-width space counts: some documents have one
+ *  in place of a space); used for verbatim SQL checks. */
 export function normalizeSql(s: string): string {
-  return cleanText(s).replace(/\s+/g, ' ').trim();
+  return cleanText(s).replace(/[\s​]+/g, ' ').trim();
 }
 
 /** Validates an Israeli ID number (Luhn-style check digit) after padding to 9 digits. */
@@ -43,6 +44,12 @@ export function normalizeName(s: string): string {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** A table name as compared with another spelling of it: Hebrew via normalizeName, lowercase, no tbl / t_ prefix, no
+ *  '_' or spaces, no trailing s (Ex1's model aliases, a query's table names). */
+export function tableKey(name: string): string {
+  return normalizeName(name).replace(/^(tbl|t_)/, '').replace(/[_\s]/g, '').replace(/s$/, '');
 }
 
 /** A name as a set of tokens (order-free), for exact matching: "לוי דנה" and "דנה לוי" have the same key. */

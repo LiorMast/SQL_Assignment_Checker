@@ -6,6 +6,7 @@ import { C } from '../exercises/ex1/comments';
 import type { Comment } from '../grader/comments';
 import { sha256 } from '../grader/files';
 import { ROOT } from '../grader/paths';
+import { PROCEDURE_C } from '../grader/procedure-comments';
 import type { StudentResult, Submission } from '../grader/types';
 
 /** The synthetic submission every GUI test uses. */
@@ -161,4 +162,46 @@ export function runInDataRoot<T>(root: string, modules: Record<string, string>, 
 export async function textPdf(page: Page, html: string): Promise<Buffer> {
   await page.setContent(`<!doctype html><meta charset="utf-8"><body style="font: 24px sans-serif">${html}</body>`);
   return page.pdf({ format: 'A4' });
+}
+
+/** The ex2 (query exercise) groups `addQueryExercise` writes: one student without the staff's approval (GROUP_SIZE),
+ *  one student with it, and a pair. */
+export const EX2_SOLO = '300001';
+export const EX2_APPROVED = '300002';
+export const EX2_PAIR = '300003';
+
+/**
+ * Adds ex2 to a `makeDataRoot` root: a manifest, results.json with the three groups above, and for EX2_SOLO an
+ * extract.json and a query-run.json with an answer of each kind (matched, differs with sample rows, failed, renamed).
+ */
+export function addQueryExercise(root: string): void {
+  const write = (rel: string, data: unknown) => {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, typeof data === 'string' || data instanceof Uint8Array ? data : JSON.stringify(data, null, 2));
+  };
+  const ids = [EX2_SOLO, EX2_APPROVED, EX2_PAIR];
+  write('.work/ex2/manifest.json', ids.map((id): Submission => ({ id, source: `Student ${id}_${id}_assignsubmission_file`, dept: 'A', mainPdf: 'main.pdf', files: [] })));
+  for (const id of ids) write(`.work/ex2/${id}/main.pdf`, tinyPdf());
+  const groupSize = PROCEDURE_C.GROUP_SIZE;
+  write('results/ex2/results.json', [
+    { id: EX2_SOLO, graded: true, flags: [{ key: groupSize.key, no: groupSize.no, text: groupSize.text, points: 0 }], review: [], memberNames: ['Solo Student'] },
+    { id: EX2_APPROVED, graded: true, flags: [], review: [], memberNames: ['Approved Student'] },
+    { id: EX2_PAIR, graded: true, flags: [], review: [], memberNames: ['First Student', 'Second Student'] },
+  ] satisfies StudentResult[]);
+  const answer = (key: string, sql: string, over: object = {}) => ({ key, sql, ran: sql, renames: [], unresolved: [], removed: [], ok: true, match: true, ...over });
+  write(`.work/ex2/${EX2_SOLO}/extract.json`, { submitters: [], approval: { found: false }, sections: [], answers: [], ai: true, verified: {}, sqlSource: { q1a: 'ai', q2: 'ai', q3: 'ai', q5: 'ai' } });
+  write(`.work/ex2/${EX2_SOLO}/query-run.json`, {
+    missing: ['q1b', 'q1c', 'q4'],
+    reviews: [],
+    answers: [
+      answer('q1a', 'select eventNo from tblEvent'),
+      answer('q2', 'select plate, district\nfrom tblVehicle', {
+        match: false,
+        diff: { columnMap: [0, 1], missingColumns: [], extraColumns: [], columns: ['licensePlate', 'district'], missingCount: 1, extraCount: 0, duplicates: 0, missingRows: [['10000005', 'N']], extraRows: [], expectedRows: 2, actualRows: 1 },
+      }),
+      answer('q3', 'selct 1', { ok: false, match: false, error: { number: 102, message: "Incorrect syntax near '1'." } }),
+      answer('q5', 'select V.fleetNo from tblVehicle V', { ran: 'select V.fleeNo from tblVehicle V', renames: [{ from: 'fleetNo', to: 'fleeNo', table: 'tblVehicle', by: 'match' }] }),
+    ],
+  });
 }

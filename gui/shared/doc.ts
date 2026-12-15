@@ -32,7 +32,9 @@ export interface Anchor { page: number; x: number; y: number; found: boolean; it
 /** What the review found of one fact of the exercise's fact sheet. */
 export interface FactCheck {
   id: string;
-  part: 'erd' | 'nf' | 'ddl';
+  /** The exercise's section the fact belongs to, and its title (the checklist is grouped by them). */
+  part: string;
+  partTitle: string;
   text: string;
   status: 'done' | 'missing' | 'wrong' | 'unclear';
   note: string;
