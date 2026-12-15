@@ -1,4 +1,4 @@
-import type { MoodleClient } from './client';
+import type { MoodleReader } from './client';
 import { attrs, tags, text } from './html';
 
 /**
@@ -79,7 +79,7 @@ export interface GradingTable {
 }
 
 /** Every row of the assignment's grading table, page by page. Throws when quick grading is off. */
-export async function readGradingTable(client: MoodleClient, cmid: number): Promise<GradingTable> {
+export async function readGradingTable(client: MoodleReader, cmid: number): Promise<GradingTable> {
   const url = (page: number) => `/mod/assign/view.php?action=grading&id=${cmid}${page ? `&page=${page}` : ''}`;
   const first = parseGradingPage((await client.get(url(0))).body.toString('utf8'));
   if (!first.form) throw new Error('quick grading is off: turn on "Quick grading" under the grading table in Moodle (a setting of yours, set once)');

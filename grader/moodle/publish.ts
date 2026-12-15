@@ -5,7 +5,7 @@ import { exportAnnotated } from '../../gui/doc/export';
 import { writeFileAtomic } from '../files';
 import { loadManifest } from '../manifest';
 import { resultsDir } from '../paths';
-import type { MoodleClient } from './client';
+import type { MoodleClient, MoodleReader } from './client';
 import { moodleEntries } from './entries';
 import { COURSES, findAssignment, parseAssignments } from './fetch';
 import { readGradingTable, type GradingRow, type GradingTable } from './grading-page';
@@ -103,16 +103,17 @@ const sameComments = (moodle: string, html: string) => {
 };
 const formatGrade = (grade: number) => String(Math.round(grade * 100) / 100);
 
-interface Course {
+/** The exercise's assignment in one course, with its grading table as read. */
+export interface MoodleCourse {
   plan: PlanCourse;
   table: GradingTable;
 }
 
 /** The exercise's assignment and grading table in each course the roster has students in. */
-async function readMoodle(ex: string, depts: Set<string>, client: MoodleClient, log: (line: string) => void): Promise<Map<string, Course>> {
+async function readMoodle(ex: string, depts: Set<string>, client: MoodleReader, log: (line: string) => void): Promise<Map<string, MoodleCourse>> {
   const n = Number(/^ex(\d+)$/.exec(ex)?.[1]);
   if (!n) throw new Error(`not an exercise key: ${ex}`);
-  const courses = new Map<string, Course>();
+  const courses = new Map<string, MoodleCourse>();
   for (const c of COURSES.filter((x) => depts.has(x.dept))) {
     const assignment = findAssignment(parseAssignments((await client.get(`/mod/assign/index.php?id=${c.id}`)).body.toString('utf8')), n);
     const table = await readGradingTable(client, assignment.cmid);
@@ -123,7 +124,7 @@ async function readMoodle(ex: string, depts: Set<string>, client: MoodleClient, 
 }
 
 /** Each submission as a group: its members placed on the grading tables, and what publishing would change. */
-function planGroups(ex: string, mode: Mode, courses: Map<string, Course>): PlanGroup[] {
+function planGroups(ex: string, mode: Mode, courses: Map<string, MoodleCourse>): PlanGroup[] {
   const entries = moodleEntries(ex);
   const rows = entries.courses.flatMap((c) => c.rows.map((r) => ({ ...r, dept: c.dept })));
   return loadManifest(ex).map((sub): PlanGroup => {
@@ -162,7 +163,7 @@ function planGroups(ex: string, mode: Mode, courses: Map<string, Course>): PlanG
   });
 }
 
-async function buildPlan(ex: string, mode: Mode, client: MoodleClient, log: (line: string) => void): Promise<{ plan: Plan; courses: Map<string, Course> }> {
+async function buildPlan(ex: string, mode: Mode, client: MoodleReader, log: (line: string) => void): Promise<{ plan: Plan; courses: Map<string, MoodleCourse> }> {
   const depts = new Set(moodleEntries(ex).courses.map((c) => c.dept));
   const courses = await readMoodle(ex, depts, client, log);
   const plan: Plan = {
@@ -177,7 +178,7 @@ async function buildPlan(ex: string, mode: Mode, client: MoodleClient, log: (lin
 }
 
 /** Reads Moodle and writes the plan (results/<ex>/moodle-publish/plan.json). Sends nothing but GETs. */
-export async function preview(ex: string, mode: Mode, client: MoodleClient, log: (line: string) => void = () => {}): Promise<Plan> {
+export async function preview(ex: string, mode: Mode, client: MoodleReader, log: (line: string) => void = () => {}): Promise<Plan> {
   const { plan } = await buildPlan(ex, mode, client, log);
   fs.mkdirSync(publishDir(ex), { recursive: true });
   writeFileAtomic(planFile(ex), JSON.stringify(plan, null, 2));
@@ -201,7 +202,7 @@ function moodleMessage(html: string): string {
 }
 
 /** grade and comments modes: one quick-grading save per course, of the chosen groups' rows that change. */
-async function saveQuick(mode: Mode, groups: PlanGroup[], courses: Map<string, Course>, client: MoodleClient, messages: string[], log: (line: string) => void): Promise<void> {
+async function saveQuick(mode: Mode, groups: PlanGroup[], courses: Map<string, MoodleCourse>, client: MoodleClient, messages: string[], log: (line: string) => void): Promise<void> {
   for (const { plan: course, table } of courses.values()) {
     const fields: [string, string][] = Object.entries(table.form).filter(([name]) => name !== 'sendstudentnotifications');
     let count = 0;
@@ -316,7 +317,7 @@ async function savePdf(course: PlanCourse, userid: number, grade: number, pdf: B
 }
 
 /** pdf mode: each chosen group's checked PDF (the document view's export) to every member. */
-async function savePdfs(ex: string, groups: PlanGroup[], courses: Map<string, Course>, client: MoodleClient, problems: Map<number, string>, log: (line: string) => void): Promise<void> {
+async function savePdfs(ex: string, groups: PlanGroup[], courses: Map<string, MoodleCourse>, client: MoodleClient, problems: Map<number, string>, log: (line: string) => void): Promise<void> {
   for (const g of groups) {
     let pdf: Buffer;
     try {
@@ -337,7 +338,7 @@ async function savePdfs(ex: string, groups: PlanGroup[], courses: Map<string, Co
 }
 
 /** Reads every published row back: the grade, and the comments or the PDF. */
-function verify(mode: Mode, groups: PlanGroup[], courses: Map<string, Course>, problems: Map<number, string>): PublishLog['groups'] {
+function verify(mode: Mode, groups: PlanGroup[], courses: Map<string, MoodleCourse>, problems: Map<number, string>): PublishLog['groups'] {
   return groups.map((g) => {
     const students = g.students.map((s) => {
       const course = courses.get(s.dept!)!;
@@ -354,10 +355,17 @@ function verify(mode: Mode, groups: PlanGroup[], courses: Map<string, Course>, p
 }
 
 /**
- * Publishes the plan `planId` (the latest preview): the chosen groups, or every ready one. Stops before sending
- * anything if a chosen group changed since the preview, in Moodle or in the grades. Writes the log next to the plan.
+ * The start of a publish, and of its dry run: the plan `planId` must be the latest preview, and the chosen groups (or
+ * every ready one) ready or unchanged. Reads Moodle again, only reading, and stops if a chosen group changed since the
+ * preview, in Moodle or in the grades.
  */
-export async function publish(ex: string, planId: string, groupIds: string[] | undefined, client: MoodleClient, log: (line: string) => void = () => {}): Promise<PublishLog> {
+export async function prepare(
+  ex: string,
+  planId: string,
+  groupIds: string[] | undefined,
+  client: MoodleReader,
+  log: (line: string) => void,
+): Promise<{ saved: Plan; ids: string[]; groups: PlanGroup[]; courses: Map<string, MoodleCourse> }> {
   const saved = loadPlan(ex);
   if (!saved || saved.id !== planId) throw new Error(`plan ${planId} is not the latest preview${saved ? ` (${saved.id})` : ''}: preview again`);
   const ids = groupIds ?? saved.groups.filter((g) => g.status === 'ready').map((g) => g.id);
@@ -371,8 +379,15 @@ export async function publish(ex: string, planId: string, groupIds: string[] | u
   const same = (id: string) => JSON.stringify(fresh.groups.find((g) => g.id === id)) === JSON.stringify(saved.groups.find((g) => g.id === id));
   const changed = ids.filter((id) => !same(id));
   if (changed.length) throw new Error(`changed since the preview, in Moodle or in the grades: ${changed.join(', ')}. Nothing was sent: preview again`);
-  const groups = fresh.groups.filter((g) => ids.includes(g.id));
+  return { saved, ids, groups: fresh.groups.filter((g) => ids.includes(g.id)), courses };
+}
 
+/**
+ * Publishes the plan `planId` (the latest preview): the chosen groups, or every ready one. Stops before sending
+ * anything if a chosen group changed since the preview (`prepare`). Writes the log next to the plan.
+ */
+export async function publish(ex: string, planId: string, groupIds: string[] | undefined, client: MoodleClient, log: (line: string) => void = () => {}): Promise<PublishLog> {
+  const { saved, groups, courses } = await prepare(ex, planId, groupIds, client, log);
   const messages: string[] = [];
   const problems = new Map<number, string>();
   if (saved.mode === 'pdf') await savePdfs(ex, groups, courses, client, problems, log);

@@ -166,3 +166,6 @@ export class MoodleClient {
     }
   }
 }
+
+/** A client that can only read: what may be handed to code that must never write to Moodle (the dry run's live site). */
+export type MoodleReader = Pick<MoodleClient, 'get'>;
