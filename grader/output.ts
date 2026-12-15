@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ExerciseInfo } from '../exercises/registry';
 import { pointsLabel, type Comment } from './comments';
-import { gradeOf, feedbackText } from './grade';
+import { gradeOf, feedbackText, signed } from './grade';
 import { applyEdits, loadEdits, type AppliedEdits, type GradeEdits } from './edits';
 import { writeFileAtomic, sha256 } from './files';
 import { courseList, courseOf, coursesOf } from './courses';
@@ -269,7 +269,7 @@ function summaryHtml(exercise: ExerciseInfo, results: StudentResult[]): string {
     return `<article class="card${r.review.length ? ' needs-review' : ''}">
   <div class="body">
     <header><h2>${escapeHtml(r.id)}${r.memberNames?.length ? `<small>${r.memberNames.map(escapeHtml).join(', ')}</small>` : ''}</h2><span class="grade">${grade ?? '–'}</span></header>
-    ${r.edited || r.checked ? `<p class="edited">${[r.checked ? 'נבדק' : '', r.edited ? 'נערך ידנית' : '', r.manualGrade !== undefined ? 'ציון ידני' : ''].filter(Boolean).join(' · ')}</p>` : ''}
+    ${r.edited || r.checked ? `<p class="edited">${[r.checked ? 'נבדק' : '', r.edited ? 'נערך ידנית' : '', r.adjustment ? `תיקון ידני ${signed(r.adjustment)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
     ${review}
     ${flags ? `<ul>${flags}</ul>` : grade === undefined ? '' : '<p class="ok">ללא הערות</p>'}
     <a class="feedback" href="feedback/${encodeURIComponent(r.id)}.txt">משוב לסטודנט</a>

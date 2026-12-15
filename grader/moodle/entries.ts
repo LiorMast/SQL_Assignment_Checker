@@ -11,7 +11,7 @@ import { loadRoster, unplacedStudents, type RosterName } from './roster';
 export interface MoodleRow {
   participantId: string;
   name: string;
-  /** The grade after the grader's edits (a hand-typed grade included); undefined when the submission was not graded. */
+  /** The grade after the grader's edits (the grader's adjustment included); undefined when the submission was not graded. */
   grade?: number;
   /** The group's feedback: comment lines only, no names and no ID numbers. */
   feedback: string;

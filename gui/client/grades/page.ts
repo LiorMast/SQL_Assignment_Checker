@@ -440,7 +440,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
       c.removed.length ? `${c.removed.length === 1 ? 'הוסרה הערה' : 'הוסרו הערות'} ${c.removed.join(', ')}` : '',
       c.added.length ? `${c.added.length === 1 ? 'נוספה הערה' : 'נוספו הערות'} ${c.added.join(', ')}` : '',
       c.grade !== undefined ? `ציון ${fmt(c.grade)}` : '',
-      c.clearGrade ? 'הציון לפי ההורדות' : '',
+      c.clearAdjust ? 'הציון לפי ההורדות' : '',
     ]
       .filter(Boolean)
       .join(' · ');

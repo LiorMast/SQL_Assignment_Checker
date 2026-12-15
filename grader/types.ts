@@ -84,8 +84,8 @@ export interface StudentResult {
   memberNames?: string[];
   /** The members' ID numbers (ת״ז) found in the PDF, for the grader to see. */
   idNumbers?: string[];
-  /** A grade the grader typed by hand (grade-edits.json); replaces 100 minus the deductions. */
-  manualGrade?: number;
+  /** Points the grader added (negative: took off) on top of 100 minus the deductions (grade-edits.json `adjust`). */
+  adjustment?: number;
   /** The grader changed this result by hand (grade-edits.json). */
   edited?: boolean;
   /** The grader marked this submission as checked (grade-edits.json). */

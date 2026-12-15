@@ -21,12 +21,23 @@ export function deductionsOf(result: Pick<StudentResult, 'flags'>): number {
 /** 100 minus the counted deductions: the grade the comments give, whatever the grader typed. */
 export const computedGradeOf = (result: Pick<StudentResult, 'flags'>): number => Math.max(0, 100 - deductionsOf(result));
 
-/** 100 minus the deductions, each section capped at its points (or the grader's hand grade); undefined when the submission could not be graded. */
+/**
+ * 100 minus the deductions, each section capped at its points, plus the grader's adjustment, within 0–100; undefined
+ * when the submission could not be graded.
+ */
 export function gradeOf(result: StudentResult): number | undefined {
   if (!result.graded) return undefined;
-  if (result.manualGrade !== undefined) return result.manualGrade;
-  return computedGradeOf(result);
+  return withAdjustment(computedGradeOf(result), result.adjustment);
 }
+
+/** A computed grade with the grader's adjustment, within 0–100 (two decimals at most). */
+export const withAdjustment = (computed: number, adjustment = 0): number => Math.min(100, Math.max(0, Math.round((computed + adjustment) * 100) / 100));
+
+/** An adjustment as the grader reads it: "+5", "−2.5". */
+export const signed = (n: number): string => `${n < 0 ? '−' : '+'}${Math.abs(Math.round(n * 100) / 100)}`;
+
+/** The adjustment that turns `computed` into `grade` (undefined for none). */
+export const adjustmentFor = (computed: number, grade: number): number | undefined => Math.round((grade - computed) * 100) / 100 || undefined;
 
 /** Feedback text for the student. Manual-review reasons are for the grader and are left out. */
 export function feedbackText(title: string, r: StudentResult): string {

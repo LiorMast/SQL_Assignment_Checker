@@ -300,10 +300,12 @@ function adder(g: GroupView, { model, ops, after }: GroupBodyDeps): HTMLElement 
   return wrap;
 }
 
-/** The group's grade field: empty follows the deductions, a number is a grade set by hand (outlined). */
+/**
+ * The group's grade field: empty follows the deductions; a typed grade is kept as its difference from the computed
+ * grade (outlined), so it still moves with the comments and their points.
+ */
 export function gradeInput(g: GroupView, { ops, after }: Pick<GroupBodyDeps, 'ops' | 'after'>, k = 'grade'): HTMLInputElement {
-  const manual = g.r.manualGrade !== undefined;
-  const { computed } = g;
+  const manual = !!g.r.adjustment;
   const input = el('input', {
     class: `field num ${manual ? 'manual' : ''}`.trim(),
     type: 'number',
@@ -313,7 +315,7 @@ export function gradeInput(g: GroupView, { ops, after }: Pick<GroupBodyDeps, 'op
     'data-k': k,
     'aria-label': 'ציון',
     value: g.grade === undefined ? '' : fmt(g.grade),
-    placeholder: g.r.graded ? fmt(computed) : '–',
+    placeholder: g.r.graded ? fmt(g.computed) : '–',
   });
   input.addEventListener('change', () => {
     const value = numberValue(input, 100);
@@ -321,23 +323,21 @@ export function gradeInput(g: GroupView, { ops, after }: Pick<GroupBodyDeps, 'op
       input.value = g.grade === undefined ? '' : fmt(g.grade);
       return;
     }
-    if (value === undefined) return after(ops.setGrade(g.name, undefined), g.name);
-    // Typing the computed grade on a graded group means "follow the deductions".
-    after(ops.setGrade(g.name, g.r.graded && !manual && value === computed ? undefined : value), g.name);
+    after(ops.setGrade(g.name, value), g.name);
   });
   return input;
 }
 
 /**
  * The grade field with arrows beside it that step the grade by one point (to whole numbers, within 0–100), from the
- * grade shown. A step that lands on the computed grade of a graded group follows the deductions again.
+ * grade shown. A step that lands on the computed grade follows the deductions again.
  */
 export function gradeStepper(g: GroupView, deps: Pick<GroupBodyDeps, 'ops' | 'after'>, k = 'grade'): HTMLElement {
   const { ops, after } = deps;
   const step = (dir: 1 | -1) => {
     const from = g.grade ?? g.computed;
     const value = Math.min(100, Math.max(0, dir > 0 ? Math.floor(from) + 1 : Math.ceil(from) - 1));
-    after(ops.setGrade(g.name, g.r.graded && value === g.computed ? undefined : value), g.name);
+    after(ops.setGrade(g.name, value), g.name);
   };
   const arrow = (dir: 1 | -1) =>
     el(
@@ -350,9 +350,9 @@ export function gradeStepper(g: GroupView, deps: Pick<GroupBodyDeps, 'ops' | 'af
 
 function gradeLine(g: GroupView, deps: GroupBodyDeps): HTMLElement {
   const { ops, after } = deps;
-  const manual = g.r.manualGrade !== undefined;
-  const { computed } = g;
+  const adjustment = g.r.adjustment;
   const input = gradeInput(g, deps);
+  const formula = `100 − ${fmt(g.deducted)}${adjustment ? ` ${adjustment > 0 ? '+' : '−'} ${fmt(Math.abs(adjustment))}` : ''} =`;
   return el(
     'div',
     { class: 'total' },
@@ -360,9 +360,9 @@ function gradeLine(g: GroupView, deps: GroupBodyDeps): HTMLElement {
     el(
       'span',
       { class: 'grade-edit' },
-      el('span', { class: 'formula' }, manual ? el('span', { class: 'tag edit' }, 'ציון ידני') : g.r.graded ? num(`100 − ${fmt(g.deducted)} =`) : 'ציון:'),
+      el('span', { class: 'formula' }, adjustment ? el('span', { class: 'tag edit' }, 'תיקון ידני') : null, g.r.graded ? num(formula) : 'ציון:'),
       input,
-      manual ? el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'grade-auto', onclick: () => after(ops.setGrade(g.name, undefined), g.name) }, `חזרה לחישוב (${fmt(computed)})`) : null,
+      adjustment ? el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'grade-auto', onclick: () => after(ops.setGrade(g.name, undefined), g.name) }, `חזרה לחישוב (${fmt(g.computed)})`) : null,
     ),
   );
 }

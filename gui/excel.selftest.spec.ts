@@ -70,7 +70,7 @@ test.describe('excel import', () => {
     expect(changes.warnings).toEqual([]);
     expect(changes.groups).toEqual([
       { name: SUB_ID, removed: [no('DDL_ERRORS')], added: [] },
-      { name: OTHER, removed: [], added: [], grade: 77 },
+      { name: OTHER, removed: [], added: [], grade: 77, adjust: -23, graded: true },
       { name: THIRD, removed: [], added: [no('NO_PK')] },
     ]);
     expect(changes.comments).toEqual([{ no: no('NO_PK'), text: 'נוסח מ-Excel' }]);
@@ -127,7 +127,7 @@ test.describe('excel import', () => {
     const capped = await readExcelChanges(await file('capped.xlsx', 70), ex, automatic);
     expect(capped.groups).toEqual([{ name: THIRD, removed: [], added: [no('ERD_ISA')] }]); // no typed grade
     const typed = await readExcelChanges(await file('typed.xlsx', 65), ex, automatic);
-    expect(typed.groups).toEqual([{ name: THIRD, removed: [], added: [no('ERD_ISA')], grade: 65 }]);
+    expect(typed.groups).toEqual([{ name: THIRD, removed: [], added: [no('ERD_ISA')], grade: 65, adjust: -5 }]);
     // The edits give the grade the sheet shows.
     const applied = applyEdits(automatic, ex.comments, changesToEdits(capped, undefined, automatic));
     expect(gradeOf(applied.results[2])).toBe(70);
@@ -175,7 +175,7 @@ test.describe('excel import', () => {
     expect(changes.warnings).toEqual([]);
     expect(changes.groups).toEqual([
       { name: SUB_ID, removed: [no('DDL_ERRORS')], added: [] },
-      { name: OTHER, removed: [], added: [], grade: 77 },
+      { name: OTHER, removed: [], added: [], grade: 77, adjust: -23, graded: true },
     ]);
     expect(changes.comments).toEqual([{ no: no('NO_PK'), text: 'נוסח מ-Excel' }]);
   });
@@ -243,7 +243,7 @@ test.describe('excel import', () => {
     const app: GradeEdits = {
       version: 1,
       comments: { [no('NO_PK')]: { text: 'נוסח מהאפליקציה' }, 201: { text: 'הערה ידנית', points: 2 } },
-      groups: { [THIRD]: { grade: 90, flags: { 201: {} } }, [SUB_ID]: { suggestions: { [no('ERD_MISSING_ENTITY')]: 'rejected' } } },
+      groups: { [THIRD]: { adjust: -5, flags: { 201: {} } }, [SUB_ID]: { suggestions: { [no('ERD_MISSING_ENTITY')]: 'rejected' } } },
     };
     const changes = await readExcelChanges(file, ex, automatic, app);
     expect(changes).toEqual({ groups: [{ name: SUB_ID, removed: [no('DDL_ERRORS')], added: [] }], comments: [], warnings: [] });
@@ -279,7 +279,7 @@ test.describe('excel import', () => {
     const automatic = results();
     const file = await workbookFile('ungraded.xlsx', (sheet) => setCell(sheet, OTHER, 2, 100));
     const changes = await readExcelChanges(file, ex, automatic);
-    expect(changes.groups).toEqual([{ name: OTHER, removed: [], added: [], grade: 100 }]);
+    expect(changes.groups).toEqual([{ name: OTHER, removed: [], added: [], grade: 100, graded: true }]);
     const applied = applyEdits(automatic, ex.comments, changesToEdits(changes, undefined, automatic));
     expect(gradeOf(applied.results.find((r) => r.id === OTHER)!)).toBe(100);
   });

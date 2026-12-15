@@ -23,8 +23,11 @@ export interface CommentEdit {
 export interface GroupEdits {
   /** By comment number: null = the comment does not apply; an object = it applies, with these values. */
   flags?: Record<string, FlagEdit | null>;
-  /** A grade typed by hand; it no longer follows the deductions. */
-  grade?: number;
+  /**
+   * Points the grader added to the grade (negative: took off), on top of 100 minus the deductions: the grade still
+   * follows the comments and their points. Typing a grade stores its difference from the computed grade.
+   */
+  adjust?: number;
   /** An ungraded submission gets its grade from its comments. */
   graded?: boolean;
   /** Manual-review reasons the grader settled, by text (a new reason after a re-grade still shows). */
@@ -72,7 +75,8 @@ export function editsProblem(data: unknown): string | undefined {
   for (const [group, g] of Object.entries(groups)) {
     const at = `groups.${group}`;
     if (!isObject(g)) return `${at} must be an object`;
-    if (g.grade !== undefined && !(isPoints(g.grade) && (g.grade as number) <= 100)) return `${at}.grade must be a number from 0 to 100`;
+    if (g.grade !== undefined) return `${at}.grade is no longer used: a hand grade is stored as "adjust" (points on top of the computed grade)`;
+    if (g.adjust !== undefined && !(typeof g.adjust === 'number' && Number.isFinite(g.adjust) && Math.abs(g.adjust) <= 100)) return `${at}.adjust must be a number from -100 to 100`;
     if (g.graded !== undefined && typeof g.graded !== 'boolean') return `${at}.graded must be true or false`;
     if (g.checked !== undefined && typeof g.checked !== 'boolean') return `${at}.checked must be true or false`;
     if (g.dismissed !== undefined && !isTexts(g.dismissed)) return `${at}.dismissed must be a list of strings`;
@@ -109,7 +113,7 @@ export function editsProblem(data: unknown): string | undefined {
 }
 
 const hasEdits = (g: GroupEdits | undefined) =>
-  !!g && (Object.keys(g.flags ?? {}).length > 0 || Object.keys(g.suggestions ?? {}).length > 0 || Object.keys(g.suggestionItems ?? {}).length > 0 || g.grade !== undefined || !!g.graded || !!g.dismissed?.length || !!g.notes?.length);
+  !!g && (Object.keys(g.flags ?? {}).length > 0 || Object.keys(g.suggestions ?? {}).length > 0 || Object.keys(g.suggestionItems ?? {}).length > 0 || !!g.adjust || !!g.graded || !!g.dismissed?.length || !!g.notes?.length);
 
 export interface AppliedEdits {
   /** The results with the hand edits; the automatic results are not changed. */
@@ -230,11 +234,11 @@ export function applyEdits(results: StudentResult[], comments: Record<string, Co
     const review = [...r.review.filter((reason) => !g?.dismissed?.includes(reason)), ...(g?.notes ?? [])];
     return {
       ...r,
-      graded: r.graded || !!g?.graded || g?.grade !== undefined,
+      graded: r.graded || !!g?.graded || !!g?.adjust,
       flags,
       ...(suggestions ? { suggestions } : {}),
       review,
-      ...(g?.grade !== undefined ? { manualGrade: g.grade } : {}),
+      ...(g?.adjust ? { adjustment: g.adjust } : {}),
       ...(hasEdits(g) ? { edited: true } : {}),
       ...(g?.checked ? { checked: true } : {}),
     };

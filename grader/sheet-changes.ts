@@ -1,7 +1,7 @@
 import type { ExerciseInfo } from '../exercises/registry';
 import { applyEdits, autoFlagsOf, editsProblem, FIRST_MANUAL_NO, type GradeEdits } from './apply-edits';
 import type { Comment } from './comments';
-import { computedGradeOf, gradeOf } from './grade';
+import { adjustmentFor, computedGradeOf, gradeOf } from './grade';
 import type { StudentResult } from './types';
 
 /**
@@ -18,9 +18,13 @@ export interface SheetGroupChange {
   name: string;
   removed: number[];
   added: number[];
+  /** A grade typed in the sheet; it is kept as `adjust`, its difference from the grade the sheet's comments give. */
   grade?: number;
-  /** The sheet's grade follows the deductions again: the hand grade is dropped. */
-  clearGrade?: true;
+  adjust?: number;
+  /** The typed grade is on a submission that had no automatic grade: it now gets one. */
+  graded?: true;
+  /** The sheet's grade follows the deductions again: the grader's adjustment is dropped. */
+  clearAdjust?: true;
 }
 
 export interface SheetCommentChange {
@@ -195,12 +199,16 @@ export function compareSheet(
     const grade = sheetRow.grade;
     const typed = grade !== computed && grade !== gradeOf(r);
     if (grade !== undefined && (!r.graded || typed)) {
-      if (grade >= 0 && grade <= 100) change.grade = grade;
-      else block(`${name}: הציון ${grade} מחוץ לטווח 0–100 – דולג`);
-    } else if (grade !== undefined && r.manualGrade !== undefined && grade === computed && grade !== r.manualGrade) {
-      change.clearGrade = true;
+      if (grade >= 0 && grade <= 100) {
+        change.grade = grade;
+        const adjust = adjustmentFor(computed, grade);
+        if (adjust) change.adjust = adjust;
+        if (!r.graded) change.graded = true;
+      } else block(`${name}: הציון ${grade} מחוץ לטווח 0–100 – דולג`);
+    } else if (grade !== undefined && r.adjustment && grade === computed && grade !== gradeOf(r)) {
+      change.clearAdjust = true;
     }
-    if (removed.length || added.length || change.grade !== undefined || change.clearGrade) groups.push(change);
+    if (removed.length || added.length || change.grade !== undefined || change.clearAdjust) groups.push(change);
   }
   for (const key of rows.keys()) if (!used.has(key)) warnings.push(`${key}: בגיליון יש שורה שאין לה הגשה כאן – לא סונכרנה`);
 
@@ -216,7 +224,7 @@ export function compareSheet(
     }
     for (const n of change.added.filter((n) => !now.has(n))) warnings.push(`${change.name}: הערה ${n} כבר אינה בטבלת ההערות – דולגה`);
     const kept = { ...change, added: change.added.filter((n) => now.has(n)) };
-    if (kept.removed.length || kept.added.length || kept.grade !== undefined || kept.clearGrade) applicable.push(kept);
+    if (kept.removed.length || kept.added.length || kept.grade !== undefined || kept.clearAdjust) applicable.push(kept);
   }
   for (const change of comments) if (!now.has(change.no)) warnings.push(`הערה ${change.no} כבר אינה בטבלת ההערות – השינוי בה דולג`);
   const sorted = comments.filter((c) => now.has(c.no)).sort((a, b) => a.no - b.no);
@@ -251,8 +259,12 @@ export function changesToEdits(changes: SheetChanges, edits: GradeEdits | undefi
       if (flags[no] === null) delete flags[no];
       else if (!automaticNumbers.has(no)) flags[no] ??= {};
     }
-    if (change.grade !== undefined) group.grade = change.grade;
-    if (change.clearGrade) delete group.grade;
+    if (change.grade !== undefined) {
+      if (change.adjust) group.adjust = change.adjust;
+      else delete group.adjust;
+      if (change.graded) group.graded = true;
+    }
+    if (change.clearAdjust) delete group.adjust;
   }
   const problem = editsProblem(result);
   if (problem) throw new Error(`the sheet's changes give invalid edits: ${problem}`);

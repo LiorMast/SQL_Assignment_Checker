@@ -167,7 +167,7 @@ test.describe('grades tab', () => {
       version: 1,
       groups: {
         [SUB_ID]: { flags: { [no('DDL_ERRORS')]: { points: 1, detail: 'טבלת Trip' }, [no('DDL_TABLE_ORDER')]: {} }, checked: true },
-        [OTHER]: { grade: 95, flags: { 201: {} } },
+        [OTHER]: { adjust: -5, flags: { 201: {} } },
       },
       comments: { [no('DDL_TABLE_ORDER')]: { text: 'נוסח חדש', points: 6 }, 201: { text: 'הערה ידנית', points: 3 } },
     };
@@ -176,7 +176,7 @@ test.describe('grades tab', () => {
 
     // The page shows what the pipeline computes from the saved file.
     const applied = applyEdits(twoResults(), ex.comments, readEdits(root)!);
-    expect(applied.results.map((r) => fmt(gradeOf(r)))).toEqual([100 - 1 - 6, 95].map(fmt));
+    expect(applied.results.map((r) => fmt(gradeOf(r)))).toEqual([100 - 1 - 6, 100 - 3 - 5].map(fmt)); // 95 typed, then a 3-point comment: the adjustment stays
     const grades = Object.fromEntries(applied.results.map((r) => [r.group ?? r.id, fmt(gradeOf(r))]));
     const shown = await page.locator('.item').evaluateAll((items) =>
       Object.fromEntries(items.map((i) => [i.querySelector('.name > span')!.textContent, i.querySelector('.grade')!.textContent])),
@@ -317,12 +317,13 @@ test.describe('grades tab', () => {
     await expect(item(SUB_ID).locator('.formula')).toHaveText('100 − 32 =');
     // Typing the grade the comments give is "follow the deductions", not a hand grade.
     await change(SUB_ID, 'grade', '68');
-    await expect(item(SUB_ID).locator('.tag.edit', { hasText: 'ציון ידני' })).toHaveCount(0);
+    await expect(item(SUB_ID).locator('.tag.edit', { hasText: 'תיקון ידני' })).toHaveCount(0);
     await change(SUB_ID, 'grade', '90');
+    await expect(item(SUB_ID).locator('.formula')).toHaveText('תיקון ידני100 − 32 + 22 =');
     await expect(field(SUB_ID, 'grade-auto')).toHaveText('חזרה לחישוב (68)');
     await field(SUB_ID, 'grade-auto').click();
     await expect(item(SUB_ID).locator('.grade')).toHaveText('68');
-    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.grade, { timeout: 15_000 }).toBeUndefined();
+    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.adjust, { timeout: 15_000 }).toBeUndefined();
     await expect.poll(() => Object.keys(readEdits(root)?.groups?.[SUB_ID]?.suggestions ?? {}).length, { timeout: 15_000 }).toBe(3);
     expect(errors).toEqual([]);
   });
@@ -437,8 +438,8 @@ test.describe('grades tab', () => {
       await expect(item(SUB_ID).locator('.grade')).toHaveText('88');
 
       release();
-      expect(bodies[0].patch.groups?.[SUB_ID]?.grade).toBe(88);
-      await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.grade, { timeout: 10_000 }).toBe(88);
+      expect(bodies[0].patch.groups?.[SUB_ID]?.adjust).toBe(-10);
+      await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.adjust, { timeout: 10_000 }).toBe(-10);
       await page.locator('#results-banner').getByRole('button', { name: 'רענון' }).click();
       await expect(page.locator('#results-banner')).toBeHidden();
       await expect(item(OTHER).locator('.grade')).toHaveText(fmt(100 - C.DDL_TABLE_ORDER.points));
@@ -534,11 +535,11 @@ test.describe('grades tab', () => {
     const { item, change } = gradesTab(page);
     await page.goto(`${server.url}/#/ex/ex1/grades/${SUB_ID}`);
     await change(SUB_ID, 'grade', '88');
-    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.grade, { timeout: 10_000 }).toBe(88);
+    await expect.poll(() => readEdits(root)?.groups?.[SUB_ID]?.adjust, { timeout: 10_000 }).toBe(-10);
     await expect(page.locator('#undo')).toBeEnabled();
 
     // Another device gives the other group a grade; the file watcher reports it.
-    writeEdits(root, { ...readEdits(root)!, groups: { ...readEdits(root)!.groups, [OTHER]: { grade: 70 } } });
+    writeEdits(root, { ...readEdits(root)!, groups: { ...readEdits(root)!.groups, [OTHER]: { adjust: -30 } } });
     await expect(item(OTHER).locator('.grade')).toHaveText('70', { timeout: 10_000 });
     await expect(item(SUB_ID).locator('.grade')).toHaveText('88');
     // Undoing would put the value from before the load back: the history is gone, and the toast says so.
@@ -571,7 +572,7 @@ test.describe('grades tab', () => {
       await expect.poll(() => bodies.length).toBe(1);
       await item(OTHER).locator('.head').click();
       await change(OTHER, 'grade', '77');
-      writeEdits(root, { version: 1, groups: { [SUB_ID]: { grade: 60 } } });
+      writeEdits(root, { version: 1, groups: { [SUB_ID]: { adjust: -38 } } });
       // The watcher reports the file while this page's save is pending: nothing is loaded over the change.
       await sleep(3000);
       await expect(item(SUB_ID).locator('.grade')).toHaveText('88');
@@ -579,9 +580,9 @@ test.describe('grades tab', () => {
       release();
       // The server refuses the patch (409): its value wins, and the other group is sent again and saved.
       await expect(item(SUB_ID).locator('.grade')).toHaveText('60', { timeout: 10_000 });
-      await expect.poll(() => readEdits(root), { timeout: 10_000 }).toEqual({ version: 1, groups: { [SUB_ID]: { grade: 60 }, [OTHER]: { grade: 77 } } });
-      expect(bodies[0].patch.groups).toEqual({ [SUB_ID]: { grade: 88 } });
-      expect(bodies.at(-1)!.patch.groups).toEqual({ [OTHER]: { grade: 77 } });
+      await expect.poll(() => readEdits(root), { timeout: 10_000 }).toEqual({ version: 1, groups: { [SUB_ID]: { adjust: -38 }, [OTHER]: { adjust: -23 } } });
+      expect(bodies[0].patch.groups).toEqual({ [SUB_ID]: { adjust: -10 } });
+      expect(bodies.at(-1)!.patch.groups).toEqual({ [OTHER]: { adjust: -23 } });
       await expect(item(OTHER).locator('.grade')).toHaveText('77');
       await expect(page.locator('#undo')).toBeDisabled();
       await expect(page.locator('#status')).toContainText('נשמר');
@@ -653,7 +654,7 @@ test.describe('grades tab', () => {
     await expect(page.locator('#status')).toContainText('ננסה שוב');
     await expect(page.locator('#status')).toHaveClass(/error/);
     await expect(page.locator('#status')).toContainText('נשמר', { timeout: 10_000 });
-    expect(readEdits(root)?.groups?.[SUB_ID]).toEqual({ grade: 88 });
+    expect(readEdits(root)?.groups?.[SUB_ID]).toEqual({ adjust: -10 });
     expect(attempts).toBe(2);
     expect(errors).toEqual([]);
   });

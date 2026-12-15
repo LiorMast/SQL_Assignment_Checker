@@ -3,7 +3,7 @@
 import { applyEdits, autoFlagsOf, FIRST_MANUAL_NO, type GradeEdits, type GroupEdits } from '../../../grader/apply-edits';
 import type { Comment } from '../../../grader/comments';
 import { courseList, courseOf } from '../../../grader/courses';
-import { computedGradeOf, deductionsOf, gradeOf } from '../../../grader/grade';
+import { adjustmentFor, computedGradeOf, deductionsOf, gradeOf } from '../../../grader/grade';
 import type { Flag, StudentResult, Suggestion } from '../../../grader/types';
 import type { EditsPatch } from '../../shared/edits-patch';
 
@@ -88,6 +88,7 @@ export function prune(edits: GradeEdits, base: GradesBase): GradeEdits {
     if (g.dismissed && !g.dismissed.length) delete g.dismissed;
     if (g.notes && !g.notes.length) delete g.notes;
     if (!g.graded) delete g.graded;
+    if (!g.adjust) delete g.adjust;
     if (!g.checked) delete g.checked;
     if (!Object.keys(g).length) delete edits.groups![name];
   }
@@ -337,11 +338,17 @@ export class GradesModel {
     /** Accepts every suggestion still pending, as one step. */
     acceptAllSuggestions: (name: string): boolean =>
       this.decide(name, (this.view.byName.get(name)?.suggestions ?? []).filter((s) => s.status === 'pending').map((s) => s.no), 'accepted'),
+    /**
+     * The grade the grader wants, kept as its difference from the computed grade (`adjust`), so the grade still follows
+     * the comments and their points; undefined: follow the deductions again. An ungraded group gets its grade.
+     */
     setGrade: (name: string, grade: number | undefined): boolean =>
       this.commit((e) => {
         const g = groupEdits(e, name);
-        if (grade === undefined) delete g.grade;
-        else g.grade = grade;
+        const adjust = grade === undefined ? undefined : adjustmentFor(this.view.byName.get(name)?.computed ?? 100, grade);
+        if (adjust === undefined) delete g.adjust;
+        else g.adjust = adjust;
+        if (grade !== undefined && !this.view.byName.get(name)?.r.graded) g.graded = true;
       }),
     setGraded: (name: string): boolean =>
       this.commit((e) => { groupEdits(e, name).graded = true; }),

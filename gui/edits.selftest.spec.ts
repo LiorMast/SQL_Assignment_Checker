@@ -9,39 +9,39 @@ import { GradesModel, type GradesBase } from './client/grades/model';
 
 test.describe('edits patch', () => {
   test('diffEdits finds changed groups and comments', () => {
-    const before: GradeEdits = { version: 1, groups: { a: { grade: 90 } }, comments: { 201: { text: 'x', points: 1 } } };
-    const after: GradeEdits = { version: 1, groups: { a: { grade: 95 }, b: { checked: true } } };
+    const before: GradeEdits = { version: 1, groups: { a: { adjust: 90 } }, comments: { 201: { text: 'x', points: 1 } } };
+    const after: GradeEdits = { version: 1, groups: { a: { adjust: 95 }, b: { checked: true } } };
     expect(diffEdits(before, after)).toEqual({
-      patch: { groups: { a: { grade: 95 }, b: { checked: true } }, comments: { 201: null } },
-      base: { groups: { a: { grade: 90 }, b: null }, comments: { 201: { text: 'x', points: 1 } } },
+      patch: { groups: { a: { adjust: 95 }, b: { checked: true } }, comments: { 201: null } },
+      base: { groups: { a: { adjust: 90 }, b: null }, comments: { 201: { text: 'x', points: 1 } } },
     });
   });
 
   test('diffEdits ignores key order', () => {
-    const before: GradeEdits = { version: 1, groups: { a: { grade: 1, checked: true } } };
-    const after: GradeEdits = { version: 1, groups: { a: { checked: true, grade: 1 } } };
+    const before: GradeEdits = { version: 1, groups: { a: { adjust: 1, checked: true } } };
+    const after: GradeEdits = { version: 1, groups: { a: { checked: true, adjust: 1 } } };
     expect(diffEdits(before, after)).toBeUndefined();
   });
 
   test('merge applies patches to different groups from two devices', () => {
-    const start: GradeEdits = { version: 1, groups: { a: { grade: 90 } } };
-    const d1 = diffEdits(start, { version: 1, groups: { a: { grade: 90 }, b: { checked: true } } })!;
-    const d2 = diffEdits(start, { version: 1, groups: { a: { grade: 90 }, c: { grade: 70 } } })!;
+    const start: GradeEdits = { version: 1, groups: { a: { adjust: 90 } } };
+    const d1 = diffEdits(start, { version: 1, groups: { a: { adjust: 90 }, b: { checked: true } } })!;
+    const d2 = diffEdits(start, { version: 1, groups: { a: { adjust: 90 }, c: { adjust: 70 } } })!;
     const m1 = mergeEditsPatch(start, d1.patch, d1.base);
     expect('edits' in m1).toBe(true);
     const m2 = mergeEditsPatch((m1 as { edits: GradeEdits }).edits, d2.patch, d2.base);
-    expect(m2).toEqual({ edits: { version: 1, groups: { a: { grade: 90 }, b: { checked: true }, c: { grade: 70 } } } });
+    expect(m2).toEqual({ edits: { version: 1, groups: { a: { adjust: 90 }, b: { checked: true }, c: { adjust: 70 } } } });
   });
 
   test('merge refuses a stale patch for the same group', () => {
-    const start: GradeEdits = { version: 1, groups: { a: { grade: 90 } } };
-    const d = diffEdits(start, { version: 1, groups: { a: { grade: 80 } } })!;
-    const current: GradeEdits = { version: 1, groups: { a: { grade: 99 } } };
-    expect(mergeEditsPatch(current, d.patch, d.base)).toEqual({ conflicts: { groups: { a: { grade: 99 } } } });
+    const start: GradeEdits = { version: 1, groups: { a: { adjust: 90 } } };
+    const d = diffEdits(start, { version: 1, groups: { a: { adjust: 80 } } })!;
+    const current: GradeEdits = { version: 1, groups: { a: { adjust: 99 } } };
+    expect(mergeEditsPatch(current, d.patch, d.base)).toEqual({ conflicts: { groups: { a: { adjust: 99 } } } });
   });
 
   test('merge deletes keys set to null and drops empty maps', () => {
-    const start: GradeEdits = { version: 1, groups: { a: { grade: 90 } } };
+    const start: GradeEdits = { version: 1, groups: { a: { adjust: 90 } } };
     const d = diffEdits(start, { version: 1 })!;
     expect(mergeEditsPatch(start, d.patch, d.base)).toEqual({ edits: { version: 1 } });
   });
@@ -84,6 +84,28 @@ test.describe('grades model', () => {
     expect(m.edits.comments![no('DDL_TABLE_ORDER')]).toEqual({ text: 'נוסח חדש' });
     expect(m.redo()).toBe(true);
     expect(m.edits.comments![no('DDL_TABLE_ORDER')].points).toBe(6);
+  });
+
+  test("a typed grade is kept as the grader's adjustment, and the comments' points still move the grade", () => {
+    const m = new GradesModel(base(), { version: 1 });
+    const computed = () => m.view.byName.get(SUB_ID)!.computed;
+    m.ops.add(SUB_ID, no('DDL_TABLE_ORDER'));
+    const before = computed();
+    m.ops.setGrade(SUB_ID, before - 5);
+    expect(m.edits.groups?.[SUB_ID]?.adjust).toBe(-5);
+    expect(grade(m)).toBe(before - 5);
+    // A comment's points change: the computed grade moves, and the grade with it.
+    m.ops.setCommentPoints(no('DDL_TABLE_ORDER'), C.DDL_TABLE_ORDER.points + 2);
+    expect(computed()).toBe(before - 2);
+    expect(grade(m)).toBe(before - 7);
+    // Typing the computed grade, or nothing, follows the deductions again.
+    m.ops.setGrade(SUB_ID, computed());
+    expect(m.edits.groups?.[SUB_ID]?.adjust).toBeUndefined();
+    m.ops.setGrade(SUB_ID, computed() + 3);
+    expect(m.edits.groups?.[SUB_ID]?.adjust).toBe(3);
+    m.ops.setGrade(SUB_ID, undefined);
+    expect(m.edits.groups?.[SUB_ID]?.adjust).toBeUndefined();
+    expect(grade(m)).toBe(computed());
   });
 
   test('commit reports no change, caps undo, and replaceKeys takes no undo step', () => {

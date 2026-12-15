@@ -55,7 +55,7 @@ test.describe('grades routes', () => {
     expect((await getJson<{ edits: GradeEdits }>('/api/exercises/ex1/grades')).edits).toEqual(readEdits());
 
     // The patch was made against a state the file has left.
-    const stale = await send('PATCH', '/api/exercises/ex1/edits', { patch: { groups: { [SUB_ID]: { grade: 50 } } }, base: { groups: { [SUB_ID]: null } } });
+    const stale = await send('PATCH', '/api/exercises/ex1/edits', { patch: { groups: { [SUB_ID]: { adjust: -50 } } }, base: { groups: { [SUB_ID]: null } } });
     expect(stale.status).toBe(409);
     expect(await stale.json()).toEqual({ conflicts: { groups: { [SUB_ID]: accepted.groups[SUB_ID] } } });
 

@@ -16,6 +16,24 @@ test('section caps', () => {
   expect(gradeOf(r)).toBe(87);
 });
 
+test("the grader's adjustment goes on top of the deductions, within 0-100, and the comments' points still count", () => {
+  const r = result({ flags: [flag(1, 4)] });
+  const at = (adjust: number, edits: Partial<GradeEdits> = {}) => gradeOf(applyEdits([r], comments, { version: 1, ...edits, groups: { S1: { adjust } } }).results[0]);
+  expect(at(2)).toBe(98);
+  expect(at(10)).toBe(100);
+  expect(at(-10)).toBe(86);
+  expect(at(-100)).toBe(0);
+  // A comment's points change in the table: the grade follows, the adjustment stays.
+  expect(at(-10, { comments: { 1: { points: 6 } } })).toBe(84);
+  expect(applyEdits([result({ graded: false })], comments, { version: 1, groups: { S1: { adjust: -1 } } }).results[0].graded).toBe(true);
+});
+
+test('editsProblem refuses the old fixed "grade" and checks "adjust"', () => {
+  expect(editsProblem({ version: 1, groups: { S1: { grade: 90 } } })).toContain('adjust');
+  expect(editsProblem({ version: 1, groups: { S1: { adjust: -12.5 } } })).toBeUndefined();
+  expect(editsProblem({ version: 1, groups: { S1: { adjust: 150 } } })).toContain('adjust');
+});
+
 test('defineComments copies section points', () => {
   const c = defineComments({ A: { text: 'a', points: 1, section: 'q1' } }, 1, { q1: { title: 'Q1', points: 10 } });
   expect(c.A.sectionPoints).toBe(10);

@@ -17,9 +17,9 @@ export function groupTags(g: GroupView): HTMLElement[] {
   ].filter((t): t is HTMLSpanElement => t !== null);
 }
 
-/** The grade, coloured by its range ('–' when there is none); outlined when set by hand. */
+/** The grade, coloured by its range ('–' when there is none); outlined when the grader adjusted it. */
 export const gradeNum = (g: GroupView): HTMLSpanElement =>
-  num(g.grade === undefined ? '–' : fmt(g.grade), `grade ${gradeClass(g.grade)} ${g.r.manualGrade !== undefined ? 'manual' : ''}`);
+  num(g.grade === undefined ? '–' : fmt(g.grade), `grade ${gradeClass(g.grade)} ${g.r.adjustment ? 'manual' : ''}`);
 
 /** The "checked" box: `toggle` gets the new state. */
 export const checkButton = (g: GroupView, toggle: (on: boolean) => void): HTMLButtonElement =>

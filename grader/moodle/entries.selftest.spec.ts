@@ -85,10 +85,11 @@ test.describe('moodle entries', () => {
     expect(rowOf(decided, '1002').status).toBe('graded');
   });
 
-  test('the grade is the one after the grader edits, a typed grade included', ({}, info) => {
-    const e = entriesIn(makeRoot(info.outputPath('data'), { version: 1, groups: { '111111': { grade: 77 } } }));
-    expect(rowOf(e, '1001').grade).toBe(77);
-    expect(rowOf(e, '2001').grade).toBe(77);
+  test("the grade is the one after the grader edits, the grader's adjustment included", ({}, info) => {
+    const computed = rowOf(entriesIn(makeRoot(info.outputPath('plain'))), '1001').grade!;
+    const e = entriesIn(makeRoot(info.outputPath('data'), { version: 1, groups: { '111111': { adjust: -3 } } }));
+    expect(rowOf(e, '1001').grade).toBe(computed - 3);
+    expect(rowOf(e, '2001').grade).toBe(computed - 3);
   });
 
   test('feedback has no ID numbers and no names', ({}, info) => {
