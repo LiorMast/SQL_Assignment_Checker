@@ -5,6 +5,7 @@
   "description": "Automated grading of SQL database exercises: PDF submissions, SQL Server in Docker, Claude Code suggestions, Hebrew GUI",
   "scripts": {
     "grade": "tsx grader/cli.ts",
+    "fetch": "tsx grader/fetch.ts",
     "report": "tsx grader/report.ts",
     "calibrate": "tsx grader/calibrate.ts",
     "facts": "tsx grader/ai/facts.ts",

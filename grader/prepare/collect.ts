@@ -12,7 +12,8 @@ export interface RawEntry {
   manual: boolean;
 }
 
-const MOODLE_FOLDER = /^(.*)_(\d+)_assignsubmission_(file|onlinetext)$/;
+/** A folder of Moodle's "Download all submissions": <Full name>_<participantId>_assignsubmission_<file|onlinetext>. */
+export const MOODLE_FOLDER = /^(.*)_(\d+)_assignsubmission_(file|onlinetext)$/;
 const subdirs = (dir: string) =>
   fs.existsSync(dir)
     ? fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && !JUNK.has(e.name.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name))

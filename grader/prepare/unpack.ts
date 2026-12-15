@@ -21,7 +21,7 @@ export function listFiles(dir: string): string[] {
   return out.sort();
 }
 
-export function extractZip(zipFile: string, to: string) {
+export function extractZip(zipFile: string | Buffer, to: string) {
   fs.mkdirSync(to, { recursive: true });
   for (const entry of new AdmZip(zipFile).getEntries()) {
     if (entry.isDirectory) continue;

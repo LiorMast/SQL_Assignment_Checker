@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseEnv } from 'node:util';
 import sql from 'mssql';
-import { ROOT, runnerPasswordFile } from '../paths';
+import { envValue } from '../env';
+import { runnerPasswordFile } from '../paths';
 
 /** The SQL Server container of docker-compose.yml. */
 const HOST = '127.0.0.1';
@@ -14,15 +14,7 @@ const UNREACHABLE = `SQL Server is not reachable on ${HOST}:${PORT} – run "npm
 export const RUNNER = 'runner';
 
 function saPassword(): string {
-  let password = process.env.MSSQL_SA_PASSWORD;
-  if (!password) {
-    try {
-      // parseEnv instead of loadEnvFile: the other keys in .env (Moodle credentials) stay out of process.env.
-      password = parseEnv(fs.readFileSync(path.join(ROOT, '.env'), 'utf8')).MSSQL_SA_PASSWORD;
-    } catch {
-      // no .env: reported below
-    }
-  }
+  const password = envValue('MSSQL_SA_PASSWORD');
   if (!password) throw new Error('MSSQL_SA_PASSWORD is not set – add it to .env (see .env.example)');
   return password;
 }

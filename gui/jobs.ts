@@ -14,7 +14,7 @@ import { HttpError } from './http';
  * allowlist (`jobArgs`): no shell, and every option is validated before it reaches a script.
  */
 
-export const JOB_KINDS: readonly JobKind[] = ['grade', 'report', 'selftest'];
+export const JOB_KINDS: readonly JobKind[] = ['fetch', 'grade', 'report', 'selftest'];
 
 export interface JobOptions {
   student?: string;
@@ -35,6 +35,7 @@ export function jobArgs(kind: JobKind, exercise: string | undefined, o: JobOptio
   if (!JOB_KINDS.includes(kind)) throw bad('סוג פעולה לא מוכר');
   if (kind === 'selftest') return { script: require.resolve('@playwright/test/cli'), args: ['test', '--project=selftest'] };
   if (!exercise || !Object.hasOwn(exercises, exercise)) throw bad('חסר תרגיל תקין');
+  if (kind === 'fetch') return { script: path.join(ROOT, 'grader', 'fetch.ts'), args: [exercise] };
   if (kind === 'report') return { script: path.join(ROOT, 'grader', 'report.ts'), args: [exercise] };
 
   // grade
@@ -62,6 +63,7 @@ export function defaultResolve(kind: JobKind, exercise: string | undefined, opti
 }
 
 const KIND_LABEL: Record<JobKind, string> = {
+  fetch: 'הורדה ממודל',
   grade: 'בדיקה',
   report: 'עדכון דוחות',
   selftest: 'בדיקות עצמיות',

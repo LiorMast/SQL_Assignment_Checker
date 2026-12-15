@@ -92,6 +92,7 @@ test.describe('job command lines', () => {
     expect(jobArgs('grade', 'ex1', { student: 'm1234', skipAi: true, refreshAi: false }).args).toEqual(['ex1', '--student', 'm1234', '--skip-ai']);
     expect(jobArgs('grade', 'ex1', {}).script).toBe(path.join(ROOT, 'grader', 'cli.ts'));
     expect(jobArgs('report', 'ex1', {})).toEqual({ script: path.join(ROOT, 'grader', 'report.ts'), args: ['ex1'] });
+    expect(jobArgs('fetch', 'ex2', {})).toEqual({ script: path.join(ROOT, 'grader', 'fetch.ts'), args: ['ex2'] });
     const selftest = jobArgs('selftest', undefined, {});
     expect(selftest.script).toContain('playwright');
     expect(selftest.args).toEqual(['test', '--project=selftest']);
@@ -111,7 +112,8 @@ test.describe('job command lines', () => {
     }
     expect(status(() => jobArgs('grade', 'ex1', { student: 123456 as never }))).toBe(400);
     expect(status(() => jobArgs('format' as never, 'ex1', {}))).toBe(400);
-    expect(status(() => jobArgs('fetch' as never, 'ex1', {}))).toBe(400);
+    expect(status(() => jobArgs('publish' as never, 'ex1', {}))).toBe(400);
+    expect(status(() => jobArgs('fetch', 'ex9', {}))).toBe(400); // the GUI fetches only registered exercises
     expect(status(() => jobArgs('grade', 'ex9', {}))).toBe(400); // not in the registry
     expect(status(() => jobArgs('report', '../ex1', {}))).toBe(400);
     expect(status(() => jobArgs('report', undefined, {}))).toBe(400);
@@ -248,7 +250,8 @@ test.describe('steps tab', () => {
       await page.goto(`${server.url}/#/ex/ex1/steps`);
       const gradeCard = page.locator('[data-step=grade]');
       for (const label of ['רק הגשה (מזהה)', 'בקשת הצעות AI מחדש', 'בלי AI']) await expect(gradeCard.getByLabel(label)).toBeVisible();
-      await expect(page.locator('[data-step]')).toHaveCount(2);
+      await expect(page.locator('[data-step]')).toHaveCount(3);
+      await expect(page.locator('[data-step=fetch]')).toContainText('קריאה בלבד');
       const report = page.locator('[data-step=report]');
       await report.getByRole('button', { name: 'התחלה' }).click();
       await expect(report.locator('.job-status')).toHaveText('הסתיים', { timeout: 60_000 });
