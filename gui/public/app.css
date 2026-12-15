@@ -502,6 +502,14 @@ button.tab { background: none; border-top: 0; border-inline: 0; cursor: pointer;
 .table .mark { font-size: 12px; font-weight: 600; margin-inline-start: 8px; color: var(--warn); }
 .table .reason { font-size: 12px; color: var(--warn); margin-top: 2px; }
 .list-page section { margin-top: 20px; }
+
+/* The Moodle tab's publish panel */
+.publish-panel { margin-bottom: 16px; }
+.publish-panel .sub { margin: 0; }
+.publish-panel .opts { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.publish-panel .opt { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+.publish-table td { vertical-align: top; }
+.publish-panel li.error { color: var(--bad); }
 .list-page h3 { margin: 0 0 6px; font-size: 16px; }
 .list-page .refs a { margin-inline-start: 8px; }
 .students-table .member + .member { margin-top: 4px; }

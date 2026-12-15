@@ -8,7 +8,9 @@ A grader for the Ruppin "Database Management" course's SQL exercises (Ex1: ERD, 
 
 ## Hard rules
 
-- **Never notify students.** Nothing may send email or trigger a Moodle notification. Moodle's "Upload grading worksheet" always notifies students and is never used. Any Moodle write must go through quick grading with `sendstudentnotifications=0` forced. For Ex1, grades are typed in by hand from the GUI's "רשימה להזנה במודל" page.
+- **Never notify students.** Nothing may send email or trigger a Moodle notification. Moodle's "Upload grading worksheet", the feedback-files zip import and the batch "upload files" always notify students and are never used. Every Moodle write goes through `MoodleClient.write()`, whose `checkWrite()` allows only quick grading or the single-student grade form with exactly one `sendstudentnotifications=0` (Moodle reads a missing field as "notify"), and a file into a draft area.
+- **Every member named on a submission gets its grade, never only the uploader.** The group is the unit of publishing: a group with a partner who can't be placed (not in the roster, a member review reason other than FUZZY, not on Moodle's grading page) is held whole, even when marked checked.
+- **Never test a Moodle write on the live site.** Prove it on the local mirror (`tools/moodle-local/`, `check.ts`) and against the fake (`grader/moodle/fake-moodle.ts`). The live site gets only GETs and the login, and the first real publish is the grader's.
 - **AI suggestions cost nothing until the grader accepts them** in the GUI (`grade-edits.json`). Running SQL stays deterministic.
 - **A failure is a review reason, never a deduction.** An error inside a `Grader.check`, a missing artifact, an unavailable AI or OCR'd SQL all become review reasons.
 - **The AI may never silently "fix" student SQL.** Extracted SQL must be found verbatim in the PDF text (`grader/ai/verbatim.ts`). SQL that isn't found is marked unverified and gets no automatic deductions.
@@ -23,6 +25,8 @@ npm run setup:py                       # .venv with sqlglot (used by tools/trans
 npm run db:up / npm run db:down        # SQL Server 2022 container on 127.0.0.1:14330
 
 npm run fetch -- ex2                   # download ex2's submissions + grading worksheets from both Moodle courses (read-only)
+npm run publish -- ex2 --mode comments # preview a publish (read-only): grade | comments | pdf; writes results/ex2/moodle-publish/plan.json
+npm run publish -- ex2 --confirm <id>  # publish that plan's ready groups (or --groups <id>,…) to both courses, no notification
 npm run grade -- ex1                   # full run: prepare → extract → members → sql → review → Playwright
 npm run grade -- ex1 --student <id>    # re-grade one already-prepared submission (does not re-prepare)
 npm run grade -- ex1 --skip-ai         # no AI; --refresh-ai ignores cached AI answers; --workers=N
@@ -36,6 +40,8 @@ npx playwright test --project=selftest grader/text.selftest.spec.ts      # one f
 npx playwright test --project=selftest -g "<test title>"                 # one test
 npx tsc --noEmit                       # typecheck (TypeScript 7); there is no linter
 ```
+
+The local Moodle mirror (`tools/moodle-local/README.md`): `survey.ts` (the live site, read-only), `setup.sh`, `compare.ts` and `check.ts` (the publisher's end-to-end proof).
 
 `exercises/ex1/selftest.spec.ts` (the DDL cases) and `grader/sql/*.selftest.spec.ts` need the SQL Server container and `.venv`. The other self-tests fake the AI and Moodle and need neither. A grading run exits with Playwright status 1 whenever any deduction exists: `grader/cli.ts` treats that as success once `results.json` has been written.
 
@@ -56,7 +62,9 @@ A lock (`grader/lock.ts`) keeps a grade run and the GUI's jobs from running at t
 
 **Adding an exercise** (a query exercise is mostly configuration: see the query kit below) touches these places: `exercises/registry.ts` (metadata, comments, sections), `exercises/pipelines.ts` (`runSql`, `review`, `submissionSql`), a Playwright project in `playwright.config.ts`, and `exercises/<ex>/{grade.spec.ts, exercise.ts, comments/, reference/, ai/*.md, selftest.spec.ts}`. The exercise's `ai/*.md` files are the system prompts for its AI tasks.
 
-**Moodle fetch (`grader/fetch.ts`, `grader/moodle/client.ts`, `grader/moodle/fetch.ts`).** `npm run fetch -- <ex>` (or the steps tab's "הורדה ממודל" card) logs in with `MOODLE_USERNAME`/`MOODLE_PASSWORD` from `.env` and, in courses 2577 and 2561, finds the assignment "מטלת בית N" / "מטלה N" in the "תרגילי בית" section. It downloads "download all" and the grading worksheet into staging folders (`הגשות/.fetch-<dept>/`), and only when both courses succeeded replaces `הגשות/<dept>/` and `moodle/<dept>.csv`, printing the new / changed / removed submissions. The client is plain HTTP and read-only by construction: GETs plus the login form's one POST, redirects only on the Moodle site, one login attempt per run. Tests point `GRADER_MOODLE_URL` at a fake. Design: `docs/superpowers/specs/2026-12-15-moodle-fetch-design.md`.
+**Moodle fetch (`grader/fetch.ts`, `grader/moodle/client.ts`, `grader/moodle/fetch.ts`).** `npm run fetch -- <ex>` (or the steps tab's "הורדה ממודל" card) logs in with `MOODLE_USERNAME`/`MOODLE_PASSWORD` from `.env` and, in courses 2577 and 2561, finds the assignment "מטלת בית N" / "מטלה N" in the "תרגילי בית" section. It downloads "download all" and the grading worksheet into staging folders (`הגשות/.fetch-<dept>/`), and only when both courses succeeded replaces `הגשות/<dept>/` and `moodle/<dept>.csv`, printing the new / changed / removed submissions. The client is plain HTTP: GETs, the login form's one POST, and the publisher's writes through `write()` (below); redirects only on the Moodle site, one login attempt per run. Tests point `GRADER_MOODLE_URL` at a fake; with `GRADER_DATA_ROOT` set, the client refuses the live site. Design: `docs/superpowers/specs/2026-12-15-moodle-fetch-design.md`.
+
+**Moodle publish (`grader/publish.ts`, `grader/moodle/publish.ts`).** `npm run publish -- <ex> --mode grade|comments|pdf` (or the Moodle tab's "פרסום למודל" panel, `gui/client/pages/moodle-publish.ts`, run as the `publish` job) previews. It reads each course's grading table with quick grading on (`grading-page.ts`, every page) and joins the Moodle list's rows (`moodleEntries`) to it by name within the course. It writes `results/<ex>/moodle-publish/plan.json`: per group, every member with what Moodle has now and what they would get; status ready, unchanged, held (a partner can't be placed) or skipped (not checked). `--confirm <planId>` reads Moodle again and stops if a chosen group changed since the preview. Then it saves: grade / comments modes post one quick-grading save per course, and pdf mode opens each member's grade form, uploads the document view's export (`exportAnnotated`) into its draft area as "<assignment> - בדיקה.pdf" and saves the form. Last, it reads every row back and writes `log-<planId>.json`. Comments go as HTML (lines escaped, joined by `<br>`). Design: `docs/superpowers/specs/2026-12-15-moodle-publish-design.md`.
 
 **AI layer (`grader/ai/`).** `claude-code.ts` spawns `claude -p` with `--json-schema`, Read-only tools and the submission folder as `--add-dir`. It removes `ANTHROPIC_API_KEY` from the child's environment so the subscription is used. Output is validated with zod. Answers are cached by input hash under `.work/<ex>/<id>/ai/`. In tests, `GRADER_CLAUDE_BIN` points at `fake-claude.ts`, which replays `FAKE_CLAUDE_RESPONSES`. Reference files are copied for the AI by `references.ts`, which converts a Word source (the staff's solution) to PDF once per content, so the cache key stays stable.
 

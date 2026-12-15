@@ -4,6 +4,7 @@ import path from 'node:path';
 import { exercises } from '../exercises/registry';
 import { busyMessage, lockedBy } from '../grader/lock';
 import { SUBMISSION_ID } from '../grader/manifest';
+import { MODES, PLAN_ID, type Mode } from '../grader/moodle/publish';
 import { DATA_ROOT, resultsDir, ROOT } from '../grader/paths';
 import type { EventHub, JobKind, JobSummary } from './events';
 import { HttpError } from './http';
@@ -14,12 +15,17 @@ import { HttpError } from './http';
  * allowlist (`jobArgs`): no shell, and every option is validated before it reaches a script.
  */
 
-export const JOB_KINDS: readonly JobKind[] = ['fetch', 'grade', 'report', 'selftest'];
+export const JOB_KINDS: readonly JobKind[] = ['fetch', 'grade', 'report', 'publish', 'selftest'];
 
 export interface JobOptions {
   student?: string;
   refreshAi?: boolean;
   skipAi?: boolean;
+  /** publish: a preview in this mode… */
+  mode?: string;
+  /** …or the plan to publish, with the groups (submission IDs) the grader chose. */
+  planId?: string;
+  groups?: string[];
 }
 
 const bad = (message: string) => new HttpError(400, message);
@@ -37,6 +43,7 @@ export function jobArgs(kind: JobKind, exercise: string | undefined, o: JobOptio
   if (!exercise || !Object.hasOwn(exercises, exercise)) throw bad('חסר תרגיל תקין');
   if (kind === 'fetch') return { script: path.join(ROOT, 'grader', 'fetch.ts'), args: [exercise] };
   if (kind === 'report') return { script: path.join(ROOT, 'grader', 'report.ts'), args: [exercise] };
+  if (kind === 'publish') return { script: path.join(ROOT, 'grader', 'publish.ts'), args: [exercise, ...publishArgs(o)] };
 
   // grade
   const args = [exercise];
@@ -48,6 +55,21 @@ export function jobArgs(kind: JobKind, exercise: string | undefined, o: JobOptio
   if (o.refreshAi === true) args.push('--refresh-ai');
   if (o.skipAi === true) args.push('--skip-ai');
   return { script: path.join(ROOT, 'grader', 'cli.ts'), args };
+}
+
+/** A preview (`--mode`) or a publish of a plan's chosen groups (`--confirm … --groups …`), never both. */
+function publishArgs(o: JobOptions): string[] {
+  const mode = stringOption(o.mode, 'מצב');
+  const planId = stringOption(o.planId, 'תוכנית');
+  if (mode !== undefined && planId === undefined && o.groups === undefined) {
+    if (!MODES.includes(mode as Mode)) throw bad('מצב פרסום לא מוכר');
+    return ['--mode', mode];
+  }
+  if (planId === undefined || mode !== undefined) throw bad('יש לבחור תצוגה מקדימה או פרסום של תוכנית');
+  if (!PLAN_ID.test(planId)) throw bad('מזהה התוכנית אינו תקין');
+  const groups = o.groups;
+  if (!Array.isArray(groups) || !groups.length || !groups.every((g) => typeof g === 'string' && SUBMISSION_ID.test(g))) throw bad('רשימת הקבוצות אינה תקינה');
+  return ['--confirm', planId, '--groups', groups.join(',')];
 }
 
 export interface Resolved {
@@ -66,6 +88,7 @@ const KIND_LABEL: Record<JobKind, string> = {
   fetch: 'הורדה ממודל',
   grade: 'בדיקה',
   report: 'עדכון דוחות',
+  publish: 'פרסום למודל',
   selftest: 'בדיקות עצמיות',
 };
 

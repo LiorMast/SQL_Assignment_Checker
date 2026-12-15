@@ -217,9 +217,9 @@ the submissions whose run changed.
    - members are matched by the names in the PDFs only, and each group gets a review reason;
    - lateness is not checked.
 
-   After the deadline, put both courses' worksheets in `exercises/ex2/moodle/` and the final submissions in
-   `exercises/ex2/הגשות/`, then run `npm run grade -- ex2` again. AI answers are cached by input, so only new or
-   changed submissions cost calls.
+   After the deadline, run `npm run fetch -- ex2` (both courses' submissions and worksheets), then
+   `npm run grade -- ex2` again. AI answers are cached by input, so only new or changed submissions cost calls.
+   Until that grade run, every partner named in a PDF stays unmatched, and the publisher holds every group.
 2. **Solo submissions.** The Dec 14 forum post (350011, מדעי המחשב only) says a solo submission needs Dita's
    approval. A group of one shows the tag "ביחיד" in the grades tab. When the extract found no approval in the
    submission, the tag reads "ביחיד ללא אישור" and the group gets GROUP_SIZE (0 points) and a review reason. Nothing
@@ -230,5 +230,6 @@ the submissions whose run changed.
    - A difference you consider correct → add a variant to `reference/queries.sql` (`-- @q3 alt: why`) and run
      `npm run grade -- ex2`.
 4. **Sign off this document**, then freeze `comments/v1.ts` with a CHANGELOG entry.
-5. **Enter the grades in Moodle by hand.** Never use "Upload grading worksheet": it always notifies the students.
-   Use quick grading with "Notify students: No" on every save, in both courses, as for Ex1.
+5. **Publish the grades to Moodle** with `npm run publish -- ex2` or the "פרסום למודל" panel, as for Ex1
+   (`docs/signoff/ex1.md`, §5 step 6): preview, one group first, then the rest. Never use "Upload grading worksheet":
+   it always notifies the students.

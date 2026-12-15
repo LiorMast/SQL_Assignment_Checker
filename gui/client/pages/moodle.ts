@@ -1,8 +1,12 @@
-/** The exercise's "רשימה להזנה במודל" tab: what the grader copies, by hand, into Moodle's quick-grading table. It only displays and copies. */
+/**
+ * The exercise's Moodle tab: the "פרסום למודל" panel (moodle-publish.ts), and the "רשימה להזנה במודל" list of what
+ * the grader would otherwise copy by hand into Moodle's quick-grading table (it only displays and copies).
+ */
 import type { MoodleEntries, MoodleRow } from '../../../grader/moodle/entries';
 import { api, ApiError } from '../api';
 import { copyText, el, loading, titledList, toast } from '../dom';
 import { onEvent } from '../events';
+import { publishPanel } from './moodle-publish';
 
 const NOTIFY_BANNER = 'לפני השמירה במודל: בתחתית טבלת הציונים יש לבחור "Notify students: No" (הודעה לסטודנטים: לא). אין להשתמש ב"העלאת גיליון ציונים" – היא שולחת הודעות לסטודנטים.';
 
@@ -56,7 +60,8 @@ function content(data: MoodleEntries, selected: string, select: (dept: string) =
 
 export async function moodleTab(panel: HTMLElement, ex: string): Promise<() => void> {
   const body = el('div', { class: 'moodle-page list-page' });
-  panel.append(el('p', { class: 'error', role: 'note', 'data-k': 'notify-banner' }, NOTIFY_BANNER), body);
+  const publish = publishPanel(ex);
+  panel.append(publish.node, el('p', { class: 'error', role: 'note', 'data-k': 'notify-banner' }, NOTIFY_BANNER), body);
   let selected = '';
   let data: MoodleEntries | undefined;
   const draw = () => data && body.replaceChildren(...content(data, selected, (dept) => ((selected = dept), draw())));
@@ -70,6 +75,6 @@ export async function moodleTab(panel: HTMLElement, ex: string): Promise<() => v
   };
   body.append(loading('טוען את הרשימה…'));
   await load();
-  const offs = [onEvent('changed', () => void load())];
+  const offs = [onEvent('changed', () => void load()), publish.dispose];
   return () => offs.forEach((off) => off());
 }

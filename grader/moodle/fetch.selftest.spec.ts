@@ -8,13 +8,14 @@ import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
 import { expect, test } from '@playwright/test';
 import { listFiles } from '../prepare/unpack';
+import { FAKE_PASSWORD, FAKE_USER, loginGate } from './fake-moodle';
 import { findAssignment, parseAssignments } from './fetch';
 
 const CLI = path.join(__dirname, '..', 'fetch.ts');
 const CS = 'מדעי המחשב';
 const CE = 'הנדסת מחשבים';
-const USER = 'tester';
-const PASSWORD = '#secret';
+const USER = FAKE_USER;
+const PASSWORD = FAKE_PASSWORD;
 
 interface Row {
   section: string;
@@ -82,39 +83,19 @@ function defaults() {
   return { courses, downloads };
 }
 
-/** A fake Moodle: the login form with its token, a new session on login, and every other page behind the login. */
+/** A fake Moodle behind the fakes' login gate: the assignment lists and each assignment's downloads. */
 async function fakeMoodle() {
   const state = { ...defaults(), requests: [] as Request[] };
-  const sessions = new Map<string, { token: string; in: boolean }>();
-  let next = 1;
+  const login = loginGate();
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const url = new URL(req.url!, 'http://moodle');
-    state.requests.push({ method: req.method!, path: url.pathname + url.search, body: Buffer.concat(chunks).toString() });
+    const body = Buffer.concat(chunks).toString();
+    state.requests.push({ method: req.method!, path: url.pathname + url.search, body });
     const redirect = (to: string) => res.writeHead(303, { location: to }).end();
     const send = (type: string, data: string | Buffer) => res.writeHead(200, { 'content-type': type }).end(data);
-    const startSession = () => {
-      const id = `s${next++}`;
-      const s = { token: `t${next++}`, in: false };
-      sessions.set(id, s);
-      res.setHeader('set-cookie', [`MoodleSession=${id}; path=/; HttpOnly`, 'SEVERID=x; path=/']);
-      return s;
-    };
-    let session = sessions.get(/MoodleSession=(\w+)/.exec(req.headers.cookie ?? '')?.[1] ?? '') ?? startSession();
-
-    if (url.pathname === '/login/index.php') {
-      if (req.method === 'POST') {
-        const form = new URLSearchParams(Buffer.concat(chunks).toString());
-        if (form.get('logintoken') !== session.token || form.get('username') !== USER || form.get('password') !== PASSWORD) return redirect('/login/index.php?loginredirect=1');
-        session = startSession();
-        session.in = true;
-        return redirect('/login/index.php?testsession=7');
-      }
-      if (url.searchParams.has('testsession') && session.in) return redirect('/my/');
-      return send('text/html; charset=utf-8', `<form id="login"><input type="hidden" name="logintoken" value="${session.token}"></form>`);
-    }
-    if (!session.in) return redirect('/login/index.php');
+    if (!login.gate(req, res, url, new Map(req.method === 'POST' ? new URLSearchParams(body) : []))) return;
     if (url.pathname === '/my/') return send('text/html', '<h1>Dashboard</h1>');
     if (url.pathname === '/mod/assign/index.php') {
       const rows = state.courses[Number(url.searchParams.get('id'))];

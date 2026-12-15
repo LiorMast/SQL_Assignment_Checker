@@ -200,12 +200,13 @@ Comments 27–30 came with the fact-sheet review (§6); their points are a propo
    - Their review reason names them and lists `ממצאים אוטומטיים לבדיקה (לא נוכו)`: what the checks would have flagged.
    - Confirm each against the PDF and add the comments by hand.
 5. **Sign off this document**, then freeze `comments/v1.ts` with a CHANGELOG entry.
-6. **Enter the grades in Moodle by hand.** Never use "Upload grading worksheet": it always notifies the students.
-   - In the GUI, open the "רשימה להזנה במודל" tab.
-   - In Moodle, open the Ex1 assignment → View all submissions, and turn on quick grading.
-   - Enter **one** student first. Set "Notify students: No" at the bottom of the page, then save.
-   - Check that the grade and the feedback appear, and that no notification went out.
-   - Then enter the rest, with "Notify students: No" on every save, in both courses.
+6. **Publish the grades to Moodle**, with `npm run publish -- ex1` or the Moodle tab's "פרסום למודל" panel. Every member of a group gets its grade, in their own course, with no notification. Never use "Upload grading worksheet", the feedback-files zip import or "upload files": they always notify the students.
+   - Once, as a safety net: in each assignment's settings (Notifications), set the default for "Notify students" to No. A save made by hand then defaults to no notification too.
+   - Quick grading must be on (Moodle → the assignment → View all submissions, under the table).
+   - Preview first: `npm run publish -- ex1 --mode grade|comments|pdf`. It only reads Moodle. Fix the held groups (a partner who can't be placed) in the grades tab's members editor; the skipped ones are not checked yet.
+   - Publish **one** group first (`npm run publish -- ex1 --confirm <plan id> --groups <submission id>`). In Moodle, check its members' grade and feedback, and that no notification went out.
+   - Then preview again and publish the rest. The command reads every saved row back and names any group left incomplete.
+   - Entering by hand from the "רשימה להזנה במודל" list still works: set "Notify students: No" at the bottom of the page on every save.
 7. **A late or emailed submission:** put it in `manual-submissions/ex1/`, then run a full `npm run grade -- ex1`. `--student` refuses a new or replaced manual submission.
 8. **The one Word submission** is converted again on every full grade. Each full grade therefore makes 2 new AI calls, and its suggestions may change. Re-check its accepted suggestions after each full grade.
 

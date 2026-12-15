@@ -93,6 +93,8 @@ test.describe('job command lines', () => {
     expect(jobArgs('grade', 'ex1', {}).script).toBe(path.join(ROOT, 'grader', 'cli.ts'));
     expect(jobArgs('report', 'ex1', {})).toEqual({ script: path.join(ROOT, 'grader', 'report.ts'), args: ['ex1'] });
     expect(jobArgs('fetch', 'ex2', {})).toEqual({ script: path.join(ROOT, 'grader', 'fetch.ts'), args: ['ex2'] });
+    expect(jobArgs('publish', 'ex2', { mode: 'comments' })).toEqual({ script: path.join(ROOT, 'grader', 'publish.ts'), args: ['ex2', '--mode', 'comments'] });
+    expect(jobArgs('publish', 'ex2', { planId: '0a1b2c3d', groups: ['111111', 'm1234'] }).args).toEqual(['ex2', '--confirm', '0a1b2c3d', '--groups', '111111,m1234']);
     const selftest = jobArgs('selftest', undefined, {});
     expect(selftest.script).toContain('playwright');
     expect(selftest.args).toEqual(['test', '--project=selftest']);
@@ -112,7 +114,21 @@ test.describe('job command lines', () => {
     }
     expect(status(() => jobArgs('grade', 'ex1', { student: 123456 as never }))).toBe(400);
     expect(status(() => jobArgs('format' as never, 'ex1', {}))).toBe(400);
-    expect(status(() => jobArgs('publish' as never, 'ex1', {}))).toBe(400);
+    // A publish is a preview by mode, or a plan's id with the groups the grader chose: never both, never neither.
+    for (const options of [
+      {},
+      { mode: 'all' },
+      { mode: 'comments', planId: '0a1b2c3d', groups: ['111111'] },
+      { planId: '0a1b2c3d' },
+      { planId: '0a1b2c3d', groups: [] },
+      { planId: '0a1b2c3d', groups: '111111' },
+      { planId: '0a1b2c3d', groups: ['111111;rm'] },
+      { planId: '0a1b2c3d', groups: ['--groups'] },
+      { planId: '../plan', groups: ['111111'] },
+      { mode: 'grade', groups: ['111111'] },
+    ]) {
+      expect(status(() => jobArgs('publish', 'ex1', options as never)), JSON.stringify(options)).toBe(400);
+    }
     expect(status(() => jobArgs('fetch', 'ex9', {}))).toBe(400); // the GUI fetches only registered exercises
     expect(status(() => jobArgs('grade', 'ex9', {}))).toBe(400); // not in the registry
     expect(status(() => jobArgs('report', '../ex1', {}))).toBe(400);

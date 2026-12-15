@@ -6,6 +6,7 @@ import { marksFile, moodleDir, submissionsDir } from '../paths';
 import { MOODLE_FOLDER } from '../prepare/collect';
 import { extractZip, listFiles } from '../prepare/unpack';
 import type { MoodleClient } from './client';
+import { text } from './html';
 import { parseWorksheet } from './worksheet';
 
 /**
@@ -30,19 +31,6 @@ export interface Assignment {
   cmid: number;
   /** The list's submissions count, when it shows one. */
   submitted?: number;
-}
-
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-
-/** The text of an HTML fragment: tags dropped, entities decoded, white space collapsed. */
-function text(html: string): string {
-  return html
-    .replace(/<[^>]*>/g, '')
-    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, name: string) =>
-      name[0] !== '#' ? (ENTITIES[name.toLowerCase()] ?? entity) : String.fromCodePoint(name[1].toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1))),
-    )
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 /** The assignments on a course's /mod/assign/index.php. A section's name is only on its first row. */

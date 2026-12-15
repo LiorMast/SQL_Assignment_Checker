@@ -12,6 +12,7 @@ import { STUDENT_ISSUES } from '../grader/students';
 import type { StudentResult } from '../grader/types';
 import { addQueryExercise, EX2_APPROVED, EX2_PAIR, EX2_SOLO, ex1Results, flag, makeDataRoot, SUB_ID } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
+import { FAKE_PASSWORD, FAKE_USER, startFakeMoodle, student, type FakeMoodle } from '../grader/moodle/fake-moodle';
 
 const ex = exercises.ex1;
 /** Written out, not imported: a changed text fails the test. */
@@ -839,5 +840,91 @@ test.describe('moodle tab and members editor', () => {
     await page.goto(`${server.url}/#/ex/ex1/moodle`);
     await expect(page.locator('.moodle-page [role="alert"]')).toContainText('פגומים');
     await expect(page.locator('[data-k="moodle-row"]')).toHaveCount(0);
+  });
+});
+
+test.describe('moodle publish panel', () => {
+  const CS = 'מדעי המחשב';
+  let server: TestServer | undefined;
+  let moodle: FakeMoodle | undefined;
+  test.afterEach(async () => {
+    await server?.stop();
+    await moodle?.close();
+    server = moodle = undefined;
+  });
+
+  /** ex1 in course 2577: a pair where only one uploaded (ready), and a submission with a partner the roster lacks (held). */
+  async function start(info: { outputPath(name: string): string }) {
+    const root = info.outputPath('data');
+    const write = (rel: string, data: unknown) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), typeof data === 'string' ? data : JSON.stringify(data));
+    };
+    const member = (participantId: string, name: string) => ({ participantId, name, dept: CS, matched: true });
+    write(`exercises/ex1/moodle/${CS}.csv`, 'Identifier,Full name\n654321,Test Student\n777001,Partner One\n777002,Solo Student\n');
+    write('.work/ex1/manifest.json', [
+      { id: SUB_ID, source: 's1', uploaders: ['654321'], members: [member('654321', 'Test Student'), member('777001', 'Partner One')] },
+      { id: OTHER, source: 's2', uploaders: ['777002'], members: [member('777002', 'Solo Student'), { name: 'Nobody Known', matched: false }] },
+    ]);
+    write('results/ex1/results.json', [
+      { id: SUB_ID, graded: true, flags: [], review: [] },
+      { id: OTHER, graded: true, flags: [], review: [] },
+    ]);
+    moodle = await startFakeMoodle([
+      { course: 2577, cmid: 101, section: 'תרגילי בית', name: 'מטלת בית 1', students: [student(11, 'Test Student'), student(12, 'Partner One'), student(13, 'Solo Student')] },
+    ]);
+    server = await startTestServer(root, { GRADER_MOODLE_URL: moodle.url, MOODLE_USERNAME: FAKE_USER, MOODLE_PASSWORD: FAKE_PASSWORD });
+    return server;
+  }
+
+  test('previews, publishes the chosen group to every member after a confirm, and notifies no one', async ({ page }, info) => {
+    const { url } = await start(info);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${url}/#/ex/ex1/moodle`);
+    const panel = page.locator('[data-k="publish"]');
+    await panel.locator('input[name="publish-mode"][value="comments"]').check();
+    await panel.locator('[data-k="publish-preview"]').click();
+
+    const ready = panel.locator(`[data-k="publish-group"][data-id="${SUB_ID}"]`);
+    await expect(ready).toHaveAttribute('data-status', 'ready');
+    await expect(ready).toContainText('Test Student');
+    await expect(ready).toContainText('Partner One');
+    await expect(ready.locator('input[type="checkbox"]')).toBeChecked();
+    const held = panel.locator(`[data-k="publish-group"][data-id="${OTHER}"]`);
+    await expect(held).toHaveAttribute('data-status', 'held');
+    await expect(held).toContainText('Nobody Known');
+    await expect(held.locator('input[type="checkbox"]')).toHaveCount(0);
+    expect(moodle!.state.requests.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual(['/login/index.php']);
+
+    let question = '';
+    page.once('dialog', (dialog) => {
+      question = dialog.message();
+      void dialog.accept();
+    });
+    await panel.locator('[data-k="publish-confirm"]').click();
+    await expect(panel.locator('[data-k="publish-result"]')).toContainText(SUB_ID);
+    await expect(panel.locator(`[data-k="publish-result"] [data-id="${SUB_ID}"]`)).toHaveAttribute('data-ok', 'true');
+    expect(question).toContain('2 סטודנטים');
+    expect(question).toContain('ללא הודעה לסטודנטים');
+    const [a, b, solo] = moodle!.state.assignments[0].students;
+    expect([a.grade, b.grade, solo.grade]).toEqual([100, 100, null]);
+    expect(a.comments).toBe('ציון: 100');
+    expect(moodle!.state.notifications).toEqual([]);
+    // The plan is spent: publishing again needs a new preview.
+    await expect(panel.locator('[data-k="publish-confirm"]')).toBeDisabled();
+    expect(errors).toEqual([]);
+  });
+
+  test('a dismissed confirm publishes nothing', async ({ page }, info) => {
+    const { url } = await start(info);
+    await page.goto(`${url}/#/ex/ex1/moodle`);
+    const panel = page.locator('[data-k="publish"]');
+    await panel.locator('[data-k="publish-preview"]').click();
+    await expect(panel.locator(`[data-k="publish-group"][data-id="${SUB_ID}"]`)).toHaveAttribute('data-status', 'ready');
+    page.once('dialog', (dialog) => void dialog.dismiss());
+    await panel.locator('[data-k="publish-confirm"]').click();
+    await page.waitForTimeout(500);
+    expect(moodle!.state.requests.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual(['/login/index.php']);
   });
 });

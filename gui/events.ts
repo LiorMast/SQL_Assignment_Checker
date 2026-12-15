@@ -4,7 +4,7 @@ import path from 'node:path';
 import { editsFile, manifestPath, resultsDir } from '../grader/paths';
 import { exerciseKeys } from './status';
 
-export type JobKind = 'fetch' | 'grade' | 'report' | 'selftest';
+export type JobKind = 'fetch' | 'grade' | 'report' | 'publish' | 'selftest';
 
 /** A job as the page shows it (the jobs module, Task 11, produces these). */
 export interface JobSummary {

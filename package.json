@@ -6,6 +6,7 @@
   "scripts": {
     "grade": "tsx grader/cli.ts",
     "fetch": "tsx grader/fetch.ts",
+    "publish": "tsx grader/publish.ts",
     "report": "tsx grader/report.ts",
     "calibrate": "tsx grader/calibrate.ts",
     "facts": "tsx grader/ai/facts.ts",
