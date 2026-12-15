@@ -59,6 +59,48 @@ Mine:
 ## The mirror (`tools/moodle-local/`, see its README)
 Docker (`moodlehq/moodle-php-apache:8.3`, Postgres, Mailpit) on 127.0.0.1. The same release, theme and plugins (not TomaGrade: it would send student files to the vendor). The same course ids, cmids, user ids and participant ids, sections, assignment settings, roster, submission files and times, and the grade records' times (which quick grading posts back). Every email goes to Mailpit. `compare.ts` surveys the mirror as the live site was surveyed and lists every difference; a fetch from the mirror gives byte-identical folders.
 
+## Dry run (on the mirror)
+Asked for on 2026-12-15: before a real publish, see what it would do to the real student list, without touching the live site.
+
+**Commands.** `npm run publish -- <ex> --confirm <plan id> --dry-run [--groups …] [--rebuild]`, or the panel's "הרצת ניסיון" button (with a "בנייה מחדש של המודל המקומי" box). It takes the same plan and groups as the real publish. The plan stays usable for that publish afterwards.
+
+**Steps.**
+1. **The publish's own checks:** the plan is the latest; the chosen groups are ready or unchanged; the live site, read again (GETs only), has not changed since the preview.
+2. **The live state goes into the mirror.**
+   - **By default, no rebuild (the user's call):** `sync.php` brings the running mirror's assignment for the exercise in each course in line with the live grading tables just read:
+     - the students: live user ids and names, enrolled, and any other student unenrolled;
+     - each row's submission record (its attempt);
+     - each row's grade record: grade, comments and times;
+     - a stand-in file for each feedback file, with the same name.
+   - **With `--rebuild`:** a fresh survey (`survey.ts`) and `setup.sh`, about 4 minutes. This also refreshes the courses, the settings and the submission files.
+3. **A mirror preview, compared with the live one.**
+   - The mirror is previewed in a scratch data root (`.cache/moodle-local/dry-run/`, holding copies of the exercise's data).
+   - It runs as a child process with `GRADER_DATA_ROOT` set, so its client refuses the live site.
+   - Each chosen group must equal the live plan's: the members, their user ids, what Moodle has now, and the status.
+   - If a group differs, the copy is not faithful: nothing is published on the mirror, and the differences are reported.
+4. **Publish on the mirror and check it.**
+   - The chosen groups are published on the mirror, then the assign cron runs.
+   - Three counts must each be 0: grades waiting to be mailed, notifications and emails.
+   - A second preview reads what each member has afterwards.
+
+**Report.** `results/<ex>/moodle-publish/dry-run-<plan id>.json` holds:
+- per group and member: the value before (live) and after (mirror), and ok or the problem from the publisher's own check;
+- the three counts;
+- links to the mirror's grading pages.
+
+The CLI prints it, and the panel shows it under the plan.
+
+**Seed and sync share one code path (`state.php`).** Both take each row's grade, comments and feedback-file names from the grading table, which shows Moodle's stored values, and no longer from the worksheet.
+
+**Not copied without `--rebuild`:**
+- the files of a submission made after the last rebuild (its row gets an empty submission record, which is all the publish reads);
+- the course and assignment settings.
+
+**Approaches considered:**
+- **Rebuild on every dry run:** exact by construction, but about 5 minutes each time.
+- **Sync by default, with a rebuild flag:** chosen by the user. It is fast, and the preview comparison in step 3 shows when the copy drifts.
+- **Restore a snapshot of a fresh install, then seed:** faster than a rebuild but still slow, and more moving parts.
+
 ## Testing
 - `grader/moodle/client.selftest.spec.ts`: `checkWrite()` refuses a missing, repeated or non-zero `sendstudentnotifications`, an unknown field, another path or action, `addattempt=1`; the client refuses the live URL under `GRADER_DATA_ROOT`.
 - `grader/moodle/publish.selftest.spec.ts`, against a fake Moodle that models quick grading and the grade form, and records a notification whenever the field is missing or true (a test proves it does):
