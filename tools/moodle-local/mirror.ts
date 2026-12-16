@@ -108,8 +108,9 @@ const psql = (sql: string) => execFileSync('docker', ['exec', '-i', MIRROR_DB, '
 const rowsOf = <T>(sql: string): T[] => JSON.parse(psql(`SELECT coalesce(json_agg(t), '[]') FROM (${sql}) t`)) as T[];
 const count = (sql: string) => Number(psql(sql));
 
-/** Grades the assign cron would mail (assign_user_flags.mailed = 0). */
-export const waiting = () => count('SELECT count(*) FROM mdl_assign_user_flags WHERE mailed = 0');
+/** Grades waiting to be mailed (assign_user_flags.mailed = 0): in the assignments `cmids`, or anywhere. */
+export const waiting = (cmids?: number[]) =>
+  count(`SELECT count(*) FROM mdl_assign_user_flags WHERE mailed = 0${cmids ? ` AND assignment IN (SELECT instance FROM mdl_course_modules WHERE id IN (${cmids.join(',') || 'NULL'}))` : ''}`);
 /** Notifications the assign module has sent. */
 export const notifications = () => count("SELECT count(*) FROM mdl_notifications WHERE component = 'mod_assign'");
 /** Mailpit's email count (curl: a fresh connection each time, where fetch would reuse one Mailpit has closed). */

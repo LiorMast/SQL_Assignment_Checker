@@ -163,7 +163,9 @@ export async function dryRun(ex: string, planId: string, groupIds: string[] | un
       const published = runCli(SCRATCH, 'grader/publish.ts', ex, '--confirm', local.id, '--groups', ids.join(','));
       if (!fs.existsSync(publishFile(ex, `log-${local.id}.json`))) throw new Error(`the publish on the local Moodle failed:\n${published.out.trim()}`);
       const publishLog = readJson<PublishLog>(`log-${local.id}.json`);
-      report.notified.waiting = waiting();
+      // Only the exercise's assignments: the sync cleared their flags, so any grade waiting there is this publish's.
+      // A stale flag elsewhere on the mirror (the assign cron mails only the last day's grades) is no one's alarm.
+      report.notified.waiting = waiting([...courses.values()].map((c) => c.plan.cmid));
       runAssignCron();
       report.notified.notifications = notifications() - before.notifications;
       report.notified.emails = mails() - before.emails;
