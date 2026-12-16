@@ -5,11 +5,13 @@ import { busyMessage, tryLock } from './lock';
 import { MoodleClient } from './moodle/client';
 import { COURSES } from './moodle/fetch';
 import { SUBMISSION_ID } from './manifest';
+import { dryRun, dryRunFile, type DryRun, type RowValue } from './moodle/dry-run';
 import { logFile, MODES, PLAN_ID, preview, publish, type Mode, type Plan, type PlanGroup, type PublishLog } from './moodle/publish';
 import { materialDir } from './paths';
 
 const USAGE = `Usage: npm run publish -- <exercise> --mode grade|comments|pdf
        npm run publish -- <exercise> --confirm <plan id> [--groups <submission id>,…]
+       npm run publish -- <exercise> --confirm <plan id> --dry-run [--groups …] [--rebuild]
 
   Publishes the exercise's grades to Moodle (courses ${COURSES.map((c) => c.id).join(' and ')}), with no notification to students.
   --mode previews: it only reads Moodle, and writes the plan to results/<exercise>/moodle-publish/plan.json.
@@ -17,6 +19,10 @@ const USAGE = `Usage: npm run publish -- <exercise> --mode grade|comments|pdf
     comments  the grade and the comments, one per line
     pdf       the grade and the checked PDF as a feedback file
   --confirm publishes that plan: every ready group, or only --groups. Every member of a group gets its grade.
+  --dry-run publishes that plan on the local Moodle mirror instead (tools/moodle-local/). It copies the live grading
+    tables into the mirror (the live site is only read), publishes there, and reports what each member got and
+    whether anyone was notified. The plan stays as it is. --rebuild rebuilds the mirror from a fresh survey of the
+    live site first (a few minutes).
   Needs MOODLE_USERNAME and MOODLE_PASSWORD in .env.`;
 
 const MODE_TEXT: Record<Mode, string> = { grade: 'the grade only', comments: 'the grade and the comments', pdf: 'the grade and the checked PDF' };
@@ -44,6 +50,35 @@ function printPlan(plan: Plan): void {
   console.log(`  npm run publish -- ${plan.ex} --confirm ${plan.id}`);
 }
 
+/** A row as the dry run's report shows it: the grade, then whether comments or files are there. */
+function cell(v: RowValue | undefined): string {
+  if (!v) return 'not on the grading table';
+  return [v.grade || 'no grade', v.comments ? 'comments' : '', v.feedbackFiles.length ? `files: ${v.feedbackFiles.join(', ')}` : ''].filter(Boolean).join(', ');
+}
+
+/** Prints the dry run's report; true when it found nothing wrong. */
+function printDryRun(ex: string, report: DryRun): boolean {
+  console.log(`\nDry run of plan ${report.planId} (${MODE_TEXT[report.mode]}) on the local Moodle, ${report.rebuilt ? 'rebuilt from a fresh survey of' : 'synced from'} the live site`);
+  if (report.differences.length) {
+    console.log('\nThe local Moodle differs from the live site, so nothing was published there:');
+    for (const d of report.differences) console.log(`  ${d}`);
+    console.log('Run the dry run again with --rebuild.');
+    return false;
+  }
+  for (const m of report.messages) console.log(`Local Moodle: ${m}`);
+  for (const g of report.groups) {
+    console.log(`${g.ok ? 'ok        ' : 'PROBLEM   '}  ${g.id}`);
+    for (const s of g.students) console.log(`      ${s.name} (${s.dept}): ${cell(s.before)}  →  ${cell(s.after)}${s.problem ? `   PROBLEM: ${s.problem}` : ''}`);
+  }
+  const n = report.notified;
+  const quiet = n.waiting + n.notifications + n.emails === 0;
+  console.log(`\n${quiet ? 'No one notified' : 'NOTIFIED'}: ${n.waiting} waiting to be mailed, ${n.notifications} notification(s), ${n.emails} email(s).`);
+  console.log('Local grading pages (the teacher login is in .cache/moodle-local/env):');
+  for (const p of report.pages) console.log(`  ${p.dept}: ${p.url}`);
+  console.log(`Report: ${dryRunFile(ex, report.planId)}`);
+  return quiet && report.groups.every((g) => g.ok);
+}
+
 function printLog(ex: string, log: PublishLog): boolean {
   for (const m of log.messages) console.log(m);
   for (const g of log.groups) {
@@ -58,16 +93,20 @@ function printLog(ex: string, log: PublishLog): boolean {
 async function main(): Promise<number> {
   let args;
   try {
-    args = parseArgs({ allowPositionals: true, options: { mode: { type: 'string' }, confirm: { type: 'string' }, groups: { type: 'string' } } });
+    args = parseArgs({
+      allowPositionals: true,
+      options: { mode: { type: 'string' }, confirm: { type: 'string' }, groups: { type: 'string' }, 'dry-run': { type: 'boolean' }, rebuild: { type: 'boolean' } },
+    });
   } catch {
     console.error(USAGE);
     return 1;
   }
   const [ex] = args.positionals;
-  const { mode, confirm, groups } = args.values;
+  const { mode, confirm, groups, 'dry-run': dry, rebuild } = args.values;
   const valid = ex && /^ex\d+$/.test(ex) && fs.existsSync(materialDir(ex)) && args.positionals.length === 1;
   const oneAction = !!mode !== !!confirm && (!mode || MODES.includes(mode as Mode)) && (!groups || (confirm && groups.split(',').every((g) => SUBMISSION_ID.test(g))));
-  if (!valid || !oneAction || (confirm && !PLAN_ID.test(confirm))) {
+  const flags = (!dry || !!confirm) && (!rebuild || !!dry);
+  if (!valid || !oneAction || !flags || (confirm && !PLAN_ID.test(confirm))) {
     console.error(USAGE);
     return 1;
   }
@@ -93,6 +132,17 @@ async function main(): Promise<number> {
         console.error(`Preview failed: ${error instanceof Error ? error.message : error}`);
         return 1;
       }
+    }
+    if (dry) {
+      let report: DryRun;
+      try {
+        await client.login(username, password);
+        report = await dryRun(ex, confirm!, groups?.split(','), client, { rebuild: !!rebuild }, (line) => console.log(line));
+      } catch (error) {
+        console.error(`Dry run failed: ${error instanceof Error ? error.message : error}`);
+        return 1;
+      }
+      return printDryRun(ex, report) ? 0 : 1;
     }
     let log: PublishLog;
     try {

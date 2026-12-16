@@ -1,8 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { MIRROR_DIR } from '../../tools/moodle-local/live';
+import { copyExercise, gradingUrl, mails, mirrorEnv, notifications, rebuildMirror, runAssignCron, runCli, startMirror, syncMirror, waiting } from '../../tools/moodle-local/mirror';
+import { surveyMoodle } from '../../tools/moodle-local/survey';
+import { writeFileAtomic } from '../files';
 import { resultsDir } from '../paths';
+import type { MoodleReader } from './client';
 import type { GradingRow } from './grading-page';
-import { PLAN_ID, type Mode, type Plan, type PublishLog } from './publish';
+import { PLAN_ID, prepare, type Mode, type Plan, type PublishLog } from './publish';
 
 /**
  * A dry run of a publish (docs/superpowers/specs/2026-12-15-moodle-publish-design.md, "Dry run"): the live grading
@@ -102,4 +107,73 @@ export function reportGroups(live: Plan, log: PublishLog, after: Plan): DryRun['
       })),
     };
   });
+}
+
+/** The mirror's own data root for a dry run: copies of the exercise's data, removed afterwards. */
+const SCRATCH = path.join(MIRROR_DIR, 'dry-run');
+const publishFile = (ex: string, name: string) => path.join(SCRATCH, 'results', ex, 'moodle-publish', name);
+
+/**
+ * Publishes the plan `planId` (its chosen groups, or every ready one) on the local mirror instead of the live site.
+ * The live site only gets GETs (`client` can only read): the publish's own checks, then its grading tables, which are
+ * copied into the running mirror (or, with `rebuild`, a fresh survey the mirror is rebuilt from). The publish then
+ * runs on the mirror as a child process whose data root is a copy, so the client there refuses the live site and the
+ * real plan stays as it is. Writes the report next to the plan.
+ */
+export async function dryRun(ex: string, planId: string, groupIds: string[] | undefined, client: MoodleReader, options: { rebuild: boolean }, log: (line: string) => void = () => {}): Promise<DryRun> {
+  const { saved, ids, courses } = await prepare(ex, planId, groupIds, client, log);
+  if (options.rebuild) {
+    log('Surveying the live Moodle (read-only) and rebuilding the local Moodle from it: a few minutes');
+    rebuildMirror(await surveyMoodle(client, log));
+  } else {
+    const { username } = mirrorEnv();
+    log('Copying the live grading tables into the local Moodle');
+    startMirror();
+    log(syncMirror([...courses.values()], username));
+  }
+
+  fs.rmSync(SCRATCH, { recursive: true, force: true });
+  fs.mkdirSync(SCRATCH, { recursive: true });
+  try {
+    copyExercise(ex, SCRATCH);
+    const child = (what: string, ...args: string[]) => {
+      const r = runCli(SCRATCH, 'grader/publish.ts', ex, ...args);
+      if (r.code !== 0) throw new Error(`the ${what} on the local Moodle failed:\n${r.out.trim()}`);
+    };
+    const readJson = <T>(name: string) => JSON.parse(fs.readFileSync(publishFile(ex, name), 'utf8')) as T;
+    const report: DryRun = {
+      planId,
+      mode: saved.mode,
+      at: new Date().toISOString(),
+      rebuilt: options.rebuild,
+      pages: [...courses.values()].map((c) => ({ dept: c.plan.dept, url: gradingUrl(c.plan.cmid) })),
+      differences: [],
+      messages: [],
+      groups: [],
+      notified: { waiting: 0, notifications: 0, emails: 0 },
+    };
+
+    child('preview', '--mode', saved.mode);
+    const local = readJson<Plan>('plan.json');
+    report.differences = planDifferences(saved, local, ids);
+    if (!report.differences.length) {
+      runAssignCron(); // anything already waiting is sent now, so what follows counts only this publish
+      const before = { notifications: notifications(), emails: mails() };
+      // A publish whose own check finds a member without the values exits 1 and still writes its log: that is a result.
+      const published = runCli(SCRATCH, 'grader/publish.ts', ex, '--confirm', local.id, '--groups', ids.join(','));
+      if (!fs.existsSync(publishFile(ex, `log-${local.id}.json`))) throw new Error(`the publish on the local Moodle failed:\n${published.out.trim()}`);
+      const publishLog = readJson<PublishLog>(`log-${local.id}.json`);
+      report.notified.waiting = waiting();
+      runAssignCron();
+      report.notified.notifications = notifications() - before.notifications;
+      report.notified.emails = mails() - before.emails;
+      child('preview after the publish', '--mode', saved.mode);
+      report.messages = publishLog.messages;
+      report.groups = reportGroups(saved, publishLog, readJson<Plan>('plan.json'));
+    }
+    writeFileAtomic(dryRunFile(ex, planId), JSON.stringify(report, null, 2));
+    return report;
+  } finally {
+    fs.rmSync(SCRATCH, { recursive: true, force: true });
+  }
 }

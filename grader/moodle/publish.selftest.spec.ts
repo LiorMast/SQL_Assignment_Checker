@@ -241,6 +241,18 @@ test.describe('Moodle publish', () => {
     expect(r.stdout + r.stderr).toMatch(/111111.*רון שמיר|רון שמיר.*111111/);
   });
 
+  test('--dry-run needs --confirm, and --rebuild needs --dry-run', async () => {
+    for (const args of [
+      ['--mode', 'grade', '--dry-run'],
+      ['--confirm', '0123abcd', '--rebuild'],
+    ]) {
+      const r = await cli(...args);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain('--dry-run');
+    }
+    expect(m.state.requests).toEqual([]);
+  });
+
   test('only the latest preview can be published, and --groups limits it to the chosen groups', async () => {
     expect((await cli('--mode', 'comments')).code).toBe(0);
     const first = plan().id;

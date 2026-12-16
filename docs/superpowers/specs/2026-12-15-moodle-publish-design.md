@@ -121,11 +121,14 @@ The CLI prints it, and the panel shows it under the plan.
 
   Passed on 2026-12-15 with Ex1 (18 groups, 29 students, both courses, in all three modes). The control first found that Moodle silently skips any address under `.invalid` (RFC 2606), so the mirror's made-up addresses are now under `.test`: until then, the email check could not have seen an email.
 
+- The dry run: `grader/moodle/dry-run.selftest.spec.ts` (the plan comparison, the report's groups, the mirror URL guard), the CLI's flag rules in `publish.selftest.spec.ts`. On the mirror with the real Ex1 plan (19 groups, 30 students), 2026-12-15: a dry run, a second one right after it on the dirty mirror, one with the mirror stopped, and one with `--rebuild` all found no difference from the live plan, every member with the values, and 0 waiting, 0 notifications and 0 emails; the plan file was byte-identical afterwards. `sync.php` alone, on a mirror `check.ts` had just written to, with one student deleted: the student back with the same id, all 60 rows equal to the live ones; a live id that the mirror's teacher holds stops it with the rebuild message.
+
 ## Files
 - `grader/moodle/client.ts`: `write()` and `checkWrite()`; `html.ts`: the page readers; `grading-page.ts`: the grading table, every page.
 - `grader/moodle/publish.ts`: `preview` (the plan), `publish` (the saves and the check after them); `grader/publish.ts`: the CLI (`npm run publish`), under the exercise lock.
 - `gui/jobs.ts`: the `publish` job; `gui/api/moodle.ts`: `GET /api/exercises/:ex/moodle/plan` (the plan and its log); `gui/client/pages/moodle-publish.ts`: the panel.
 - `grader/moodle/fake-moodle.ts`: the selftests' Moodle.
+- `grader/moodle/dry-run.ts`: the dry run (`dryRun`, the plan comparison, the report); `tools/moodle-local/mirror.ts`: driving the mirror (start, rebuild, sync, the CLIs against it, its database and mailbox), shared with `check.ts`; `tools/moodle-local/state.php`: the students, enrolments and grading state, shared by `seed.php` and `sync.php`.
 
 ## Known limits
 - A student whose grade was saved earlier with "Notify students" on, and whose email is still waiting (`mailed = 0`), gets that email when the assign cron next runs, whoever saves next. The teacher's pages can't show it. It only happens if someone graded with notify on before.

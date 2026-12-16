@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { envValue } from '../../grader/env';
 import { writeFileAtomic } from '../../grader/files';
-import { MoodleClient } from '../../grader/moodle/client';
+import { MoodleClient, type MoodleReader } from '../../grader/moodle/client';
 import { COURSES, parseAssignments } from '../../grader/moodle/fetch';
 import { readGradingTable } from '../../grader/moodle/grading-page';
 import { attrs, decode, findForm, formFields, text } from '../../grader/moodle/html';
@@ -35,7 +35,7 @@ function parseSections(html: string): LiveCourse['sections'] {
 }
 
 /** Everything the mirror copies, read from a logged-in Moodle with GETs only (the live site, or the mirror to compare). */
-export async function surveyMoodle(client: MoodleClient, log: (line: string) => void = console.log): Promise<LiveSurvey> {
+export async function surveyMoodle(client: MoodleReader, log: (line: string) => void = console.log): Promise<LiveSurvey> {
   const html = async (target: string) => (await client.get(target)).body.toString('utf8');
 
   let release = '';
