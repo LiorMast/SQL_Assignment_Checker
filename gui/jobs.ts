@@ -23,9 +23,12 @@ export interface JobOptions {
   skipAi?: boolean;
   /** publish: a preview in this mode… */
   mode?: string;
-  /** …or the plan to publish, with the groups (submission IDs) the grader chose. */
+  /** …or the plan to publish, with the groups (submission IDs) the grader chose… */
   planId?: string;
   groups?: string[];
+  /** …on the local Moodle mirror instead (a dry run), rebuilt first with `rebuild`. */
+  dryRun?: boolean;
+  rebuild?: boolean;
 }
 
 const bad = (message: string) => new HttpError(400, message);
@@ -57,11 +60,25 @@ export function jobArgs(kind: JobKind, exercise: string | undefined, o: JobOptio
   return { script: path.join(ROOT, 'grader', 'cli.ts'), args };
 }
 
-/** A preview (`--mode`) or a publish of a plan's chosen groups (`--confirm … --groups …`), never both. */
+/** An on/off option: only true turns it on. */
+function flagOption(value: unknown, label: string): boolean {
+  if (value === undefined || value === null || value === false) return false;
+  if (value !== true) throw bad(`${label}: ערך לא תקין`);
+  return true;
+}
+
+/**
+ * A preview (`--mode`) or a publish of a plan's chosen groups (`--confirm … --groups …`), never both. A publish may be
+ * a dry run on the local mirror (`--dry-run`, after a rebuild with `--rebuild`).
+ */
 function publishArgs(o: JobOptions): string[] {
   const mode = stringOption(o.mode, 'מצב');
   const planId = stringOption(o.planId, 'תוכנית');
+  const dryRun = flagOption(o.dryRun, 'הרצת ניסיון');
+  const rebuild = flagOption(o.rebuild, 'בנייה מחדש');
+  if (rebuild && !dryRun) throw bad('בנייה מחדש של המודל המקומי היא רק בהרצת ניסיון');
   if (mode !== undefined && planId === undefined && o.groups === undefined) {
+    if (dryRun) throw bad('הרצת ניסיון היא של תוכנית שנבחרה');
     if (!MODES.includes(mode as Mode)) throw bad('מצב פרסום לא מוכר');
     return ['--mode', mode];
   }
@@ -69,7 +86,7 @@ function publishArgs(o: JobOptions): string[] {
   if (!PLAN_ID.test(planId)) throw bad('מזהה התוכנית אינו תקין');
   const groups = o.groups;
   if (!Array.isArray(groups) || !groups.length || !groups.every((g) => typeof g === 'string' && SUBMISSION_ID.test(g))) throw bad('רשימת הקבוצות אינה תקינה');
-  return ['--confirm', planId, '--groups', groups.join(',')];
+  return ['--confirm', planId, '--groups', groups.join(','), ...(dryRun ? ['--dry-run'] : []), ...(rebuild ? ['--rebuild'] : [])];
 }
 
 export interface Resolved {

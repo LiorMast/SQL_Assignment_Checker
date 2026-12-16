@@ -510,6 +510,7 @@ button.tab { background: none; border-top: 0; border-inline: 0; cursor: pointer;
 .publish-panel .opt { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
 .publish-table td { vertical-align: top; }
 .publish-panel li.error { color: var(--bad); }
+.publish-panel .links { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; }
 .list-page h3 { margin: 0 0 6px; font-size: 16px; }
 .list-page .refs a { margin-inline-start: 8px; }
 .students-table .member + .member { margin-top: 4px; }

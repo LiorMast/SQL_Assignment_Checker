@@ -1,3 +1,4 @@
+import { loadDryRun } from '../../grader/moodle/dry-run';
 import { moodleEntries, type MoodleEntries } from '../../grader/moodle/entries';
 import { loadLog, loadPlan } from '../../grader/moodle/publish';
 import { loadRoster, rosterName } from '../../grader/moodle/roster';
@@ -17,11 +18,11 @@ export function registerMoodleApi(router: Router): void {
     }
     sendJson(res, 200, entries);
   });
-  // The latest publish preview and, once published, its log (results/<ex>/moodle-publish/).
+  // The latest publish preview and, once published, its log; its dry run's report (results/<ex>/moodle-publish/).
   router.add('GET', '/api/exercises/:ex/moodle/plan', (_req, res, params) => {
     const ex = exerciseParam(params.ex);
     const plan = loadPlan(ex);
-    sendJson(res, 200, { plan: plan ?? null, log: (plan && loadLog(ex, plan.id)) ?? null });
+    sendJson(res, 200, { plan: plan ?? null, log: (plan && loadLog(ex, plan.id)) ?? null, dryRun: (plan && loadDryRun(ex, plan.id)) ?? null });
   });
   router.add('GET', '/api/exercises/:ex/roster', (_req, res, params) => {
     sendJson(res, 200, { students: loadRoster(exerciseParam(params.ex)).students.map(rosterName) });

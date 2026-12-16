@@ -95,6 +95,16 @@ test.describe('job command lines', () => {
     expect(jobArgs('fetch', 'ex2', {})).toEqual({ script: path.join(ROOT, 'grader', 'fetch.ts'), args: ['ex2'] });
     expect(jobArgs('publish', 'ex2', { mode: 'comments' })).toEqual({ script: path.join(ROOT, 'grader', 'publish.ts'), args: ['ex2', '--mode', 'comments'] });
     expect(jobArgs('publish', 'ex2', { planId: '0a1b2c3d', groups: ['111111', 'm1234'] }).args).toEqual(['ex2', '--confirm', '0a1b2c3d', '--groups', '111111,m1234']);
+    expect(jobArgs('publish', 'ex2', { planId: '0a1b2c3d', groups: ['111111'], dryRun: true }).args).toEqual(['ex2', '--confirm', '0a1b2c3d', '--groups', '111111', '--dry-run']);
+    expect(jobArgs('publish', 'ex2', { planId: '0a1b2c3d', groups: ['111111'], dryRun: true, rebuild: true }).args).toEqual([
+      'ex2',
+      '--confirm',
+      '0a1b2c3d',
+      '--groups',
+      '111111',
+      '--dry-run',
+      '--rebuild',
+    ]);
     const selftest = jobArgs('selftest', undefined, {});
     expect(selftest.script).toContain('playwright');
     expect(selftest.args).toEqual(['test', '--project=selftest']);
@@ -126,6 +136,11 @@ test.describe('job command lines', () => {
       { planId: '0a1b2c3d', groups: ['--groups'] },
       { planId: '../plan', groups: ['111111'] },
       { mode: 'grade', groups: ['111111'] },
+      // A dry run is of a chosen plan, and a rebuild only of a dry run.
+      { mode: 'grade', dryRun: true },
+      { planId: '0a1b2c3d', groups: ['111111'], rebuild: true },
+      { planId: '0a1b2c3d', groups: ['111111'], dryRun: 'yes' },
+      { planId: '0a1b2c3d', groups: ['111111'], dryRun: true, rebuild: 1 },
     ]) {
       expect(status(() => jobArgs('publish', 'ex1', options as never)), JSON.stringify(options)).toBe(400);
     }

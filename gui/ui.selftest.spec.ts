@@ -916,6 +916,86 @@ test.describe('moodle publish panel', () => {
     expect(errors).toEqual([]);
   });
 
+  test('the dry run button sends the chosen groups, and the report shows each member and the notification count', async ({ page }, info) => {
+    const { url } = await start(info);
+    const root = info.outputPath('data');
+    const dir = path.join(root, 'results/ex1/moodle-publish');
+    fs.mkdirSync(dir, { recursive: true });
+    const planId = '0123abcd';
+    const row = { grade: '', comments: '', feedbackFiles: [], modified: '1700000000', attempt: '0' };
+    const plan = {
+      id: planId,
+      ex: 'ex1',
+      mode: 'grade',
+      created: '2026-12-15T00:00:00.000Z',
+      courses: [{ dept: CS, course: 2577, cmid: 101, assignment: 'מטלת בית 1' }],
+      groups: [
+        {
+          id: SUB_ID,
+          status: 'ready',
+          reasons: [],
+          grade: 100,
+          students: [
+            { name: 'Test Student', participantId: '654321', dept: CS, userid: 11, moodle: row, change: true },
+            { name: 'Partner One', participantId: '777001', dept: CS, userid: 12, moodle: row, change: true },
+          ],
+        },
+      ],
+    };
+    const after = { grade: '100.00', comments: '', feedbackFiles: [] };
+    const before = { grade: '', comments: '', feedbackFiles: [] };
+    fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan));
+    fs.writeFileSync(
+      path.join(dir, `dry-run-${planId}.json`),
+      JSON.stringify({
+        planId,
+        mode: 'grade',
+        at: '2026-12-15T00:00:00.000Z',
+        rebuilt: false,
+        pages: [{ dept: CS, url: 'http://127.0.0.1:8085/mod/assign/view.php?action=grading&id=101' }],
+        differences: [],
+        messages: [`${CS}: שינויי הציון נשמרו`],
+        groups: [
+          {
+            id: SUB_ID,
+            ok: false,
+            students: [
+              { name: 'Test Student', dept: CS, before, after, ok: true },
+              { name: 'Partner One', dept: CS, before, after: before, ok: false, problem: 'Moodle has the grade -, not 100' },
+            ],
+          },
+        ],
+        notified: { waiting: 0, notifications: 0, emails: 0 },
+      }),
+    );
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    let dialogs = 0;
+    page.on('dialog', (d) => {
+      dialogs++;
+      void d.dismiss();
+    });
+    await page.goto(`${url}/#/ex/ex1/moodle`);
+    const result = page.locator('[data-k="publish-dry-run-result"]');
+    await expect(result.locator('[data-k="dry-run-student"][data-ok="true"]')).toContainText('Test Student');
+    await expect(result.locator('[data-k="dry-run-student"][data-ok="false"]')).toContainText('Moodle has the grade -, not 100');
+    await expect(result).toContainText('0 ממתינות');
+    await expect(result.locator('a[href="http://127.0.0.1:8085/mod/assign/view.php?action=grading&id=101"]')).toHaveAttribute('target', '_blank');
+
+    let body: unknown;
+    await page.route('**/api/jobs', async (route) => {
+      body = route.request().postDataJSON();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'job-1', kind: 'publish', exercise: 'ex1', status: 'running', started: Date.now() }) });
+    });
+    const panel = page.locator('[data-k="publish"]');
+    await panel.locator('[data-k="publish-rebuild"] input').check();
+    await panel.locator('[data-k="publish-dry-run"]').click();
+    await expect.poll(() => body).toEqual({ kind: 'publish', exercise: 'ex1', options: { planId, groups: [SUB_ID], dryRun: true, rebuild: true } });
+    expect(dialogs).toBe(0);
+    expect(moodle!.state.requests).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
   test('a dismissed confirm publishes nothing', async ({ page }, info) => {
     const { url } = await start(info);
     await page.goto(`${url}/#/ex/ex1/moodle`);
