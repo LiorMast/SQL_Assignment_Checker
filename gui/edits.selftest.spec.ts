@@ -269,6 +269,17 @@ test.describe('grades model', () => {
       expect(m.edits.groups?.[SUB_ID]).toBeUndefined();
     });
 
+    test("a change of the points per item counts the items kept, pending or accepted, up to the cap", () => {
+      const m = new GradesModel(withItems(), { version: 1 });
+      m.ops.setCommentPoints(entity, 3);
+      expect(statusOf(m, entity).points).toBe(9);
+      m.ops.decideItem(SUB_ID, entity, 1, 'rejected');
+      m.ops.acceptSuggestion(SUB_ID, entity);
+      expect(flagOf(m, entity)?.points).toBe(6);
+      m.ops.setCommentMax(entity, 5);
+      expect(flagOf(m, entity)?.points).toBe(5);
+    });
+
     test('rejecting one item of a suggestion accepted as a whole keeps the others accepted', () => {
       const m = new GradesModel(withItems(), { version: 1 });
       m.ops.acceptSuggestion(SUB_ID, entity);
@@ -315,6 +326,27 @@ test.describe('grades model', () => {
     while (m.ops.deductAgain(SUB_ID, ddl));
     expect(pointsOf(ddl)).toBe(C.DDL_ERRORS.max);
     expect(grade(m)).toBe(100 - C.DDL_ERRORS.max! - 2 * C.ERD_ISA.points);
+  });
+
+  test("a per-unit comment's points per item and cap change for every group, and deducting again follows them", () => {
+    const m = new GradesModel(base(), { version: 1 });
+    const ddl = no('DDL_ERRORS');
+    const pointsOf = () => m.view.byName.get(SUB_ID)!.r.flags.find((f) => f.no === ddl)?.points;
+    expect(m.ops.setCommentPoints(ddl, 3)).toBe(true);
+    expect(pointsOf()).toBe(3);
+    expect(m.ops.setCommentMax(ddl, 6)).toBe(true);
+    expect(m.edits.comments).toEqual({ [ddl]: { points: 3, max: 6 } });
+    expect(m.view.comments.find((c) => c.no === ddl)).toMatchObject({ points: 3, max: 6 });
+    // Deducted again: the new points per item, up to the new cap.
+    expect(m.ops.deductAgain(SUB_ID, ddl)).toBe(true);
+    expect(pointsOf()).toBe(6);
+    expect(m.ops.deductAgain(SUB_ID, ddl)).toBe(false);
+    // Back to the code's values: the table edit goes.
+    m.ops.setCommentPoints(ddl, C.DDL_ERRORS.points);
+    m.ops.setCommentMax(ddl, C.DDL_ERRORS.max!);
+    expect(m.edits.comments).toBeUndefined();
+    // A comment that isn't per unit has no cap to change.
+    expect(m.ops.setCommentMax(no('ERD_ISA'), 1)).toBe(false);
   });
 
   test('giving the points back: a hand-added comment left with nothing leaves the group, an automatic one stays at 0', () => {

@@ -1,4 +1,4 @@
-import { pointsFor, sectionOf, type Comment } from './comments';
+import { itemsOf, pointsFor, sectionOf, type Comment } from './comments';
 import type { Flag, StudentResult, Suggestion } from './types';
 
 /**
@@ -9,7 +9,7 @@ import type { Flag, StudentResult, Suggestion } from './types';
  */
 export interface GradeEdits {
   version: 1;
-  /** By comment number: text/points overrides of the exercise's comments, and hand-added comments (201+). */
+  /** By comment number: text/points (and a per-unit comment's cap) overrides of the exercise's comments, and hand-added comments (201+). */
   comments?: Record<string, CommentEdit>;
   /** By group name (or student ID for a submission without a group). */
   groups?: Record<string, GroupEdits>;
@@ -17,7 +17,10 @@ export interface GradeEdits {
 
 export interface CommentEdit {
   text?: string;
+  /** A per-unit comment's points per item. */
   points?: number;
+  /** A per-unit comment's cap (its `max`). */
+  max?: number;
 }
 
 export interface GroupEdits {
@@ -71,6 +74,7 @@ export function editsProblem(data: unknown): string | undefined {
     if (!isObject(c)) return `${at} must be an object`;
     if (c.text !== undefined && typeof c.text !== 'string') return `${at}.text must be a string`;
     if (c.points !== undefined && !isPoints(c.points)) return `${at}.points must be a number, 0 or more`;
+    if (c.max !== undefined && !isPoints(c.max)) return `${at}.max must be a number, 0 or more`;
   }
   for (const [group, g] of Object.entries(groups)) {
     const at = `groups.${group}`;
@@ -124,14 +128,15 @@ export interface AppliedEdits {
   warnings: string[];
 }
 
-/** The comments table after the hand edits: text/points overrides, and new comments appended by number. */
+/** The comments table after the hand edits: text/points/cap overrides, and new comments appended by number. */
 function editedComments(comments: Record<string, Comment>, edits: GradeEdits, warnings: string[]): Record<string, Comment> {
   const keyOf = new Map(Object.values(comments).map((c) => [c.no, c.key]));
   const table: Record<string, Comment> = {};
   for (const [key, c] of Object.entries(comments)) {
     const edit = edits.comments?.[c.no];
-    if (edit?.points !== undefined && c.perUnit) warnings.push(`comment ${c.no} is per unit: its points can't be changed for everyone (change them per group)`);
-    table[key] = { ...c, text: edit?.text ?? c.text, points: c.perUnit ? c.points : (edit?.points ?? c.points) };
+    if (edit?.max !== undefined && !c.perUnit) warnings.push(`comment ${c.no} is not per unit: its cap is ignored`);
+    const max = c.perUnit ? (edit?.max ?? c.max) : c.max;
+    table[key] = { ...c, text: edit?.text ?? c.text, points: edit?.points ?? c.points, ...(max !== undefined ? { max } : {}) };
   }
   const added = Object.keys(edits.comments ?? {}).map(Number).filter((no) => !keyOf.has(no));
   for (const no of added.sort((a, b) => a - b)) {
@@ -147,35 +152,42 @@ export function itemStatuses(s: Pick<Suggestion, 'no' | 'places'>, g: GroupEdits
   return (s.places ?? []).map((_, i) => g?.suggestionItems?.[s.no]?.[i] ?? g?.suggestions?.[s.no] ?? 'pending');
 }
 
+/** A per-unit flag with its count of items (`comment`: the code's table), for a table change of the comment to count with. */
+function counted<F extends Flag>(flag: F, comment: Comment | undefined): F {
+  return comment?.perUnit && flag.times === undefined ? { ...flag, times: itemsOf(flag, comment) } : flag;
+}
+
 /**
  * What accepting a suggestion gives, after its rejected items drop out: a per-unit comment counts the items kept, and
  * the detail names them. With no rejected item (or no comment to count with), the suggestion as the AI gave it.
+ * `comment`: the code's table.
  */
 function keptSuggestion<S extends Suggestion>(s: S, g: GroupEdits | undefined, comment: Comment | undefined): S {
   const items = g?.suggestionItems?.[s.no];
   const kept = (s.places ?? []).filter((_, i) => items?.[i] !== 'rejected');
   // Nothing rejected, or everything (the suggestion is rejected): it shows as the AI gave it.
-  if (!kept.length || kept.length === (s.places?.length ?? 0)) return s;
+  if (!kept.length || kept.length === (s.places?.length ?? 0)) return counted(s, comment);
   const details = kept.map((p) => p.detail).filter(Boolean);
   return {
     ...s,
-    ...(comment?.perUnit ? { points: pointsFor(comment, kept.length) } : {}),
+    ...(comment?.perUnit ? { points: pointsFor(comment, kept.length), times: kept.length } : {}),
     ...(details.length ? { detail: details.join('; ') } : {}),
   };
 }
 
 /**
  * The flags an edit starts from: the automatic ones plus the AI suggestions the grader accepted (in the group's edits
- * `g`). An accepted suggestion is a flag like an automatic one, without the items the grader rejected (`comments`, the
- * comments table, counts a per-unit comment's items).
+ * `g`). An accepted suggestion is a flag like an automatic one, without the items the grader rejected. `comments`, the
+ * code's comments table, counts a per-unit comment's items.
  */
 export function autoFlagsOf(r: Pick<StudentResult, 'flags' | 'suggestions'>, g: GroupEdits | undefined, comments?: Record<string, Comment>): Flag[] {
   const table = Object.values(comments ?? {});
+  const commentOf = (no: number) => table.find((c) => c.no === no);
   const accepted = (r.suggestions ?? [])
     .filter((s) => g?.suggestions?.[s.no] === 'accepted' && !r.flags.some((f) => f.no === s.no))
-    .map((s) => keptSuggestion(s, g, table.find((c) => c.no === s.no)))
+    .map((s) => keptSuggestion(s, g, commentOf(s.no)))
     .map(({ evidence, page, places, reason, status, items, ...flag }): Flag => flag);
-  return [...r.flags, ...accepted];
+  return [...r.flags.map((f) => counted(f, commentOf(f.no))), ...accepted];
 }
 
 /** The AI suggestions of a result that still wait for the grader's decision. */
@@ -184,11 +196,21 @@ export const pendingSuggestions = (r: Pick<StudentResult, 'suggestions'>): numbe
 /** The grader has nothing left to look at in the result (after the edits): they marked it checked, or it was graded with no open review reason. */
 export const settled = (r: Pick<StudentResult, 'checked' | 'graded' | 'review'>): boolean => !!r.checked || (r.graded && !r.review.length);
 
-/** A flag as the comments table and the group's own edit give it: the table's text; points from the own edit, else a table-wide change (never of a per-unit comment), else its own. */
+/**
+ * The points a table-wide change of the comment gives a flag (`comment`: the table after the hand edits); undefined
+ * when the table changes neither the comment's points nor its cap. A per-unit comment counts the flag's items.
+ */
+export function tablePoints(flag: Pick<Flag, 'no' | 'times'>, comment: Comment | undefined, edits: GradeEdits): number | undefined {
+  const edit = edits.comments?.[flag.no];
+  if (!comment || (edit?.points === undefined && edit?.max === undefined)) return undefined;
+  if (comment.perUnit) return pointsFor(comment, flag.times ?? 1);
+  return edit?.points;
+}
+
+/** A flag as the comments table and the group's own edit give it: the table's text; points from the own edit, else a table-wide change, else its own. */
 export function appliedFlag(flag: Flag, comment: Comment | undefined, edits: GradeEdits, own?: FlagEdit | null): Flag {
-  const tablePoints = comment && !comment.perUnit ? edits.comments?.[flag.no]?.points : undefined;
   const detail = own?.detail ?? flag.detail;
-  return { ...flag, text: comment?.text ?? flag.text, points: own?.points ?? tablePoints ?? flag.points, detail: detail || undefined };
+  return { ...flag, text: comment?.text ?? flag.text, points: own?.points ?? tablePoints(flag, comment, edits) ?? flag.points, detail: detail || undefined };
 }
 
 /** Applies the grader's hand edits to the automatic results. Pure: nothing is read or changed. */
@@ -197,6 +219,7 @@ export function applyEdits(results: StudentResult[], comments: Record<string, Co
   const warnings: string[] = [];
   const table = editedComments(comments, edits, warnings);
   const byNo = new Map(Object.values(table).map((c) => [c.no, c]));
+  const codeByNo = new Map(Object.values(comments).map((c) => [c.no, c]));
   const names = new Set(results.map((r) => r.group ?? r.id));
   for (const name of Object.keys(edits.groups ?? {})) {
     if (!names.has(name)) warnings.push(`hand edits for ${name}, which has no result`);
@@ -208,7 +231,7 @@ export function applyEdits(results: StudentResult[], comments: Record<string, Co
     // Every suggestion shows what accepting it gives: the table's text and points, and the group's own values once accepted.
     const suggestions: Suggestion[] | undefined = r.suggestions?.map((s) => {
       const status = g?.suggestions?.[s.no] ?? 'pending';
-      const kept = keptSuggestion(s, g, byNo.get(s.no));
+      const kept = keptSuggestion(s, g, codeByNo.get(s.no));
       const items = itemStatuses(s, g);
       return { ...kept, ...appliedFlag(kept, byNo.get(s.no), edits, status === 'accepted' ? g?.flags?.[s.no] : undefined), status, ...(items.length ? { items } : {}) };
     });

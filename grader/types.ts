@@ -40,6 +40,8 @@ export interface Flag {
   text: string;
   /** Points actually deducted (0 = note only). */
   points: number;
+  /** A per-unit comment's count of items (`pointsFor`'s times); absent on results from before it was recorded. */
+  times?: number;
   /** What exactly was found, e.g. which table or which file. */
   detail?: string;
   section?: string;

@@ -39,6 +39,20 @@ export function pointsFor(comment: Comment, times = 1): number {
   return comment.max === undefined ? points : Math.min(points, comment.max);
 }
 
+/** The item count a flag of `comment` records: per-unit comments only. */
+export const itemCount = (comment: Comment, times = 1): { times?: number } => (comment.perUnit ? { times } : {});
+
+/**
+ * How many items a flag of the per-unit `comment` (the code's table) counted: its recorded count, else its places, else
+ * worked out from its points (a flag from before the count was recorded). A flag that hit the cap gets the fewest items
+ * that reach it.
+ */
+export function itemsOf(flag: { points: number; times?: number; places?: unknown[] }, comment: Comment): number {
+  if (flag.times !== undefined) return flag.times;
+  if (flag.places?.length) return flag.places.length;
+  return comment.points > 0 ? Math.max(1, Math.ceil(flag.points / comment.points - 1e-9)) : 1;
+}
+
 /** The comment's section and the section's points, as a flag carries them (absent when the comment has none). */
 export const sectionOf = (c: Comment): { section?: string; sectionPoints?: number } => ({
   ...(c.section ? { section: c.section } : {}),

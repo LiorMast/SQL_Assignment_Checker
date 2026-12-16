@@ -188,6 +188,34 @@ test.describe('grades tab', () => {
     expect(errors).toEqual([]);
   });
 
+  test("a per-unit comment's points per item and cap are changed in the comments table, for every group", async ({ page }, info) => {
+    const { root, errors, item, field, fill } = await open(page, info);
+    const ddl = no('DDL_ERRORS');
+    const entity = no('ERD_MISSING_ENTITY');
+    const set = async (k: string, value: string) => {
+      await fill(page.locator(`#pool [data-k="${k}"]`), value);
+      await page.locator(`#pool [data-k="${k}"]`).press('Tab');
+    };
+    // The group's comment opens the table on it: a field for the points per item, and one for the cap.
+    await field(SUB_ID, `ce-${ddl}`).click();
+    await expect(page.locator(`#pool [data-k="cp-${ddl}"]`)).toHaveValue(String(C.DDL_ERRORS.points));
+    await expect(page.locator(`#pool [data-k="cm-${ddl}"]`)).toHaveValue(String(C.DDL_ERRORS.max));
+    await set(`cp-${ddl}`, '3');
+    await set(`cm-${ddl}`, '6');
+    await expect(page.locator('#pool-rows tr.changed .orig')).toContainText(`הורדה במקור: ${C.DDL_ERRORS.points} לכל פריט (עד ${C.DDL_ERRORS.max})`);
+    // An AI comment counted per item: its pending suggestion shows what accepting it now gives.
+    await fill(page.locator('#pool-search'), String(entity));
+    await set(`cp-${entity}`, '3');
+    await page.click('#pool-close');
+
+    // The group's one error now costs 3, and the suggestion of one missing entity 3.
+    await expect(field(SUB_ID, `pts-${ddl}`)).toHaveValue('3');
+    await expect(gradeOfGroup(item(SUB_ID))).toHaveText(fmt(100 - 3));
+    await expect(field(SUB_ID, `sug-${entity}`)).toContainText('−3');
+    await expect.poll(() => readEdits(root)?.comments, { timeout: 15_000 }).toEqual({ [ddl]: { points: 3, max: 6 }, [entity]: { points: 3 } });
+    expect(errors).toEqual([]);
+  });
+
   test("the comments table counts a comment's groups per course when there are several courses", async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
     const manifest = path.join(root, '.work/ex1/manifest.json');

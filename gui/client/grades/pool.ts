@@ -1,5 +1,6 @@
 // The grades tab's comments-table dialog (ported from the standalone grades viewer): change a comment's text or points for
-// every group, add hand comments (numbered from 201), delete them, and list the groups that have a comment.
+// every group (a per-unit comment's points per item and cap), add hand comments (numbered from 201), delete them, and
+// list the groups that have a comment.
 import { pointsLabel, type Comment } from '../../../grader/comments';
 import { NO_COURSE } from '../../../grader/courses';
 import { el, fmt, icon, numberValue, plural, swap, toast } from '../dom';
@@ -74,9 +75,24 @@ export function createPool({ model, changed, showGroups }: PoolOptions): Pool {
     return el('ul', { class: 'course-uses', 'data-k': `cu-${no}` }, counts.map(([course, n]) => el('li', {}, `${course}: `, el('span', { class: 'num' }, String(n)))));
   }
 
+  /** A number field for one of a comment's values; a value that isn't a number puts the field back. */
+  function pointsField(value: number, k: string, label: string, set: (value: number) => boolean): HTMLInputElement {
+    const input = el('input', { class: 'field num', type: 'number', min: '0', step: 'any', value: fmt(value), 'data-k': k, 'aria-label': label });
+    input.addEventListener('change', () => {
+      const typed = numberValue(input);
+      if (typed === undefined || Number.isNaN(typed)) {
+        input.value = fmt(value);
+        return;
+      }
+      changed(set(typed));
+    });
+    return input;
+  }
+
   function row(c: Comment, base: Comment | undefined): HTMLTableRowElement {
     const edit = model.edits.comments?.[c.no];
-    const isChanged = !base || edit?.text !== undefined || edit?.points !== undefined;
+    const pointsChanged = edit?.points !== undefined || edit?.max !== undefined;
+    const isChanged = !base || edit?.text !== undefined || pointsChanged;
     const uses = model.view.uses.get(c.no) ?? 0;
     const text = el('textarea', { class: 'field', rows: '1', 'data-k': `ct-${c.no}`, 'aria-label': `תוכן הערה ${c.no}`, value: c.text });
     text.addEventListener('change', () => {
@@ -93,24 +109,19 @@ export function createPool({ model, changed, showGroups }: PoolOptions): Pool {
         text.blur();
       }
     });
-    let points: HTMLElement;
-    if (c.perUnit) {
-      points = el('span', { class: 'label', title: 'הורדה לכל פריט: נקבעת בקוד, וניתן לשנות אותה בכל קבוצה' }, String(pointsLabel(c)));
-    } else {
-      const input = el('input', { class: 'field num', type: 'number', min: '0', step: 'any', value: fmt(c.points), 'data-k': `cp-${c.no}`, 'aria-label': `הורדה בהערה ${c.no}` });
-      input.addEventListener('change', () => {
-        const value = numberValue(input);
-        if (value === undefined || Number.isNaN(value)) {
-          input.value = fmt(c.points);
-          return;
-        }
-        changed(model.ops.setCommentPoints(c.no, value));
-      });
-      points = input;
-    }
+    const perItem = pointsField(c.points, `cp-${c.no}`, c.perUnit ? `הורדה לכל פריט בהערה ${c.no}` : `הורדה בהערה ${c.no}`, (v) => model.ops.setCommentPoints(c.no, v));
+    // A per-unit comment: its points per item and its cap; each group's deduction counts its own items.
+    const points = c.perUnit
+      ? el(
+          'div',
+          { class: 'unit-points', title: 'לכל הקבוצות: ההורדה בכל קבוצה מחושבת לפי מספר הפריטים שלה' },
+          el('label', {}, perItem, el('span', {}, 'לכל פריט')),
+          c.max !== undefined ? el('label', {}, pointsField(c.max, `cm-${c.no}`, `הורדה מרבית בהערה ${c.no}`, (v) => model.ops.setCommentMax(c.no, v)), el('span', {}, 'לכל היותר')) : null,
+        )
+      : perItem;
     const original =
       base && isChanged
-        ? [edit?.text !== undefined ? `במקור: ${base.text}` : null, edit?.points !== undefined ? `הורדה במקור: ${fmt(base.points)}` : null].filter(Boolean).join(' · ')
+        ? [edit?.text !== undefined ? `במקור: ${base.text}` : null, pointsChanged ? `הורדה במקור: ${pointsLabel(base)}` : null].filter(Boolean).join(' · ')
         : '';
     const remove = () => {
       if (uses && !confirm(`הערה ${c.no} תוסר גם מ-${plural(uses, 'קבוצה אחת', 'קבוצות')}. למחוק?`)) return;

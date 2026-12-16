@@ -1,5 +1,5 @@
 import { expect, test, type TestInfo } from '@playwright/test';
-import { pointsFor, sectionOf, type Comment } from './comments';
+import { itemCount, pointsFor, sectionOf, type Comment } from './comments';
 import type { Flag, Place, StudentResult, Submission, Suggestion } from './types';
 
 export interface GraderOptions {
@@ -47,7 +47,7 @@ export class Grader {
   flag(comment: Comment, detail?: string, options: { times?: number } = {}) {
     if (this.has(comment)) return; // the same comment never costs points twice
     const points = pointsFor(comment, options.times);
-    this.flags.push({ key: comment.key, no: comment.no, text: comment.text, points, ...(detail ? { detail } : {}), ...sectionOf(comment) });
+    this.flags.push({ key: comment.key, no: comment.no, text: comment.text, points, ...itemCount(comment, options.times), ...(detail ? { detail } : {}), ...sectionOf(comment) });
     const message = `(${comment.no}) ${comment.text}${detail ? ` — ${detail}` : ''}`;
     if (points > 0) this.softFail(`${message} [-${points}]`);
     else this.info.annotations.push({ type: `הערה ${comment.no}`, description: message });
@@ -61,6 +61,7 @@ export class Grader {
       no: comment.no,
       text: comment.text,
       points: pointsFor(comment, s.times),
+      ...itemCount(comment, s.times),
       ...(s.detail ? { detail: s.detail } : {}),
       ...sectionOf(comment),
       evidence: s.evidence,

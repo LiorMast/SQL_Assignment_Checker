@@ -1,6 +1,6 @@
 // The grades editor's state and operations (no DOM, no node: imports: bundled for the browser and tested in Node).
 // Ported from the standalone grades viewer; the rules for applying edits are the shared applyEdits / gradeOf.
-import { applyEdits, autoFlagsOf, FIRST_MANUAL_NO, type GradeEdits, type GroupEdits } from '../../../grader/apply-edits';
+import { applyEdits, autoFlagsOf, FIRST_MANUAL_NO, tablePoints, type GradeEdits, type GroupEdits } from '../../../grader/apply-edits';
 import type { Comment } from '../../../grader/comments';
 import { courseList, courseOf } from '../../../grader/courses';
 import { adjustmentFor, computedGradeOf, deductionsOf, gradeOf } from '../../../grader/grade';
@@ -75,7 +75,7 @@ const isAutomatic = (base: GradesBase, edits: GradeEdits, name: string, no: numb
 /** Drops empty objects, so the file only holds real edits. Changes and returns `edits`. */
 export function prune(edits: GradeEdits, base: GradesBase): GradeEdits {
   for (const [no, c] of Object.entries(edits.comments ?? {})) {
-    if (c.text === undefined && c.points === undefined) delete edits.comments![no];
+    if (c.text === undefined && c.points === undefined && c.max === undefined) delete edits.comments![no];
   }
   for (const [name, g] of Object.entries(edits.groups ?? {})) {
     for (const [no, f] of Object.entries(g.flags ?? {})) {
@@ -215,10 +215,7 @@ export class GradesModel {
   private flagDefault(name: string, no: number): { points: number; detail: string } {
     const auto = autoFlagsOfGroup(this.base, this.edits, name).find((f) => f.no === no);
     const comment = this.view.comments.find((c) => c.no === no);
-    if (auto) {
-      const tablePoints = comment && !comment.perUnit ? this.edits.comments?.[no]?.points : undefined;
-      return { points: tablePoints ?? auto.points, detail: auto.detail ?? '' };
-    }
+    if (auto) return { points: tablePoints(auto, comment, this.edits) ?? auto.points, detail: auto.detail ?? '' };
     return { points: comment?.points ?? 0, detail: '' };
   }
 
@@ -394,6 +391,15 @@ export class GradesModel {
         const c = ((e.comments ??= {})[no] ??= {});
         if (base && points === base.points) delete c.points;
         else c.points = points;
+      }),
+    /** A per-unit comment's cap, for every group. */
+    setCommentMax: (no: number, max: number): boolean =>
+      this.commit((e) => {
+        const base = this.baseComment(no);
+        if (!base?.perUnit) return;
+        const c = ((e.comments ??= {})[no] ??= {});
+        if (max === base.max) delete c.max;
+        else c.max = max;
       }),
     resetComment: (no: number): boolean =>
       this.commit((e) => { delete e.comments?.[no]; }),
