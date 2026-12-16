@@ -5,6 +5,8 @@ import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../grader/paths';
+import { MIRROR_ENV } from '../tools/moodle-local/live';
+import { mirrorEnv, type MirrorEnv } from '../tools/moodle-local/mirror';
 import { buildClient } from './bundle';
 import { registerDocApi } from './api/doc';
 import { registerFocusApi } from './api/focus';
@@ -20,6 +22,7 @@ import { EventHub, watchFiles } from './events';
 import { registerFileRoutes, serveFile } from './files';
 import { checkRequest, HttpError, Router, sendJson } from './http';
 import { JobRunner } from './jobs';
+import { mirrorProxy, mirrorUrlFor } from './mirror-proxy';
 import { Rebuilder } from './rebuild';
 import { caFile, ensureTls, isPrivateIPv4, NO_CA } from './tls';
 
@@ -73,6 +76,15 @@ function registerShellRoutes(router: Router, ctx: AppContext): void {
 
 /** Extra host names allowed in the Host header (GUI_HOSTS, comma-separated). */
 const guiHosts = () => (process.env.GUI_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+
+/** The local Moodle mirror's URL and teacher login; undefined when there is no mirror yet. GRADER_MIRROR_ENV: the test server's own file. */
+function localMirror(): MirrorEnv | undefined {
+  try {
+    return mirrorEnv(process.env.GRADER_MIRROR_ENV || MIRROR_ENV);
+  } catch {
+    return undefined;
+  }
+}
 
 /** The server's request listener: the request checks, the router, and errors answered as JSON. */
 export function requestHandler(router: Router, extraHosts: string[]): http.RequestListener {
@@ -153,9 +165,10 @@ function listen(server: net.Server, port: number, host: string): Promise<number>
 
 /**
  * The GUI server: HTTP on `host:port`, and with `https` also HTTPS on `host:port+1` (any free port when `port` is 0)
- * for the tablet app, with a certificate from the local CA (gui/tls.ts).
+ * for the tablet app, with a certificate from the local CA (gui/tls.ts). On the LAN (any host but 127.0.0.1) also the
+ * local Moodle mirror on `host:port+2` (gui/mirror-proxy.ts), for viewing a dry run from another device.
  */
-export async function startServer(opts: { port: number; host: string; dev?: boolean; https?: boolean }): Promise<{ url: string; httpsUrl?: string; close(): Promise<void> }> {
+export async function startServer(opts: { port: number; host: string; dev?: boolean; https?: boolean }): Promise<{ url: string; httpsUrl?: string; mirrorPort?: number; close(): Promise<void> }> {
   const dev = !!opts.dev;
   // Built before listening, so a broken client fails the start instead of the first page load.
   const built = dev ? undefined : await buildClient();
@@ -167,15 +180,22 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerShellRoutes(router, ctx);
   let boundPort = opts.port;
   let boundHttpsPort: number | undefined;
+  let boundMirrorPort: number | undefined;
+  const lan = opts.host !== '127.0.0.1';
   registerOverviewApi(router, hub);
-  registerSettingsApi(router, { port: () => boundPort, httpsPort: () => boundHttpsPort, lan: opts.host !== '127.0.0.1' });
+  registerSettingsApi(router, { port: () => boundPort, httpsPort: () => boundHttpsPort, lan });
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
   registerSubmissionsApi(router, rebuilder);
   registerDocApi(router, hub);
   registerFocusApi(router, hub);
   registerTabletApi(router, hub);
-  registerMoodleApi(router);
+  registerMoodleApi(router, {
+    mirror: (host) => {
+      const env = localMirror();
+      return env ? { url: mirrorUrlFor(host, boundMirrorPort, env.url), username: env.username, password: env.password } : null;
+    },
+  });
   registerStudentsApi(router);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);
@@ -188,20 +208,24 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   boundPort = await listen(main, opts.port, opts.host);
   const front = tls ? tlsFront(https.createServer({ key: tls.key, cert: tls.cert }, handler), http.createServer(redirectToHttps(extraHosts))) : undefined;
   if (front) boundHttpsPort = await listen(front.server, opts.port ? opts.port + 1 : 0, opts.host);
+  const proxy = lan ? http.createServer(mirrorProxy({ upstream: () => localMirror()?.url, extraHosts })) : undefined;
+  if (proxy) boundMirrorPort = await listen(proxy, opts.port ? opts.port + 2 : 0, opts.host);
   return {
     url: `http://${displayHost(opts.host)}:${boundPort}`,
     ...(boundHttpsPort === undefined ? {} : { httpsUrl: `https://${displayHost(opts.host)}:${boundHttpsPort}` }),
+    ...(boundMirrorPort === undefined ? {} : { mirrorPort: boundMirrorPort }),
     close: async () => {
       stopWatching();
       rebuilder.close();
       // A running step is stopped with the server.
       await runner.close();
       hub.close();
-      const closed = [main, ...(front ? [front.server] : [])].map(
+      const closed = [main, ...(front ? [front.server] : []), ...(proxy ? [proxy] : [])].map(
         (server) => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
       );
       // Long-lived connections (keep-alive, event streams) would keep close() waiting.
       main.closeAllConnections();
+      proxy?.closeAllConnections();
       front?.destroyAll();
       await Promise.all(closed);
     },
@@ -287,12 +311,14 @@ async function main(): Promise<void> {
   }
   let url: string;
   let httpsUrl: string | undefined;
+  let mirrorPort: number | undefined;
   let close: () => Promise<void>;
   try {
-    ({ url, httpsUrl, close } = await startServer(options));
+    ({ url, httpsUrl, mirrorPort, close } = await startServer(options));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'EADDRINUSE') console.error(`Port ${options.port}${options.https ? ` or ${options.port + 1}` : ''} is in use (another checker on 5170 uses its own port). Pick another with --port or GUI_PORT.`);
+    const ports = [options.port, ...(options.https ? [options.port + 1] : []), ...(options.host !== '127.0.0.1' ? [options.port + 2] : [])].join(' or ');
+    if (code === 'EADDRINUSE') console.error(`Port ${ports} is in use (another checker on 5170 uses its own port). Pick another with --port or GUI_PORT.`);
     else console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   }
@@ -314,6 +340,7 @@ async function main(): Promise<void> {
       for (const ip of covered) console.log(`  on the LAN: https://${ip}:${httpsPort} (tablet app)`);
       if (covered[0]) console.log(`  tablet: install the certificate once from http://${covered[0]}:${port}/ca.crt (or the settings page)`);
     }
+    if (mirrorPort !== undefined) for (const ip of ips) console.log(`  on the LAN: http://${ip}:${mirrorPort} (local Moodle, for viewing a dry run)`);
     const hint = wslNatHint(readProcVersion(), ips, port);
     if (hint) console.log(hint);
   }

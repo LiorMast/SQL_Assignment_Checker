@@ -66,10 +66,21 @@ export interface Plan {
   groups: PlanGroup[];
 }
 
+/** An assignment's grading page in Moodle, for a link. */
+export interface GradingPage {
+  dept: string;
+  url: string;
+}
+
+/** The path of an assignment's grading page (its course module), on any Moodle site. */
+export const gradingPath = (cmid: number) => `/mod/assign/view.php?action=grading&id=${cmid}`;
+
 export interface PublishLog {
   planId: string;
   mode: Mode;
   at: string;
+  /** The grading page of the assignment in each course published to (absent in logs from before it was recorded). */
+  pages?: GradingPage[];
   /** What Moodle answered to each save. */
   messages: string[];
   groups: { id: string; ok: boolean; students: { name: string; dept: string; ok: boolean; problem?: string }[] }[];
@@ -394,7 +405,8 @@ export async function publish(ex: string, planId: string, groupIds: string[] | u
   else await saveQuick(saved.mode, groups, courses, client, messages, log);
 
   const after = await readMoodle(ex, new Set(courses.keys()), client, () => {});
-  const result: PublishLog = { planId, mode: saved.mode, at: new Date().toISOString(), messages, groups: verify(saved.mode, groups, after, problems) };
+  const pages = [...courses.values()].map((c) => ({ dept: c.plan.dept, url: new URL(gradingPath(c.plan.cmid), client.base).href }));
+  const result: PublishLog = { planId, mode: saved.mode, at: new Date().toISOString(), pages, messages, groups: verify(saved.mode, groups, after, problems) };
   writeFileAtomic(logFile(ex, planId), JSON.stringify(result, null, 2));
   return result;
 }

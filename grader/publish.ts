@@ -87,6 +87,8 @@ function printLog(ex: string, log: PublishLog): boolean {
   }
   const bad = log.groups.filter((g) => !g.ok).length;
   console.log(`\nPublished ${log.groups.length - bad} of ${log.groups.length} group(s)${bad ? `; ${bad} incomplete` : ''}. Log: ${logFile(ex, log.planId)}`);
+  if (log.pages?.length) console.log('Grading pages in Moodle:');
+  for (const p of log.pages ?? []) console.log(`  ${p.dept}: ${p.url}`);
   return !bad;
 }
 

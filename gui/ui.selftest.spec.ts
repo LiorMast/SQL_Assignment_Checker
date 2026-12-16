@@ -933,6 +933,8 @@ test.describe('moodle publish panel', () => {
     await panel.locator('[data-k="publish-confirm"]').click();
     await expect(panel.locator('[data-k="publish-result"]')).toContainText(SUB_ID);
     await expect(panel.locator(`[data-k="publish-result"] [data-id="${SUB_ID}"]`)).toHaveAttribute('data-ok', 'true');
+    // A link to the assignment's grading page on the site published to.
+    await expect(panel.locator(`[data-k="publish-result"] [data-k="moodle-links"] a[href="${moodle!.url}/mod/assign/view.php?action=grading&id=101"]`)).toHaveAttribute('target', '_blank');
     expect(question).toContain('2 סטודנטים');
     expect(question).toContain('ללא הודעה לסטודנטים');
     const [a, b, solo] = moodle!.state.assignments[0].students;
@@ -1003,12 +1005,19 @@ test.describe('moodle publish panel', () => {
       dialogs++;
       void d.dismiss();
     });
+    // The local Moodle's login, as the test server reads it (GRADER_MIRROR_ENV).
+    fs.writeFileSync(path.join(root, 'mirror.env'), 'GRADER_MOODLE_URL=http://127.0.0.1:8085\nMOODLE_USERNAME=teacher\nMOODLE_PASSWORD=mirror-pw-1\n');
     await page.goto(`${url}/#/ex/ex1/moodle`);
     const result = page.locator('[data-k="publish-dry-run-result"]');
     await expect(result.locator('[data-k="dry-run-student"][data-ok="true"]')).toContainText('Test Student');
     await expect(result.locator('[data-k="dry-run-student"][data-ok="false"]')).toContainText('Moodle has the grade -, not 100');
     await expect(result).toContainText('0 ממתינות');
-    await expect(result.locator('a[href="http://127.0.0.1:8085/mod/assign/view.php?action=grading&id=101"]')).toHaveAttribute('target', '_blank');
+    // The links and the login come first, above the table. On this PC the links go to the mirror itself.
+    const links = result.locator('[data-k="moodle-links"]');
+    await expect(links.locator('a[href="http://127.0.0.1:8085/mod/assign/view.php?action=grading&id=101"]')).toHaveAttribute('target', '_blank');
+    await expect(result.locator('[data-k="mirror-login"]')).toContainText('teacher');
+    await expect(result.locator('[data-k="mirror-login"]')).toContainText('mirror-pw-1');
+    expect((await links.boundingBox())!.y).toBeLessThan((await result.locator('table').boundingBox())!.y);
 
     let body: unknown;
     await page.route('**/api/jobs', async (route) => {

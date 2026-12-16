@@ -81,7 +81,8 @@ export function checkWrite(target: string, fields: [string, string][], file?: Up
 }
 
 export class MoodleClient {
-  private readonly base: URL;
+  /** The Moodle site this client talks to. */
+  readonly base: URL;
   private readonly cookies = new Map<string, string>();
 
   constructor(base = MOODLE_URL) {

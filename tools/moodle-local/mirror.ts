@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { writeFileAtomic } from '../../grader/files';
-import type { MoodleCourse } from '../../grader/moodle/publish';
+import { gradingPath, type MoodleCourse } from '../../grader/moodle/publish';
 import { DATA_ROOT, ROOT } from '../../grader/paths';
 import { LIVE_FILE, MIRROR_DIR, MIRROR_ENV, type LiveSurvey } from './live';
 
@@ -102,7 +102,7 @@ export function copyExercise(ex: string, root: string): void {
 }
 
 /** The mirror's link to an assignment's grading page. */
-export const gradingUrl = (cmid: number) => `${mirrorEnv().url}/mod/assign/view.php?action=grading&id=${cmid}`;
+export const gradingUrl = (cmid: number) => `${mirrorEnv().url}${gradingPath(cmid)}`;
 
 const psql = (sql: string) => execFileSync('docker', ['exec', '-i', MIRROR_DB, 'psql', '-U', 'moodle', '-d', 'moodle', '-At', '-c', sql], { encoding: 'utf8' }).trim();
 const rowsOf = <T>(sql: string): T[] => JSON.parse(psql(`SELECT coalesce(json_agg(t), '[]') FROM (${sql}) t`)) as T[];

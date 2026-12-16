@@ -4,9 +4,10 @@
  * rehearsed first on the local Moodle mirror (a dry run, grader/moodle/dry-run.ts), whose report shows each member
  * before and after and every notification. All run as jobs (`npm run publish`); no student is notified.
  */
+import type { MirrorLink } from '../../api/moodle';
 import type { JobSummary } from '../../events';
 import type { DryRun, RowValue } from '../../../grader/moodle/dry-run';
-import type { Mode, Plan, PlanGroup, PublishLog } from '../../../grader/moodle/publish';
+import type { GradingPage, Mode, Plan, PlanGroup, PublishLog } from '../../../grader/moodle/publish';
 import { api, ApiError } from '../api';
 import { el, fmt, toast } from '../dom';
 import { onEvent } from '../events';
@@ -56,11 +57,22 @@ function groupRow(g: PlanGroup, chosen: Set<string>, onToggle: () => void): HTML
   );
 }
 
+/** A link per course to the assignment's grading page. `base` (the local mirror's address for this device) replaces the link's origin. */
+function pageLinks(pages: GradingPage[], label: string, base?: string): HTMLElement {
+  const href = (url: string) => {
+    if (!base) return url;
+    const u = new URL(url);
+    return `${base}${u.pathname}${u.search}`;
+  };
+  return el('p', { class: 'sub links', 'data-k': 'moodle-links' }, pages.map((p) => el('a', { href: href(p.url), target: '_blank', rel: 'noopener' }, `${label} – ${p.dept}`)));
+}
+
 function resultList(log: PublishLog): HTMLElement {
   return el(
     'section',
     { 'data-k': 'publish-result' },
     el('h3', {}, 'תוצאת הפרסום'),
+    log.pages?.length ? pageLinks(log.pages, 'טבלת הציונים במודל') : null,
     log.messages.map((m) => el('p', { class: 'sub', dir: 'auto' }, `מודל: ${m}`)),
     el(
       'ul',
@@ -81,14 +93,20 @@ function resultList(log: PublishLog): HTMLElement {
 const cellText = (v: RowValue | undefined) =>
   v ? [v.grade || 'ללא ציון', v.comments ? 'הערות' : '', v.feedbackFiles.join(', ')].filter(Boolean).join(' · ') : 'לא בטבלת הציונים';
 
-function dryRunResult(report: DryRun): HTMLElement {
+/** The dry run's report. `mirror`: the local Moodle's address for this device and its login (null: there is none now). */
+function dryRunResult(report: DryRun, mirror: MirrorLink | null): HTMLElement {
   const n = report.notified;
   const quiet = n.waiting + n.notifications + n.emails === 0;
+  const code = (text: string) => el('code', { dir: 'ltr' }, text);
   return el(
     'section',
     { 'data-k': 'publish-dry-run-result' },
     el('h3', {}, 'הרצת ניסיון במודל המקומי'),
     el('p', { class: 'sub' }, `${new Date(report.at).toLocaleString('he-IL')} · ${report.rebuilt ? 'המודל המקומי נבנה מחדש מהמודל האמיתי' : 'רשימת הסטודנטים והציונים הועתקו מהמודל האמיתי'}`),
+    pageLinks(report.pages, 'טבלת הציונים במודל המקומי', mirror?.url),
+    mirror
+      ? el('p', { class: 'sub', 'data-k': 'mirror-login' }, 'כניסה למודל המקומי: משתמש ', code(mirror.username), ', סיסמה ', code(mirror.password))
+      : el('p', { class: 'sub' }, 'כניסה למודל המקומי: המשתמש teacher, והסיסמה בקובץ ', code('.cache/moodle-local/env')),
     report.differences.length
       ? [
           el('p', { class: 'error' }, 'המודל המקומי אינו זהה למודל האמיתי, ולכן לא פורסם בו דבר. כדאי להריץ שוב עם בנייה מחדש:'),
@@ -121,12 +139,6 @@ function dryRunResult(report: DryRun): HTMLElement {
             ),
           ),
         ],
-    el(
-      'p',
-      { class: 'sub links' },
-      report.pages.map((p) => el('a', { href: p.url, target: '_blank', rel: 'noopener' }, `טבלת הציונים במודל המקומי – ${p.dept}`)),
-    ),
-    el('p', { class: 'sub' }, 'כניסה למודל המקומי: המשתמש teacher, והסיסמה בקובץ ', el('code', { dir: 'ltr' }, '.cache/moodle-local/env')),
   );
 }
 
@@ -135,6 +147,9 @@ export function publishPanel(ex: string): { node: HTMLElement; dispose(): void }
   let plan: Plan | null = null;
   let log: PublishLog | null = null;
   let dryRun: DryRun | null = null;
+  let mirror: MirrorLink | null = null;
+  /** The result the running job writes (a publish's or a dry run's, not a preview's): shown in view when it ends. */
+  let resultKey: string | undefined;
   /** Whether the next dry run rebuilds the local Moodle first. */
   let rebuild = false;
   let mode: Mode = 'comments';
@@ -145,7 +160,7 @@ export function publishPanel(ex: string): { node: HTMLElement; dispose(): void }
 
   const load = async () => {
     try {
-      const data = await api<{ plan: Plan | null; log: PublishLog | null; dryRun: DryRun | null }>('GET', `/api/exercises/${encodeURIComponent(ex)}/moodle/plan`);
+      const data = await api<{ plan: Plan | null; log: PublishLog | null; dryRun: DryRun | null; mirror: MirrorLink | null }>('GET', `/api/exercises/${encodeURIComponent(ex)}/moodle/plan`);
       if (data.plan && data.plan.id !== plan?.id) {
         mode = data.plan.mode;
         chosen.clear();
@@ -154,15 +169,17 @@ export function publishPanel(ex: string): { node: HTMLElement; dispose(): void }
       plan = data.plan;
       log = data.log;
       dryRun = data.dryRun;
+      mirror = data.mirror;
     } catch (error) {
       failure = [error instanceof ApiError ? error.message : 'טעינת תוכנית הפרסום נכשלה'];
     }
     draw();
   };
 
-  const run = async (options: object) => {
+  const run = async (options: object, result?: string) => {
     try {
       job = await api<JobSummary>('POST', '/api/jobs', { kind: 'publish', exercise: ex, options });
+      resultKey = result;
       failure = [];
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'ההפעלה נכשלה');
@@ -175,13 +192,13 @@ export function publishPanel(ex: string): { node: HTMLElement; dispose(): void }
     const groups = plan.groups.filter((g) => chosen.has(g.id));
     const students = groups.reduce((n, g) => n + g.students.length, 0);
     if (!confirm(`לפרסם למודל ${groups.length} קבוצות (${students} סטודנטים): ${modeLabel(plan.mode)}?\nללא הודעה לסטודנטים.`)) return;
-    void run({ planId: plan.id, groups: groups.map((g) => g.id) });
+    void run({ planId: plan.id, groups: groups.map((g) => g.id) }, 'publish-result');
   };
 
   /** The chosen groups on the local Moodle instead: nothing reaches the real one, so no confirm. */
   const rehearse = () => {
     if (!plan) return;
-    void run({ planId: plan.id, groups: plan.groups.filter((g) => chosen.has(g.id)).map((g) => g.id), dryRun: true, ...(rebuild ? { rebuild: true } : {}) });
+    void run({ planId: plan.id, groups: plan.groups.filter((g) => chosen.has(g.id)).map((g) => g.id), dryRun: true, ...(rebuild ? { rebuild: true } : {}) }, 'publish-dry-run-result');
   };
 
   function draw(): void {
@@ -231,7 +248,7 @@ export function publishPanel(ex: string): { node: HTMLElement; dispose(): void }
           )
         : null,
       log ? resultList(log) : null,
-      dryRun ? dryRunResult(dryRun) : null,
+      dryRun ? dryRunResult(dryRun, mirror) : null,
     ];
     node.replaceChildren(...parts.filter((p): p is HTMLElement => !!p));
   }
@@ -240,7 +257,12 @@ export function publishPanel(ex: string): { node: HTMLElement; dispose(): void }
     if (incoming.id !== job?.id) return;
     job = incoming;
     if (incoming.status !== 'running') {
-      void load();
+      const key = incoming.status === 'done' ? resultKey : undefined;
+      resultKey = undefined;
+      // Its links (to Moodle, or to the local Moodle) are at its top.
+      void load().then(() => {
+        if (key) node.querySelector(`[data-k="${key}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
       if (incoming.status === 'failed')
         void api<{ lines: string[] }>('GET', `/api/jobs/${encodeURIComponent(incoming.id)}`).then(
           (full) => {

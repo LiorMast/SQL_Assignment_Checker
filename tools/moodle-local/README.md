@@ -4,7 +4,8 @@ A copy of the live Ruppin Moodle (moodle.ruppin.ac.il), made as close to it as r
 the publisher (`npm run publish`, `grader/moodle/publish.ts`) saves the right values and notifies no one. Nothing is
 ever tested on the live site. Everything here runs on 127.0.0.1. The mirror holds the real roster and submission
 files, so its data lives only in `.cache/moodle-local/` and the Docker volumes. Both are git-ignored, and nothing
-leaves the machine.
+leaves the machine, except pages viewed from another device while the GUI runs with `--lan`: then the GUI serves the
+mirror on its port+2 (`gui/mirror-proxy.ts`, behind the mirror's own login), and the mirror still listens on 127.0.0.1.
 
 Design: `docs/superpowers/specs/2026-12-15-moodle-publish-design.md`.
 

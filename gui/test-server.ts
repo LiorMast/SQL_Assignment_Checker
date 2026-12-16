@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import { ROOT } from '../grader/paths';
 
 export interface TestServer {
@@ -14,14 +15,15 @@ const READY_HTTPS = /GUI listening on (https:\/\/127\.0\.0\.1:\d+) \(tablet app\
 
 /**
  * Starts `gui/server.ts --port 0` (127.0.0.1 only) in a child process whose data folders are `dataRoot`
- * (GRADER_DATA_ROOT), so a test never reads or writes the real data. Resolves with its URL once it
+ * (GRADER_DATA_ROOT), so a test never reads or writes the real data; the local Moodle's login is read from
+ * `<dataRoot>/mirror.env` (GRADER_MIRROR_ENV), never the real mirror's. Resolves with its URL once it
  * prints the "GUI listening on" line. The child's stderr goes to the test's stderr. `env` adds
  * variables; `args` adds options (e.g. `--https`).
  */
 export function startTestServer(dataRoot: string, env: Record<string, string> = {}, args: string[] = []): Promise<TestServer> {
   const child = spawn(process.execPath, [require.resolve('tsx/cli'), 'gui/server.ts', '--port', '0', ...args], {
     cwd: ROOT,
-    env: { ...process.env, GRADER_DATA_ROOT: dataRoot, GUI_REBUILD_DELAY_MS: '300', ...env },
+    env: { ...process.env, GRADER_DATA_ROOT: dataRoot, GRADER_MIRROR_ENV: path.join(dataRoot, 'mirror.env'), GUI_REBUILD_DELAY_MS: '300', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));

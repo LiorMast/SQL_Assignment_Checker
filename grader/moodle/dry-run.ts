@@ -7,7 +7,7 @@ import { writeFileAtomic } from '../files';
 import { resultsDir } from '../paths';
 import type { MoodleReader } from './client';
 import type { GradingRow } from './grading-page';
-import { PLAN_ID, prepare, type Mode, type Plan, type PublishLog } from './publish';
+import { PLAN_ID, prepare, type GradingPage, type Mode, type Plan, type PublishLog } from './publish';
 
 /**
  * A dry run of a publish (docs/superpowers/specs/2026-12-15-moodle-publish-design.md, "Dry run"): the live grading
@@ -35,8 +35,8 @@ export interface DryRun {
   at: string;
   /** Whether the mirror was rebuilt from a fresh survey (--rebuild), rather than synced. */
   rebuilt: boolean;
-  /** The mirror's grading page of the assignment in each course. */
-  pages: { dept: string; url: string }[];
+  /** The mirror's grading page of the assignment in each course (its address on this PC). */
+  pages: GradingPage[];
   /** Where the mirror's preview differed from the live one. When there are any, nothing was published on the mirror. */
   differences: string[];
   /** What the mirror answered to each save. */
