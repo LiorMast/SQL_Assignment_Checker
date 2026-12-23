@@ -48,7 +48,7 @@ Question 1's comments are counted per part: one place for each part (א, ב, ג)
 - Column names, aliases and order; extra columns; Hebrew or English aliases.
 - The full name in one column or in two (first and last name).
 - "No trip for the assignment" by `NOT EXISTS`, `NOT IN`, `LEFT JOIN … IS NULL` or `EXCEPT`, as long as the trip is matched on both the vehicle and the driver. (Question 5 must use an outer join: the program checks that.)
-- The last half year by `DATEDIFF(month, …) <= 6`, `DATEADD(month, -6, GETDATE())`, or 182–183 days.
+- The last half year by `DATEDIFF(month, …) <= 6`, `DATEADD(month, -6, GETDATE())`, or 180–184 days (`6 * 30` too).
 - The age by `DATEDIFF(year, …)` or the exact age.
 - `JOIN … ON` or tables listed in `FROM` with the join conditions in `WHERE`.
 - Question 1א: an event during a trip that has no end yet is not a problem (it is out of the result, as `NOT BETWEEN` leaves it).

@@ -51,10 +51,11 @@ If only one should, delete the other variant.
 Written by hand. Each row has a comment naming the edge case it is for. The cases come from mistakes seen in the
 submissions. Dates that a question measures from today are relative to `GETDATE()`. The data stays clear of the
 zones where two valid readings of the brief disagree:
-- Assignments are 1–4 months old, or a year and more; never 5–8 months. "The last half year" by `DATEDIFF(month)`
-  or by `DATEADD` then agree.
+- Assignments are 1–4 months old, or a year and more; never 5–8 months. "The last half year" by `DATEDIFF(month)`,
+  by `DATEADD` or as 180–184 days then agree.
 - Birthdays are on January 1st, so age by `DATEDIFF(year)` and the exact age agree.
 - No speed limit is 0, so a ratio of speeds never divides by zero.
+- No driver has license A, so whether A is lower than B never matters (§7: one CASE ranks only B, C and D).
 - No section number is 0. `sectionNo` is tinyint, and `S2.sectionNo - 1` would overflow below 0. One student's way
   of writing it, `S2.sectionNo - S1.sectionNo = 1`, overflows on the reference data too: the self-test uses
   `S1.sectionNo = S2.sectionNo - 1`.
@@ -67,7 +68,7 @@ zones where two valid readings of the brief disagree:
 | 2 | 2 | a vehicle assigned twice (returned once only with DISTINCT); made in 2019 (out); exactly 5 seats (out); never assigned (out) |
 | 3 | 3 | an assignment with no trip while its vehicle has a trip by another driver (joining the trip on the plate alone loses it); one with no trip while its driver has a trip on another vehicle (joining on the driver alone loses it); an assignment two years old and one a year old (out) |
 | 4 | 2 | exactly 1.5 times (in; an integer ratio `60 / 40 = 1` loses it); sections not consecutive (out, also 2 times apart); consecutive numbers on different roads (out) |
-| 5 | 2 | a fleet with no vehicles (a LEFT JOIN from the fleet returns it); vehicles with and without assignments |
+| 5 | 2 | a fleet with no vehicles (a LEFT JOIN from the fleet returns it); vehicles with and without assignments; an assignment with no date (`IS NULL` on `associationDate`, which may be NULL, returns its vehicle; added Dec 17, §7) |
 
 ## 3. How an answer is run
 
@@ -101,7 +102,8 @@ zones where two valid readings of the brief disagree:
 Each question is a section capped at 20 points. `auto` comments come from the run; `ai` comments are AI suggestions
 and count only after you accept them. The comments are made per question from one list of kinds
 (`grader/queries/comments.ts`). Question 1's comments count per part: each part can deduct once, capped at the
-question's 20 points. Procedure comments (101 and up) are shared by all exercises.
+question's 20 points. Every deduction is 1 point (Dec 17, the grader's decision), per part in question 1 (at most 3).
+Procedure comments (101 and up) are shared by all exercises.
 
 What deducts automatically, and only on the student's own text (verbatim in the PDF, not OCR):
 - **MISSING:** the AI extract found no answer to the question. Without the AI, it is a review reason instead.
@@ -115,55 +117,52 @@ What deducts automatically, and only on the student's own text (verbatim in the 
 
 | No. | Key | Points | Section | By | Text |
 |---|---|---|---|---|---|
-| 1 | `Q1_MISSING` | 7 per part, max 20 | שאלה 1 (q1) | auto | שאלה 1 – לא הוגשה תשובה |
-| 2 | `Q1_ERROR` | 5 per part, max 15 | שאלה 1 (q1) | auto | שאלה 1 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
-| 3 | `Q1_FORBIDDEN` | 5 per part, max 15 | שאלה 1 (q1) | auto | שאלה 1 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
-| 4 | `Q1_COLUMNS` | 3 per part, max 9 | שאלה 1 (q1) | ai | שאלה 1 – עמודות חסרות או שגויות בפלט |
-| 5 | `Q1_DUPLICATES` | 3 per part, max 9 | שאלה 1 (q1) | ai | שאלה 1 – שורות כפולות בתוצאה |
-| 6 | `Q1_CONDITION` | 5 per part, max 15 | שאלה 1 (q1) | ai | שאלה 1 – תנאי סינון שגוי או חסר |
-| 7 | `Q1_JOIN` | 5 per part, max 15 | שאלה 1 (q1) | ai | שאלה 1 – צירוף שגוי או חסר בין הטבלאות |
-| 8 | `Q1_LOGIC` | 10 per part, max 20 | שאלה 1 (q1) | ai | שאלה 1 – השאילתה אינה מחזירה את הנדרש |
-| 9 | `Q2_MISSING` | 20 | שאלה 2 (q2) | auto | שאלה 2 – לא הוגשה תשובה |
-| 10 | `Q2_ERROR` | 5 | שאלה 2 (q2) | auto | שאלה 2 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
-| 11 | `Q2_FORBIDDEN` | 5 | שאלה 2 (q2) | auto | שאלה 2 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
-| 12 | `Q2_COLUMNS` | 3 | שאלה 2 (q2) | ai | שאלה 2 – עמודות חסרות או שגויות בפלט |
-| 13 | `Q2_DUPLICATES` | 3 | שאלה 2 (q2) | ai | שאלה 2 – שורות כפולות בתוצאה |
-| 14 | `Q2_CONDITION` | 5 | שאלה 2 (q2) | ai | שאלה 2 – תנאי סינון שגוי או חסר |
-| 15 | `Q2_JOIN` | 5 | שאלה 2 (q2) | ai | שאלה 2 – צירוף שגוי או חסר בין הטבלאות |
-| 16 | `Q2_LOGIC` | 10 | שאלה 2 (q2) | ai | שאלה 2 – השאילתה אינה מחזירה את הנדרש |
-| 17 | `Q3_MISSING` | 20 | שאלה 3 (q3) | auto | שאלה 3 – לא הוגשה תשובה |
-| 18 | `Q3_ERROR` | 5 | שאלה 3 (q3) | auto | שאלה 3 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
-| 19 | `Q3_FORBIDDEN` | 5 | שאלה 3 (q3) | auto | שאלה 3 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
-| 20 | `Q3_COLUMNS` | 3 | שאלה 3 (q3) | ai | שאלה 3 – עמודות חסרות או שגויות בפלט |
-| 21 | `Q3_DUPLICATES` | 3 | שאלה 3 (q3) | ai | שאלה 3 – שורות כפולות בתוצאה |
-| 22 | `Q3_CONDITION` | 5 | שאלה 3 (q3) | ai | שאלה 3 – תנאי סינון שגוי או חסר |
-| 23 | `Q3_JOIN` | 5 | שאלה 3 (q3) | ai | שאלה 3 – צירוף שגוי או חסר בין הטבלאות |
-| 24 | `Q3_LOGIC` | 10 | שאלה 3 (q3) | ai | שאלה 3 – השאילתה אינה מחזירה את הנדרש |
-| 25 | `Q4_MISSING` | 20 | שאלה 4 (q4) | auto | שאלה 4 – לא הוגשה תשובה |
-| 26 | `Q4_ERROR` | 5 | שאלה 4 (q4) | auto | שאלה 4 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
-| 27 | `Q4_FORBIDDEN` | 5 | שאלה 4 (q4) | auto | שאלה 4 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
-| 28 | `Q4_COLUMNS` | 3 | שאלה 4 (q4) | ai | שאלה 4 – עמודות חסרות או שגויות בפלט |
-| 29 | `Q4_DUPLICATES` | 3 | שאלה 4 (q4) | ai | שאלה 4 – שורות כפולות בתוצאה |
-| 30 | `Q4_CONDITION` | 5 | שאלה 4 (q4) | ai | שאלה 4 – תנאי סינון שגוי או חסר |
-| 31 | `Q4_JOIN` | 5 | שאלה 4 (q4) | ai | שאלה 4 – צירוף שגוי או חסר בין הטבלאות |
-| 32 | `Q4_LOGIC` | 10 | שאלה 4 (q4) | ai | שאלה 4 – השאילתה אינה מחזירה את הנדרש |
-| 33 | `Q5_MISSING` | 20 | שאלה 5 (q5) | auto | שאלה 5 – לא הוגשה תשובה |
-| 34 | `Q5_ERROR` | 5 | שאלה 5 (q5) | auto | שאלה 5 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
-| 35 | `Q5_FORBIDDEN` | 5 | שאלה 5 (q5) | auto | שאלה 5 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
-| 36 | `Q5_COLUMNS` | 3 | שאלה 5 (q5) | ai | שאלה 5 – עמודות חסרות או שגויות בפלט |
-| 37 | `Q5_DUPLICATES` | 3 | שאלה 5 (q5) | ai | שאלה 5 – שורות כפולות בתוצאה |
-| 38 | `Q5_CONDITION` | 5 | שאלה 5 (q5) | ai | שאלה 5 – תנאי סינון שגוי או חסר |
-| 39 | `Q5_JOIN` | 5 | שאלה 5 (q5) | ai | שאלה 5 – צירוף שגוי או חסר בין הטבלאות |
-| 40 | `Q5_LOGIC` | 10 | שאלה 5 (q5) | ai | שאלה 5 – השאילתה אינה מחזירה את הנדרש |
-| 41 | `Q5_NO_OUTER_JOIN` | 10 | שאלה 5 (q5) | auto | שאלה 5 – לא נעשה שימוש בצירוף חיצוני (OUTER JOIN) כנדרש |
+| 1 | `Q1_MISSING` | 1 per part, max 3 | שאלה 1 (q1) | auto | שאלה 1 – לא הוגשה תשובה |
+| 2 | `Q1_ERROR` | 1 per part, max 3 | שאלה 1 (q1) | auto | שאלה 1 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
+| 3 | `Q1_FORBIDDEN` | 1 per part, max 3 | שאלה 1 (q1) | auto | שאלה 1 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
+| 4 | `Q1_COLUMNS` | 1 per part, max 3 | שאלה 1 (q1) | ai | שאלה 1 – עמודות חסרות או שגויות בפלט |
+| 5 | `Q1_DUPLICATES` | 1 per part, max 3 | שאלה 1 (q1) | ai | שאלה 1 – שורות כפולות בתוצאה |
+| 6 | `Q1_CONDITION` | 1 per part, max 3 | שאלה 1 (q1) | ai | שאלה 1 – תנאי סינון שגוי או חסר |
+| 7 | `Q1_JOIN` | 1 per part, max 3 | שאלה 1 (q1) | ai | שאלה 1 – צירוף שגוי או חסר בין הטבלאות |
+| 8 | `Q1_LOGIC` | 1 per part, max 3 | שאלה 1 (q1) | ai | שאלה 1 – השאילתה אינה מחזירה את הנדרש |
+| 9 | `Q2_MISSING` | 1 | שאלה 2 (q2) | auto | שאלה 2 – לא הוגשה תשובה |
+| 10 | `Q2_ERROR` | 1 | שאלה 2 (q2) | auto | שאלה 2 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
+| 11 | `Q2_FORBIDDEN` | 1 | שאלה 2 (q2) | auto | שאלה 2 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
+| 12 | `Q2_COLUMNS` | 1 | שאלה 2 (q2) | ai | שאלה 2 – עמודות חסרות או שגויות בפלט |
+| 13 | `Q2_DUPLICATES` | 1 | שאלה 2 (q2) | ai | שאלה 2 – שורות כפולות בתוצאה |
+| 14 | `Q2_CONDITION` | 1 | שאלה 2 (q2) | ai | שאלה 2 – תנאי סינון שגוי או חסר |
+| 15 | `Q2_JOIN` | 1 | שאלה 2 (q2) | ai | שאלה 2 – צירוף שגוי או חסר בין הטבלאות |
+| 16 | `Q2_LOGIC` | 1 | שאלה 2 (q2) | ai | שאלה 2 – השאילתה אינה מחזירה את הנדרש |
+| 17 | `Q3_MISSING` | 1 | שאלה 3 (q3) | auto | שאלה 3 – לא הוגשה תשובה |
+| 18 | `Q3_ERROR` | 1 | שאלה 3 (q3) | auto | שאלה 3 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
+| 19 | `Q3_FORBIDDEN` | 1 | שאלה 3 (q3) | auto | שאלה 3 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
+| 20 | `Q3_COLUMNS` | 1 | שאלה 3 (q3) | ai | שאלה 3 – עמודות חסרות או שגויות בפלט |
+| 21 | `Q3_DUPLICATES` | 1 | שאלה 3 (q3) | ai | שאלה 3 – שורות כפולות בתוצאה |
+| 22 | `Q3_CONDITION` | 1 | שאלה 3 (q3) | ai | שאלה 3 – תנאי סינון שגוי או חסר |
+| 23 | `Q3_JOIN` | 1 | שאלה 3 (q3) | ai | שאלה 3 – צירוף שגוי או חסר בין הטבלאות |
+| 24 | `Q3_LOGIC` | 1 | שאלה 3 (q3) | ai | שאלה 3 – השאילתה אינה מחזירה את הנדרש |
+| 25 | `Q4_MISSING` | 1 | שאלה 4 (q4) | auto | שאלה 4 – לא הוגשה תשובה |
+| 26 | `Q4_ERROR` | 1 | שאלה 4 (q4) | auto | שאלה 4 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
+| 27 | `Q4_FORBIDDEN` | 1 | שאלה 4 (q4) | auto | שאלה 4 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
+| 28 | `Q4_COLUMNS` | 1 | שאלה 4 (q4) | ai | שאלה 4 – עמודות חסרות או שגויות בפלט |
+| 29 | `Q4_DUPLICATES` | 1 | שאלה 4 (q4) | ai | שאלה 4 – שורות כפולות בתוצאה |
+| 30 | `Q4_CONDITION` | 1 | שאלה 4 (q4) | ai | שאלה 4 – תנאי סינון שגוי או חסר |
+| 31 | `Q4_JOIN` | 1 | שאלה 4 (q4) | ai | שאלה 4 – צירוף שגוי או חסר בין הטבלאות |
+| 32 | `Q4_LOGIC` | 1 | שאלה 4 (q4) | ai | שאלה 4 – השאילתה אינה מחזירה את הנדרש |
+| 33 | `Q5_MISSING` | 1 | שאלה 5 (q5) | auto | שאלה 5 – לא הוגשה תשובה |
+| 34 | `Q5_ERROR` | 1 | שאלה 5 (q5) | auto | שאלה 5 – השאילתה אינה רצה ב-SQL Server (שגיאה בשאילתה) |
+| 35 | `Q5_FORBIDDEN` | 1 | שאלה 5 (q5) | auto | שאלה 5 – שימוש בתצפית (view) או בטבלה זמנית, בניגוד להנחיות |
+| 36 | `Q5_COLUMNS` | 1 | שאלה 5 (q5) | ai | שאלה 5 – עמודות חסרות או שגויות בפלט |
+| 37 | `Q5_DUPLICATES` | 1 | שאלה 5 (q5) | ai | שאלה 5 – שורות כפולות בתוצאה |
+| 38 | `Q5_CONDITION` | 1 | שאלה 5 (q5) | ai | שאלה 5 – תנאי סינון שגוי או חסר |
+| 39 | `Q5_JOIN` | 1 | שאלה 5 (q5) | ai | שאלה 5 – צירוף שגוי או חסר בין הטבלאות |
+| 40 | `Q5_LOGIC` | 1 | שאלה 5 (q5) | ai | שאלה 5 – השאילתה אינה מחזירה את הנדרש |
+| 41 | `Q5_NO_OUTER_JOIN` | 1 | שאלה 5 (q5) | auto | שאלה 5 – לא נעשה שימוש בצירוף חיצוני (OUTER JOIN) כנדרש |
 | 42 | `OTHER_DIALECT` | 0 | – | auto | נכתב בתחביר של מערכת אחרת – התקבל ללא הורדת נקודות |
 | 43 | `OCR_SOURCE` | 0 | – | auto | השאילתות הוגשו כתמונה – נבדקו ידנית |
 
-**For you to decide:** every number in the points column. They are a proposal. In particular:
-- `Q1_MISSING` is 7 per part (20 ÷ 3, rounded up), so three missing parts cost the question's 20.
-- `Q5_NO_OUTER_JOIN` is 10: half the question, for the right rows in a way the question rules out.
-- `LOGIC` (10) is for an answer that misses the question as a whole; the narrower kinds are for one wrong part of a
-  query that is otherwise right.
+**Decided (Dec 17):** every deduction is 1 point, a missing answer and `Q5_NO_OUTER_JOIN` included; question 1
+counts 1 per part.
 
 ## 5. The fact sheet (`exercises/ex2/reference/facts.json`)
 
@@ -193,7 +192,8 @@ the submissions whose run changed.
   - One Q4 lacks the speed difference: `Q4_COLUMNS`.
 - **Automatic comments.** `Q5_NO_OUTER_JOIN` once (Q5 with EXCEPT). `OCR_SOURCE` once (Q2–Q4 are screenshots). No
   ERROR, MISSING or FORBIDDEN.
-- **A judgment call.** One group checks the half year as `DATEDIFF(DAY, …) <= 180`. Its rows match (the test data has
+- **A judgment call** (decided on Dec 17, §7: 180 days is accepted). One group checks the half year as
+  `DATEDIFF(DAY, …) <= 180`. Its rows match (the test data has
   no assignment 5–8 months old), and the AI suggests `Q3_CONDITION` while calling it marginal (2–3 days).
 - **Renames.** Several groups wrote `fleetNo` for the vehicle's `fleeNo` and `productionDate` for `producationDate`
   (Ex1's typos); they ran renamed and match. Each rename is listed next to the query.
@@ -209,17 +209,84 @@ the submissions whose run changed.
   הנדסת מחשבים. Filter the grades tab by the tags to find them.
 - **Members.** Without the worksheets, every name is a review reason ("לא זוהה ברשימת המודל"), so every group needs
   manual review, and a group whose PDF names are in English also lists the uploader's Hebrew folder name: three names
-  for two students. Both go away once the worksheets are in.
+  for two students. (Dec 17: the worksheets matched the Hebrew names, but a name written only in English still matches
+  no one: §7.)
 
-## 7. Before you grade: checklist
+## 7. What the final run showed (December 17, 33 submissions, after the deadline)
 
-1. **Moodle worksheets.** Ex2's are not in yet (the assignment is due Dec 16, 23:59). Until they are:
-   - members are matched by the names in the PDFs only, and each group gets a review reason;
-   - lateness is not checked.
+`npm run fetch -- ex2` ran on Dec 17, 11 minutes after the deadline, and brought both courses' submissions and
+worksheets: 33 submissions (23 from מדעי המחשב, 10 from הנדסת מחשבים). 14 are new since §6: 11 that came in after
+the Dec 15 evening fetch, and 3 that that fetch brought but no run graded. None is late. Every submission answers every
+question: 231 answers, none missing. The run for the new submissions took 6½ minutes (29 AI calls). The run after
+the changes below took as long: it reviewed everyone again (33 calls).
 
-   After the deadline, run `npm run fetch -- ex2` (both courses' submissions and worksheets), then
-   `npm run grade -- ex2` again. AI answers are cached by input, so only new or changed submissions cost calls.
-   Until that grade run, every partner named in a PDF stays unmatched, and the publisher holds every group.
+- **Results.** 222 answers return the staff's rows. 2 fail and 7 differ:
+  - 344680's Q2 and Q3 fail on `FleetName` and `Age` (§6), classified as "a name not in the reference schema".
+  - Columns missing, so the AI suggests `COLUMNS`: Q4 and Q5 of 339399, Q2 of 344689, Q3 of 344705, Q4 of 344709.
+  - 339403's Q3 has no `tripNo IS NULL`: `Q3_CONDITION`.
+  - 344689's Q5 tests `associationDate IS NULL` after the outer join: `Q5_CONDITION` (the new test row, item 2
+    below).
+- **Automatic comments.**
+  - `Q5_NO_OUTER_JOIN` once, `OCR_SOURCE` once.
+  - GROUP_SIZE on four groups: three students alone and one group of three.
+  - No ERROR, MISSING or FORBIDDEN.
+- **AI suggestions.** 8, on 5 submissions; the other 28 have none.
+- **Renames.** As in §6, plus two find-and-replace slips in the students' text, renamed by the AI's name map at no
+  cost: `licenseNumberlicensePlate` in every query of 344702, and `tblSectionInRoadtblSectionOfRoad` in 344706. These
+  names would fail on the students' own databases too. The grades tab lists them; whether they cost anything is
+  yours.
+- **Copies not found in the PDF text.** 8 of 231. Each gets a review reason and no automatic deduction, and all 8
+  return the staff's rows:
+  - three OCR answers (344693);
+  - a word that pdftotext split ("manufa cturerName");
+  - a `;` in the middle of a line;
+  - a `(` that a right-to-left paragraph moved and mirrored (`) AND EXISTS` for `AND EXISTS (`), twice in 344706;
+  - the AI's one real change, which the check caught: `fleetNo` for the student's `fleeNo` (344682 Q2).
+- **Members.** The worksheets matched every Hebrew name of a student they list. Four groups have a member that can't be placed,
+  so the publisher holds them until you set their members in the members editor (Moodle tab):
+  - 344683, 344693 and 344695 write the names only in English. In 344695 it is the uploader's own name (a solo
+    submission). The worksheets have no ID numbers or emails, so an English name can't be matched safely.
+  - One group of three (344690) names a student who is in neither worksheet.
+
+  Four more names match only in part (Moodle adds a middle name). Each gets a review reason; their groups are not
+  held.
+
+**For you to decide** (changed after the Dec 17 run unless marked; strike what you disagree with):
+
+1. **The half year as 180 days is accepted.**
+   - What changed: `ai/review.md`, `ai/facts.md` and fact F27 accept 180–184 days, `6 * 30` too.
+   - Why: four groups wrote it (339403, 344697, 344707, 344711). Before the change, the Dec 17 run suggested
+     `Q3_CONDITION` (−5) on two of them and only left a note on the other two. 180 days is the usual way to write half a year, and the data has
+     no assignment 5–8 months old, so the rows match.
+   - To deduct instead: put "182–183 days" back in those three places and run `npm run grade -- ex2`.
+2. **A new Q5 test row** (`data.sql`): vehicle `10000007`, assigned with no date.
+   - Why: `associationDate` may be NULL, so an answer that tests `associationDate IS NULL` after the outer join
+     returns this vehicle, and the staff's `ID IS NULL` doesn't.
+   - Effect: only 344689's Q5 changed (one row extra). The other 230 answers return the same rows as before.
+3. **The verbatim check allows for more of what a right-to-left paragraph does** (`grader/ai/verbatim.ts`).
+   - What it now accepts:
+     - a line's last `+` or `-`, an empty pair `()` (shown as `)(`), or an opening parenthesis before AND or OR, at
+       the line's start;
+     - a line's first `+` or `-` at its end;
+     - a line that is only a comparison, mirrored (`>` for `<`);
+     - a line of only `,` `;` `)` in any order.
+   - Effect: two answers verify now (344706 1ג, 344710 Q3). No statement of Ex1's extracts changes (noted in
+     `docs/signoff/ex1.md`).
+   - Still unverified: a mirrored `(` (above). SQL does start lines with `) AND`, so it can't be told apart from a
+     moved one.
+4. **Not changed: license A in 1ג (344689).**
+   - The answer ranks the licenses with a CASE of B, C and D only, so a driver with license A never counts as lower.
+     The staff's query compares the letters (A < B).
+   - The data has no driver with license A, so the run can't show the difference. The AI suggests `Q1_CONDITION` on
+     this answer (the Dec 17 run before the changes left you a note instead).
+   - Decide on the answer. If "A < B" should be tested for everyone, add a driver with license A assigned to a
+     vehicle that needs B.
+
+## 8. Before you grade: checklist
+
+1. **Moodle worksheets.** In since Dec 17 (§7). Fetch once more before you publish, in case a late submission came
+   in: `npm run fetch -- ex2`, then `npm run grade -- ex2`. AI answers are cached by input, so only new or changed
+   submissions cost calls. Set the members of the four held groups (§7) in the members editor.
 2. **Solo submissions.** The Dec 14 forum post (350011, מדעי המחשב only) says a solo submission needs Dita's
    approval. A group of one shows the tag "ביחיד" in the grades tab. When the extract found no approval in the
    submission, the tag reads "ביחיד ללא אישור" and the group gets GROUP_SIZE (0 points) and a review reason. Nothing

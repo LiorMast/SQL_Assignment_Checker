@@ -213,7 +213,7 @@
       "part": "q3",
       "kind": "condition",
       "text": "שיוכים שבוצעו בחצי השנה האחרונה מיום הרצת השאילתה: DATEDIFF(month, tblAssociateTo.associationDate, GETDATE()) <= 6",
-      "alternatives": "associationDate >= DATEADD(month, -6, GETDATE()); הפרש של 182–183 ימים (DATEDIFF(day, …) או DATEADD(day, …))",
+      "alternatives": "associationDate >= DATEADD(month, -6, GETDATE()); הפרש של 180–184 ימים, גם 6*30 (DATEDIFF(day, …) או DATEADD(day, …))",
       "comment": "Q3_CONDITION"
     },
     {

@@ -147,6 +147,58 @@ test('punctuation at a line\'s start still counts: one added, dropped or moved t
   expect(unverified(QUERY, RTL_PAGE.replace(',SELECT', 'SELECT'))).toEqual([0]);
 });
 
+/** A query as the student wrote it (synthetic), with an operator, an empty pair and a parenthesis at line edges. */
+const EDGES = [
+  'SELECT D.ID, D.licenseType,',
+  'DATEDIFF(YEAR, D.dateOfbirth, GETDATE()) -',
+  'CASE WHEN DATEADD(YEAR, 1,',
+  'D.dateOfbirth) > GETDATE()',
+  'THEN 1 ELSE 0 END AS age',
+  'FROM tblDriver D',
+  'WHERE CASE D.licenseType WHEN 1 THEN 1 END',
+  '<',
+  'CASE D.licenseType WHEN 2 THEN 2 END',
+  'AND NOT EXISTS (',
+  'SELECT 1 FROM tblTrip T WHERE T.ID = D.ID',
+  ');',
+].join('\n');
+/** The same from a right-to-left paragraph, as pdftotext gave it in two Ex2 submissions: a line's last operator or
+ *  parentheses at its start, a lone comparison mirrored, a lone ");" turned around. */
+const EDGES_PAGE = [
+  ',SELECT D.ID, D.licenseType',
+  '- DATEDIFF(YEAR, D.dateOfbirth, GETDATE())',
+  ',CASE WHEN DATEADD(YEAR, 1',
+  ')(D.dateOfbirth) > GETDATE',
+  'THEN 1 ELSE 0 END AS age',
+  'FROM tblDriver D',
+  'WHERE CASE D.licenseType WHEN 1 THEN 1 END',
+  '>',
+  'CASE D.licenseType WHEN 2 THEN 2 END',
+  '( AND NOT EXISTS',
+  'SELECT 1 FROM tblTrip T WHERE T.ID = D.ID',
+  ';)',
+].join('\n');
+
+test("a line's last operator or parentheses that a right-to-left paragraph moved, and a lone comparison it mirrored, verify", () => {
+  expect(unverified(EDGES, EDGES_PAGE)).toEqual([]);
+  // A line's first operator at its end ("CASE -" for "- CASE").
+  expect(unverified('SELECT a\n- CASE WHEN b = 1 THEN 1 END\nFROM t;', 'SELECT a\nCASE WHEN b = 1 THEN 1 END -\nFROM t;')).toEqual([]);
+});
+
+test('an operator or a parenthesis at a line\'s edge still counts: one dropped or changed is caught', () => {
+  expect(unverified(EDGES.replace(') -', ')'), EDGES_PAGE)).toEqual([0]);
+  expect(unverified(EDGES.replace(') -', ') +'), EDGES_PAGE)).toEqual([0]);
+  expect(unverified(EDGES.replace('GETDATE()\nTHEN', 'GETDATE\nTHEN'), EDGES_PAGE)).toEqual([0]);
+  expect(unverified(EDGES.replace('EXISTS (', 'EXISTS'), EDGES_PAGE)).toEqual([0]);
+  // A comparison with more on its line keeps its direction.
+  expect(unverified('SELECT a FROM t WHERE a < b;', 'SELECT a FROM t WHERE a > b;')).toEqual([0]);
+});
+
+test('a long line the page wraps verifies when the copy has it whole, also where the page goes on with a comparison or a parenthesis', () => {
+  const line = 'CREATE TABLE tblSensor (installDate DATE, makeDate DATE, CHECK (installDate IS NULL OR installDate >= makeDate), CHECK (year(makeDate) >= 1900));';
+  expect(unverified(line, line.replace('installDate >=', 'installDate\n>=').replace('CHECK (year', 'CHECK\n(year'))).toEqual([]);
+});
+
 test('a leading comma written by the student verifies, on its own line as on the page', () => {
   const leading = 'SELECT a\n,b\n, c\nFROM t;';
   expect(unverified(leading, leading)).toEqual([]);

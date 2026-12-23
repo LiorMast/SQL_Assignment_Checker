@@ -25,7 +25,9 @@ insert into tblVehicle (licensePlate, manufactureYear, airPressure, noOfSeats, l
 -- q2: in, assigned to two drivers; q1c: needs D, both its drivers have less.
 ('10000005', 2018, 32, 6, 'D', 2, 2),
 -- q5: never assigned, in fleet 1.
-('10000006', 2020, 32, 4, 'A', 1, 1)
+('10000006', 2020, 32, 4, 'A', 1, 1),
+-- q5: assigned, with no date (out; IS NULL on associationDate, which may be NULL, returns it); q2: out (2021, 4 seats).
+('10000007', 2021, 32, 4, 'B', 1, 1)
 
 insert into tblDriver (ID, drivingLicense, firstName, lastName, licenseType, dateOfbirth) values
 ('000000001', 1001, 'Dana', 'Levi', 'B', '1990-01-01'),
@@ -47,7 +49,10 @@ insert into tblAssociateTo (licensePlate, ID, associationDate) values
 -- q3: a year old, no trip (out); q1c: B on a vehicle that needs D (in).
 ('10000005', '000000001', cast(dateadd(year, -1, getdate()) as date)),
 -- q3: four months old, no trip (in); q1c: C on a vehicle that needs D (in).
-('10000005', '000000002', cast(dateadd(month, -4, getdate()) as date))
+('10000005', '000000002', cast(dateadd(month, -4, getdate()) as date)),
+-- q5: an assignment with no date (its vehicle is out); q3: no date, so not in the last half year (out); q1c: same
+-- license type (out).
+('10000007', '000000001', null)
 
 -- Trips 1–3 (tripNo is IDENTITY).
 insert into tblTrip (startDate, EndDate, NoOfKM, avgSpeed, licensePlate, ID) values ('2025-01-10 08:00', '2025-01-10 10:00', 120, 60, '10000001', '000000002')

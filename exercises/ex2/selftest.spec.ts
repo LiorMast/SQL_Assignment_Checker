@@ -36,7 +36,7 @@ test('the reference queries answer the questions, and the comments table has eve
   expect([C.OCR_SOURCE.points, C.OTHER_DIALECT.points]).toEqual([0, 0]);
   expect(exercises.ex2.sectionParts).toEqual({ q1: ['q1a', 'q1b', 'q1c'], q2: ['q2'], q3: ['q3'], q4: ['q4'], q5: ['q5'] });
   // Q1's parts cost at most the question.
-  expect(C.Q1_MISSING).toMatchObject({ points: 7, perUnit: true, max: 20 });
+  expect(C.Q1_MISSING).toMatchObject({ points: 1, perUnit: true, max: 3 });
 });
 
 test("every reference query and variant runs on the data and returns the rows data.sql's comments promise", async () => {
@@ -92,6 +92,12 @@ test("the students' real mistakes differ from the reference", async () => {
       'select VF.fleetNo, VF.district, V.licensePlate, V.manufactureYear, V.licenseType from tblVehicleFleet VF left join tblVehicle V on VF.fleetNo = V.fleeNo left join tblAssociateTo A on V.licensePlate = A.licensePlate where A.ID is null',
       { extraCount: 1 },
     ],
+    // q5: IS NULL on associationDate, which an assignment may lack: its vehicle is returned too.
+    [
+      'q5',
+      'select VF.fleetNo, VF.district, V.licensePlate, V.manufactureYear, V.licenseType from tblVehicleFleet VF join tblVehicle V on VF.fleetNo = V.fleeNo left join tblAssociateTo A on V.licensePlate = A.licensePlate where A.associationDate is null',
+      { extraCount: 1 },
+    ],
   ];
   const runs = await run('mistakes', cases.map(([key, sql]) => [key, sql]));
   expect(failures(runs)).toEqual([]);
@@ -118,6 +124,11 @@ test('valid alternatives match, also with the names of the student\'s own schema
       'q3',
       'select D.ID, D.firstName, D.lastName, D.licenseType, datediff(year, D.dateOfbirth, getdate()) age, V.licensePlate, V.manufactureYear, A.associationDate from tblAssociateTo A join tblVehicle V on A.licensePlate = V.licensePlate join tblDriver D on A.ID = D.ID where datediff(day, A.associationDate, getdate()) <= 182 and not exists (select * from tblTrip T where T.licensePlate = A.licensePlate and T.ID = A.ID)',
     ],
+    // The half year as 6 * 30 days (accepted, docs/signoff/ex2.md): the data has no assignment 5–8 months old.
+    [
+      'q3',
+      "select D.ID, D.firstName + ' ' + D.lastName, D.licenseType, datediff(year, D.dateOfbirth, getdate()), V.licensePlate, V.manufactureYear, A.associationDate from tblAssociateTo A join tblVehicle V on A.licensePlate = V.licensePlate join tblDriver D on A.ID = D.ID left join tblTrip T on T.licensePlate = A.licensePlate and T.ID = A.ID where datediff(day, A.associationDate, getdate()) <= 6 * 30 and T.tripNo is null",
+    ],
     [
       'q4',
       'select S2.speedLimit - S1.speedLimit as diff, R.roadNo, R.roadName, R.roadType, S1.sectionNo as prevNo, S1.speedLimit as prevSpeed, S2.sectionNo as nextNo, S2.speedLimit as nextSpeed from tblRoad R join tblSectionOfRoad S1 on R.roadNo = S1.roadNo join tblSectionOfRoad S2 on S2.roadNo = S1.roadNo where S1.sectionNo = S2.sectionNo - 1 and S2.speedLimit >= 1.5 * S1.speedLimit',
@@ -132,8 +143,8 @@ test('valid alternatives match, also with the names of the student\'s own schema
   runs.forEach((r, i) => expect(r.match, `answer ${i} (${r.key}): ${JSON.stringify(r.diff)}`).toBe(true));
   // The two name columns are the accepted variant.
   expect(runs[5].variant).toBe(1);
-  expect(runs[8].renames).toEqual([{ from: 'fleetNo', to: 'fleeNo', table: 'tblVehicle', by: 'match' }]);
-  expect(runs[9].renames).toEqual([{ from: 'productionDate', to: 'producationDate', table: 'tblSensor', by: 'match' }]);
+  expect(runs[9].renames).toEqual([{ from: 'fleetNo', to: 'fleeNo', table: 'tblVehicle', by: 'match' }]);
+  expect(runs[10].renames).toEqual([{ from: 'productionDate', to: 'producationDate', table: 'tblSensor', by: 'match' }]);
 });
 
 const FAKE_CLAUDE = path.join(ROOT, 'grader', 'ai', 'fake-claude.ts');
@@ -229,7 +240,7 @@ test.describe('Ex2 through the pipeline (fake claude) and the grading run', () =
   });
 
   test('the automatic comments of the mixed submission, and the AI suggestion pending', () => {
-    expect(flags(MIXED)).toEqual(['Q1_FORBIDDEN:5', 'Q1_MISSING:7', 'Q3_ERROR:5', 'Q5_NO_OUTER_JOIN:10']);
+    expect(flags(MIXED)).toEqual(['Q1_FORBIDDEN:1', 'Q1_MISSING:1', 'Q3_ERROR:1', 'Q5_NO_OUTER_JOIN:1']);
     expect(results.get(MIXED)!.flags.find((f) => f.key === 'Q3_ERROR')?.detail).toBe('שגיאת כתיב במילה SELECT');
     expect((results.get(MIXED)!.suggestions ?? []).map((s) => s.key)).toEqual(['Q2_DUPLICATES']);
   });

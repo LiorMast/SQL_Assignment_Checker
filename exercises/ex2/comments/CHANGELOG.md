@@ -6,4 +6,4 @@ Once grading has started, a version is frozen: append new comments in a new vers
 
 ## v1 (draft)
 
-First table: 43 comments in five sections (questions 1–5, 20 points each). Eight kinds per question (`grader/queries/comments.ts`): `MISSING`, `ERROR`, `FORBIDDEN` (automatic) and `COLUMNS`, `DUPLICATES`, `CONDITION`, `JOIN`, `LOGIC` (AI suggestions); question 1's are counted per part (א/ב/ג), up to its 20 points. Then `Q5_NO_OUTER_JOIN` (automatic) and the 0-point notes `OTHER_DIALECT` and `OCR_SOURCE`. Not frozen until the grader signs it off (`docs/signoff/ex2.md`).
+First table: 43 comments in five sections (questions 1–5, 20 points each). Eight kinds per question (`grader/queries/comments.ts`): `MISSING`, `ERROR`, `FORBIDDEN` (automatic) and `COLUMNS`, `DUPLICATES`, `CONDITION`, `JOIN`, `LOGIC` (AI suggestions); question 1's are counted per part (א/ב/ג), up to its 20 points. Then `Q5_NO_OUTER_JOIN` (automatic) and the 0-point notes `OTHER_DIALECT` and `OCR_SOURCE`. Every deduction is 1 point (question 1: per part, at most 3); the notes are 0. Not frozen until the grader signs it off (`docs/signoff/ex2.md`).

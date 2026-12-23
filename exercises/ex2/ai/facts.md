@@ -34,7 +34,7 @@ A fact is one thing a correct answer holds, small enough to check on its own and
 - Column names, aliases and order; extra columns.
 - The full name in one column or in two (first and last name).
 - "No trip for the assignment" by `NOT EXISTS`, `NOT IN`, `LEFT JOIN … IS NULL` or `EXCEPT`, as long as the trip is matched on both the vehicle and the driver.
-- The last half year by `DATEDIFF(month, …) <= 6`, `DATEADD(month, -6, GETDATE())`, or 182–183 days.
+- The last half year by `DATEDIFF(month, …) <= 6`, `DATEADD(month, -6, GETDATE())`, or 180–184 days (`6 * 30` too).
 - The age by `DATEDIFF(year, …)` or the exact age.
 - `JOIN … ON` or tables listed in `FROM` with the join conditions in `WHERE`.
 - Question 1ב: "תאריך הייצור" may be the sensor's production date or the vehicle's year of manufacture.
