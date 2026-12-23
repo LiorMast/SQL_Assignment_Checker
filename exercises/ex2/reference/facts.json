@@ -101,7 +101,7 @@
       "part": "q1",
       "kind": "condition",
       "text": "ג: לנהג סוג רישיון נמוך מזה של הרכב: tblDriver.licenseType < tblVehicle.licenseType",
-      "alternatives": "tblVehicle.licenseType > tblDriver.licenseType",
+      "alternatives": "tblVehicle.licenseType > tblDriver.licenseType; דירוג מפורש A < B < C < D (CASE או רשימת זוגות), כל עוד כל ארבעת הסוגים מדורגים",
       "comment": "Q1_CONDITION"
     },
     {
@@ -173,7 +173,7 @@
       "part": "q3",
       "kind": "columns",
       "text": "הפלט מחזיר את ת\"ז הנהג (tblDriver.ID), שמו המלא (firstName ו-lastName), סוג הרישיון של הנהג (tblDriver.licenseType), גיל הנהג (מחושב מ-dateOfbirth), מספר רישוי הרכב (licensePlate), שנת ייצור הרכב (tblVehicle.manufactureYear) ותאריך השיוך (tblAssociateTo.associationDate)",
-      "alternatives": "השם המלא בעמודה אחת (firstName + ' ' + lastName) או בשתי עמודות; הגיל ב-DATEDIFF(year, dateOfbirth, GETDATE()) או כגיל מדויק; שמות, כינויים וסדר עמודות שונים; עמודות נוספות",
+      "alternatives": "השם המלא בעמודה אחת (firstName + ' ' + lastName) או בשתי עמודות; הגיל ב-DATEDIFF(year, dateOfbirth, GETDATE()), כגיל מדויק, או כמספר הימים חלקי 365 (או 365.25); שמות, כינויים וסדר עמודות שונים; עמודות נוספות",
       "comment": "Q3_COLUMNS"
     },
     {

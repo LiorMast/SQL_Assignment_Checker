@@ -1,8 +1,9 @@
 -- Exercise 2: the test data every answer and every reference query (queries.sql) runs on, after Exercise 1's schema.
 -- Each row names the edge case it is for. Dates that the questions measure from today are relative to GETDATE(),
 -- and the data stays clear of where valid readings of the brief disagree: assignments are 1–4 months or a year and
--- more old (never 5–8 months: "the last half year" by DATEDIFF(month) or DATEADD), birthdays are on January 1st (age by
--- DATEDIFF(year) or the exact age agree), every vehicle has a manufacturer, no speed limit is 0 (a ratio of speeds
+-- more old (never 5–8 months: "the last half year" by DATEDIFF(month) or DATEADD), every driver's birthday is today and
+-- the ages are multiples of 4 (age by DATEDIFF(year), the exact age and days / 365 or 365.25 agree on any date),
+-- every vehicle has a manufacturer, no speed limit is 0 (a ratio of speeds
 -- would divide by zero), and no section number is 0 (sectionNo is tinyint: S2.sectionNo - 1 = S1.sectionNo would
 -- overflow below 0).
 
@@ -30,10 +31,11 @@ insert into tblVehicle (licensePlate, manufactureYear, airPressure, noOfSeats, l
 ('10000007', 2021, 32, 4, 'B', 1, 1)
 
 insert into tblDriver (ID, drivingLicense, firstName, lastName, licenseType, dateOfbirth) values
-('000000001', 1001, 'Dana', 'Levi', 'B', '1990-01-01'),
-('000000002', 1002, 'Avi', 'Cohen', 'C', '1985-01-01'),
-('000000003', 1003, 'Noa', 'Mizrahi', 'B', '2000-01-01'),
-('000000004', 1004, 'Yossi', 'Peretz', 'D', '1975-01-01')
+('000000001', 1001, 'Dana', 'Levi', 'B', dateadd(year, -36, cast(getdate() as date))),
+('000000002', 1002, 'Avi', 'Cohen', 'C', dateadd(year, -40, cast(getdate() as date))),
+('000000003', 1003, 'Noa', 'Mizrahi', 'B', dateadd(year, -28, cast(getdate() as date))),
+('000000004', 1004, 'Yossi', 'Peretz', 'D', dateadd(year, -52, cast(getdate() as date))),
+('000000005', 1005, 'Gil', 'Katz', 'A', dateadd(year, -44, cast(getdate() as date)))
 
 insert into tblAssociateTo (licensePlate, ID, associationDate) values
 -- q3: a month old, no trip of its own, but its vehicle has a trip by another driver (joining the trip on the plate
@@ -52,13 +54,21 @@ insert into tblAssociateTo (licensePlate, ID, associationDate) values
 ('10000005', '000000002', cast(dateadd(month, -4, getdate()) as date)),
 -- q5: an assignment with no date (its vehicle is out); q3: no date, so not in the last half year (out); q1c: same
 -- license type (out).
-('10000007', '000000001', null)
+('10000007', '000000001', null),
+-- q1c: A on a vehicle that needs B (in; a ranking of B, C and D alone loses it); q3: a year old (out).
+('10000002', '000000005', cast(dateadd(year, -1, getdate()) as date)),
+-- q3: ten months old, no trip (out; in with the last year); q1c: the driver's license is higher (out).
+('10000002', '000000004', cast(dateadd(month, -10, getdate()) as date)),
+-- q3: a month old, its only trip still under way (out; IS NULL on the trip's EndDate returns it); q1c: higher (out).
+('10000003', '000000004', cast(dateadd(month, -1, getdate()) as date))
 
--- Trips 1–3 (tripNo is IDENTITY).
+-- Trips 1–4 (tripNo is IDENTITY).
 insert into tblTrip (startDate, EndDate, NoOfKM, avgSpeed, licensePlate, ID) values ('2025-01-10 08:00', '2025-01-10 10:00', 120, 60, '10000001', '000000002')
 insert into tblTrip (startDate, EndDate, NoOfKM, avgSpeed, licensePlate, ID) values (dateadd(day, -20, getdate()), dateadd(hour, 2, dateadd(day, -20, getdate())), 80, 40, '10000002', '000000003')
 -- Still under way (no EndDate).
 insert into tblTrip (startDate, EndDate, NoOfKM, avgSpeed, licensePlate, ID) values ('2025-06-01 08:00', null, 10, 30, '10000001', '000000002')
+-- q3: under way too, by the driver assigned to 10000003 a month ago.
+insert into tblTrip (startDate, EndDate, NoOfKM, avgSpeed, licensePlate, ID) values (dateadd(day, -3, getdate()), null, 5, 30, '10000003', '000000004')
 
 insert into tblRoad (roadNo, roadName, roadType) values (1, 'Ayalon', 'C'), (2, 'Herzl', 'L'), (3, 'Begin', 'M'), (4, 'Hanasi', 'D')
 
@@ -84,7 +94,10 @@ insert into tblEvent (eventNo, eventDateTime, longtitude, latitude, eventType, s
 -- q1a: before trip 3, which is still under way, started (in).
 (4, '2025-05-31 08:00', 34.8, 32.1, 'B', 4, 3, 1, 1),
 -- q1a: after trip 3 started; it has no end yet (out).
-(5, '2025-06-02 08:00', 34.8, 32.1, 'A', 2, 3, 1, 1)
+(5, '2025-06-02 08:00', 34.8, 32.1, 'A', 2, 3, 1, 1),
+-- q1a: exactly when trip 1 started, and exactly when it ended (out; in with <= and >=).
+(6, '2025-01-10 08:00', 34.8, 32.1, 'A', 2, 1, 1, 1),
+(7, '2025-01-10 10:00', 34.8, 32.1, 'A', 2, 1, 1, 1)
 
 insert into tblSensor (sensorNo, producationDate, licensePlate, installationDate) values
 -- q1b: installed in 2014 in a vehicle made in 2015 (in).

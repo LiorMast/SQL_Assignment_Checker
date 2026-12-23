@@ -8,7 +8,10 @@
 // - a line's last , ; or ) may sit at its start, right before a letter: where pdftotext puts it when the code is in a
 //   right-to-left paragraph; so may its last + or -, an empty pair "()" (as ")(") and an opening parenthesis before
 //   AND or OR, and a line's first + or - may sit at its end;
-// - a line that is only a comparison may be mirrored ("<" as ">"), and one that is only , ; ) in any order;
+// - a line that is only a comparison may be mirrored ("<" as ">"), one that is only , ; ) in any order, and a line
+//   ");" as ";(";
+// - a line that ends with AND EXISTS or AND NOT EXISTS may start with the ) that is its last ( mirrored, unless the next
+//   line opens the parenthesis; and a ; before a line's comparison may be its last ;. SQL has neither otherwise;
 // - a zero-width space counts as a space.
 // Four more relaxations are deliberate (ratified): comments are ignored, whitespace next to punctuation is ignored,
 // [ ] count as edge quotes, and so do parentheses (bidi moves them with the run: N'גז')) comes out as N'))'זג).
@@ -53,6 +56,14 @@ const MOVED_OPERATOR = /^\s*([-+]+|\)\(|\((?=\s*(?:and|or)\b))\s*([A-Za-z].*)$/i
  *  ");"). */
 const LONE_COMPARISON = /^\s*[<>=]+\s*$/;
 const LONE_CLOSING = /^\s*[,;)]+\s*$/;
+/** A line ");" turned around and mirrored. */
+const MIRRORED_CLOSING = /^\s*;\s*\(\s*$/;
+
+/** The opening parenthesis after EXISTS, moved to the line's start and mirrored (") AND EXISTS" for "AND EXISTS ("). SQL
+ *  does start lines with ") AND", but EXISTS needs its parenthesis: it is missing here unless the next line opens it. */
+const MIRRORED_EXISTS = /^([^\S\n]*)\)\s*((?:and|or)[^\S\n]+(?:not[^\S\n]+)?exists)[^\S\n]*$(?!\s*\()/gim;
+/** A line's last ; that landed before its comparison ("OR a ; > b" for "OR a > b;"): no statement starts with one. */
+const EARLY_SEMICOLON = /;([^\S\n]*[<>=][^;\n]*)$/gm;
 
 const inOrder = (s: string) => [...s.replace(/\s+/g, '')].sort().join('');
 
@@ -61,6 +72,7 @@ const inOrder = (s: string) => [...s.replace(/\s+/g, '')].sort().join('');
 function unmoved(line: string): string {
   if (LONE_COMPARISON.test(line)) return inOrder(line.replace(/>/g, '<'));
   if (LONE_CLOSING.test(line)) return inOrder(line);
+  if (MIRRORED_CLOSING.test(line)) return inOrder(');');
   return line
     .replace(MOVED_PUNCTUATION, '$2 $1')
     .replace(MOVED_OPERATOR, (_, run: string, rest: string) => `${rest} ${[...run].reverse().join('')}`);
@@ -71,6 +83,8 @@ function unmoved(line: string): string {
  *  parentheses at its edges on the same line) as its sorted characters. */
 export function comparable(text: string): string {
   return withoutComments(text)
+    .replace(MIRRORED_EXISTS, '$1$2 (')
+    .replace(EARLY_SEMICOLON, '$1;')
     .split('\n')
     .map((line) => normalizeSql(unmoved(line)).replace(LOOSE_SPACE, ''))
     .join('\n')

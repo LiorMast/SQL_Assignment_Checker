@@ -46,28 +46,48 @@ test("every reference query and variant runs on the data and returns the rows da
   const variantOf = Object.entries(REFERENCES).flatMap(([, variants]) => variants.map((_, i) => i));
   runs.forEach((r, i) => expect(r, `${r.key} variant ${variantOf[i]}`).toMatchObject({ match: true, variant: variantOf[i] }));
   const rows = Object.fromEntries(runs.map((r) => [r.key, r.diff?.expectedRows]));
-  expect(rows).toEqual({ q1a: 3, q1b: 2, q1c: 2, q2: 2, q3: 3, q4: 2, q5: 2 });
+  expect(rows).toEqual({ q1a: 3, q1b: 2, q1c: 3, q2: 2, q3: 3, q4: 2, q5: 2 });
 });
 
 test("the students' real mistakes differ from the reference", async () => {
   const cases: [string, string, Partial<Record<'missingCount' | 'extraCount' | 'duplicates', number>>][] = [
     // q1a: only the start checked.
     ['q1a', 'select E.eventNo, E.eventDateTime, T.tripNo, T.startDate, T.EndDate from tblEvent E join tblTrip T on T.tripNo = E.tripNo where E.eventDateTime < T.startDate', { missingCount: 1 }],
+    // q1a: an event exactly when the trip started or ended counted as outside it.
+    ['q1a', 'select E.eventNo, E.eventDateTime, T.tripNo, T.startDate, T.EndDate from tblEvent E join tblTrip T on T.tripNo = E.tripNo where E.eventDateTime <= T.startDate or E.eventDateTime >= T.EndDate', { extraCount: 2 }],
     // q1b: the year the vehicle was made counted too.
     ['q1b', 'select S.sensorNo, S.producationDate, V.licensePlate, S.installationDate from tblSensor S join tblVehicle V on V.licensePlate = S.licensePlate where year(S.installationDate) <= V.manufactureYear', { extraCount: 1 }],
     // q1c: any other license type, not only a lower one.
-    ['q1c', 'select V.licensePlate, V.licenseType, D.ID, D.licenseType from tblDriver D join tblAssociateTo A on D.ID = A.ID join tblVehicle V on V.licensePlate = A.licensePlate where D.licenseType <> V.licenseType', { extraCount: 1 }],
+    ['q1c', 'select V.licensePlate, V.licenseType, D.ID, D.licenseType from tblDriver D join tblAssociateTo A on D.ID = A.ID join tblVehicle V on V.licensePlate = A.licensePlate where D.licenseType <> V.licenseType', { extraCount: 3 }],
+    // q1c: a ranking without license A never returns a driver who has it.
+    [
+      'q1c',
+      "select V.licensePlate, V.licenseType, D.ID, D.licenseType from tblDriver D join tblAssociateTo A on D.ID = A.ID join tblVehicle V on V.licensePlate = A.licensePlate where case D.licenseType when 'B' then 1 when 'C' then 2 when 'D' then 3 end < case V.licenseType when 'B' then 1 when 'C' then 2 when 'D' then 3 end",
+      { missingCount: 1 },
+    ],
     // q2: without DISTINCT, each of the two vehicles with two assignments twice.
     [
       'q2',
       'select VF.fleetNo, VF.district, V.licensePlate, V.manufactureYear, V.noOfSeats, M.manufacturerName from tblVehicleFleet VF join tblVehicle V on VF.fleetNo = V.fleeNo join tblManufacturer M on M.manufacturerNo = V.manufacturerNo join tblAssociateTo A on A.licensePlate = V.licensePlate where V.manufactureYear < 2019 and V.noOfSeats > 5',
       { duplicates: 2 },
     ],
-    // q3: the trip joined on the vehicle alone (loses one), or on the driver alone (loses two: both drivers drove other vehicles).
+    // q3: the trip joined on the vehicle alone (loses two), or on the driver alone (loses two: both drivers drove other vehicles).
     [
       'q3',
       "select D.ID, D.firstName + ' ' + D.lastName, D.licenseType, datediff(year, D.dateOfbirth, getdate()), V.licensePlate, V.manufactureYear, A.associationDate from tblDriver D join tblAssociateTo A on D.ID = A.ID join tblVehicle V on V.licensePlate = A.licensePlate left join tblTrip T on T.licensePlate = A.licensePlate where datediff(month, A.associationDate, getdate()) <= 6 and T.tripNo is null",
-      { missingCount: 1 },
+      { missingCount: 2 },
+    ],
+    // q3: IS NULL on the trip's EndDate, which a trip under way lacks: its assignment is returned too.
+    [
+      'q3',
+      "select D.ID, D.firstName + ' ' + D.lastName, D.licenseType, datediff(year, D.dateOfbirth, getdate()), V.licensePlate, V.manufactureYear, A.associationDate from tblDriver D join tblAssociateTo A on D.ID = A.ID join tblVehicle V on V.licensePlate = A.licensePlate left join tblTrip T on T.licensePlate = A.licensePlate and T.ID = A.ID where datediff(month, A.associationDate, getdate()) <= 6 and T.EndDate is null",
+      { extraCount: 1 },
+    ],
+    // q3: the last 11 months instead of the last half year.
+    [
+      'q3',
+      "select D.ID, D.firstName + ' ' + D.lastName, D.licenseType, datediff(year, D.dateOfbirth, getdate()), V.licensePlate, V.manufactureYear, A.associationDate from tblDriver D join tblAssociateTo A on D.ID = A.ID join tblVehicle V on V.licensePlate = A.licensePlate left join tblTrip T on T.licensePlate = A.licensePlate and T.ID = A.ID where datediff(month, A.associationDate, getdate()) < 12 and T.tripNo is null",
+      { extraCount: 1 },
     ],
     [
       'q3',
@@ -129,6 +149,11 @@ test('valid alternatives match, also with the names of the student\'s own schema
       'q3',
       "select D.ID, D.firstName + ' ' + D.lastName, D.licenseType, datediff(year, D.dateOfbirth, getdate()), V.licensePlate, V.manufactureYear, A.associationDate from tblAssociateTo A join tblVehicle V on A.licensePlate = V.licensePlate join tblDriver D on A.ID = D.ID left join tblTrip T on T.licensePlate = A.licensePlate and T.ID = A.ID where datediff(day, A.associationDate, getdate()) <= 6 * 30 and T.tripNo is null",
     ],
+    // The age by days or months: the drivers' birthday is today, so every way to compute it agrees on any date.
+    ...['datediff(day, D.dateOfbirth, getdate()) / 365', 'floor(datediff(day, D.dateOfbirth, getdate()) / 365.25)', 'datediff(month, D.dateOfbirth, getdate()) / 12', '(convert(int, convert(char(8), getdate(), 112)) - convert(int, convert(char(8), D.dateOfbirth, 112))) / 10000'].map((age): [string, string] => [
+      'q3',
+      `select D.ID, D.firstName + ' ' + D.lastName, D.licenseType, ${age}, V.licensePlate, V.manufactureYear, A.associationDate from tblAssociateTo A join tblVehicle V on A.licensePlate = V.licensePlate join tblDriver D on A.ID = D.ID left join tblTrip T on T.licensePlate = A.licensePlate and T.ID = A.ID where datediff(month, A.associationDate, getdate()) <= 6 and T.tripNo is null`,
+    ]),
     [
       'q4',
       'select S2.speedLimit - S1.speedLimit as diff, R.roadNo, R.roadName, R.roadType, S1.sectionNo as prevNo, S1.speedLimit as prevSpeed, S2.sectionNo as nextNo, S2.speedLimit as nextSpeed from tblRoad R join tblSectionOfRoad S1 on R.roadNo = S1.roadNo join tblSectionOfRoad S2 on S2.roadNo = S1.roadNo where S1.sectionNo = S2.sectionNo - 1 and S2.speedLimit >= 1.5 * S1.speedLimit',
@@ -143,8 +168,8 @@ test('valid alternatives match, also with the names of the student\'s own schema
   runs.forEach((r, i) => expect(r.match, `answer ${i} (${r.key}): ${JSON.stringify(r.diff)}`).toBe(true));
   // The two name columns are the accepted variant.
   expect(runs[5].variant).toBe(1);
-  expect(runs[9].renames).toEqual([{ from: 'fleetNo', to: 'fleeNo', table: 'tblVehicle', by: 'match' }]);
-  expect(runs[10].renames).toEqual([{ from: 'productionDate', to: 'producationDate', table: 'tblSensor', by: 'match' }]);
+  expect(runs[13].renames).toEqual([{ from: 'fleetNo', to: 'fleeNo', table: 'tblVehicle', by: 'match' }]);
+  expect(runs[14].renames).toEqual([{ from: 'productionDate', to: 'producationDate', table: 'tblSensor', by: 'match' }]);
 });
 
 const FAKE_CLAUDE = path.join(ROOT, 'grader', 'ai', 'fake-claude.ts');

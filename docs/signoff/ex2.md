@@ -53,20 +53,22 @@ submissions. Dates that a question measures from today are relative to `GETDATE(
 zones where two valid readings of the brief disagree:
 - Assignments are 1–4 months old, or a year and more; never 5–8 months. "The last half year" by `DATEDIFF(month)`,
   by `DATEADD` or as 180–184 days then agree.
-- Birthdays are on January 1st, so age by `DATEDIFF(year)` and the exact age agree.
+- Every driver's birthday is the day of the run, and the ages are multiples of 4, so age by `DATEDIFF(year)`, the exact
+  age and days / 365 (or 365.25) agree on any date. (Until Dec 23 the birthdays were on January 1st: §9.)
 - No speed limit is 0, so a ratio of speeds never divides by zero.
-- No driver has license A, so whether A is lower than B never matters (§7: one CASE ranks only B, C and D).
+- The one driver with license A is assigned to a vehicle that needs B (added Dec 23, §9). A driver with A alone may not
+  drive it in any reading, so the row is in the result whichever way the licenses are ranked.
 - No section number is 0. `sectionNo` is tinyint, and `S2.sectionNo - 1` would overflow below 0. One student's way
   of writing it, `S2.sectionNo - S1.sectionNo = 1`, overflows on the reference data too: the self-test uses
   `S1.sectionNo = S2.sectionNo - 1`.
 
 | Question | Rows the reference returns | Edge cases in the data |
 |---|---|---|
-| 1א | 3 | an event before the trip started; an event after it ended (checking only the start loses it); an open trip (`EndDate` NULL) with an event before it started (in) and one after (out) |
+| 1א | 3 | an event before the trip started; an event after it ended (checking only the start loses it); an open trip (`EndDate` NULL) with an event before it started (in) and one after (out); an event exactly when the trip started or ended (out; in with `<=`) |
 | 1ב | 2 | installed the year before the vehicle was made (in); installed in the same year (out; in with `<=`); installed later (out) |
-| 1ג | 2 | equal license types (out); a driver with a higher license than needed (out; in with `<>`); two drivers below a vehicle that needs D (in) |
+| 1ג | 3 | equal license types (out); drivers with a higher license than needed (out; in with `<>`); two drivers below a vehicle that needs D (in); a driver with A on a vehicle that needs B (in; a ranking of B, C and D alone loses it) |
 | 2 | 2 | a vehicle assigned twice (returned once only with DISTINCT); made in 2019 (out); exactly 5 seats (out); never assigned (out) |
-| 3 | 3 | an assignment with no trip while its vehicle has a trip by another driver (joining the trip on the plate alone loses it); one with no trip while its driver has a trip on another vehicle (joining on the driver alone loses it); an assignment two years old and one a year old (out) |
+| 3 | 3 | an assignment with no trip while its vehicle has a trip by another driver (joining the trip on the plate alone loses it); one with no trip while its driver has a trip on another vehicle (joining on the driver alone loses it); assignments two years, a year and ten months old (out); an assignment whose only trip is still under way (out; `EndDate IS NULL` returns it) |
 | 4 | 2 | exactly 1.5 times (in; an integer ratio `60 / 40 = 1` loses it); sections not consecutive (out, also 2 times apart); consecutive numbers on different roads (out) |
 | 5 | 2 | a fleet with no vehicles (a LEFT JOIN from the fleet returns it); vehicles with and without assignments; an assignment with no date (`IS NULL` on `associationDate`, which may be NULL, returns its vehicle; added Dec 17, §7) |
 
@@ -274,7 +276,7 @@ the changes below took as long: it reviewed everyone again (33 calls).
      `docs/signoff/ex1.md`).
    - Still unverified: a mirrored `(` (above). SQL does start lines with `) AND`, so it can't be told apart from a
      moved one.
-4. **Not changed: license A in 1ג (344689).**
+4. **License A in 1ג (344689).** (Dec 23: the data now has such a driver, §9. The answer itself is still yours to decide.)
    - The answer ranks the licenses with a CASE of B, C and D only, so a driver with license A never counts as lower.
      The staff's query compares the letters (A < B).
    - The data has no driver with license A, so the run can't show the difference. The AI suggests `Q1_CONDITION` on
@@ -300,3 +302,51 @@ the changes below took as long: it reviewed everyone again (33 calls).
 5. **Publish the grades to Moodle** with `npm run publish -- ex2` or the "פרסום למודל" panel, as for Ex1
    (`docs/signoff/ex1.md`, §5 step 6): preview, one group first, then the rest. Never use "Upload grading worksheet":
    it always notifies the students.
+
+## 9. Calibration against a hand grading (December 23, the same 33 submissions)
+
+Claude graded all 231 answers by hand from the PDFs, before opening the results of a fresh run (`--refresh-ai`, every AI
+answer asked again), and then compared the two. It is a second opinion by an AI, not a grading by the course staff, and
+it was not fully blind: §7 had already named most of the problem answers.
+
+| | Dec 17 run | Fresh run, before the changes | After the changes |
+|---|---|---|---|
+| Answers where the grader and the hand grading agree | 231 | 231 | 231 |
+| Mistakes missed / false suggestions / wrong comment | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Answers that return the staff's rows | 222 | 219 | 221 |
+| Copies not found in the PDF text | 8 | 8 | 4 |
+| Review reasons, all submissions | 29 | 31 | 19 |
+
+The 9 mistakes, in 5 submissions: 339399 Q4 and Q5 (columns), 339403 Q3 (no `tripNo IS NULL`), 344689 1ג (license A),
+Q2 (seats) and Q5 (`associationDate IS NULL`), 344705 Q3 (columns), 344709 Q4 (speed difference) and Q5 (no outer join).
+The same 8 suggestions and one automatic comment came in all three runs. Nine mistakes are few, so the test data was
+also checked with 61 typical mistakes put into the staff's queries: it told 55 apart from the right answer, and 59 after
+the changes. The two left are a trip looked for only in the last half year, and one row per road in Q4.
+
+**What changed:**
+
+1. **The drivers' birthdays were a time bomb.** They were on January 1st, so in the last days of December an age of
+   days / 365 came out a year too high, and two right answers (344707 and 344713, Q3) stopped matching. The birthdays are
+   now the day of the run (§2).
+2. **Four new edge cases in the data** (§2): an event exactly at the trip's start or end, a driver with license A, an
+   assignment ten months old, and an assignment whose only trip is under way. No answer that matched stopped matching,
+   except 344689's 1ג, which now shows the row it loses.
+3. **Queries in right-to-left paragraphs.** In the fresh run the AI copied one parenthesis twice in 344710's Q3, so a
+   right answer failed (no deduction, a review reason). `ai/extract.md` now explains how such lines look, and the answer
+   ran and matched. The verbatim check also accepts three more forms (`docs/signoff/ex1.md` lists them); 344682's 1א and
+   344706's Q2 and Q3 verify now.
+4. **Fewer needless review reasons.** An OCR'd answer gets one reason, not two. The AI no longer notes an approval to
+   submit alone, or a second way given for Q5.
+5. **Accepted explicitly** in the prompts and facts F13 and F22: days / 365 as the age, and the licenses ranked with a CASE
+   or a list of pairs, when all four are ranked.
+
+**For you to decide:**
+
+1. **344689's 1ג:** the suggestion `Q1_CONDITION` is right in the hand grading too. Accept it or not.
+2. **Age as days / 365** (344707, 344713) costs nothing. It is a year too high for up to two weeks before a birthday. To
+   deduct, take it out of `ai/review.md`, `ai/facts.md` and F22.
+3. **344680 used another schema.** The brief asks for the solution's schema; this group used their own from Ex1. `Age` is a
+   real column in their Ex1 DDL. `FleetName` is not: they state it as an assumption. Neither costs anything now.
+4. **Find-and-replace slips** (344702, 344706: §7, "Renames") still cost nothing.
+
+The hand verdicts (`hand.json`) and the three runs are in `results/ex2/calibration/` (git-ignored).

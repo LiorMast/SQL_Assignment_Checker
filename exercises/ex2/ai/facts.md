@@ -35,8 +35,9 @@ A fact is one thing a correct answer holds, small enough to check on its own and
 - The full name in one column or in two (first and last name).
 - "No trip for the assignment" by `NOT EXISTS`, `NOT IN`, `LEFT JOIN … IS NULL` or `EXCEPT`, as long as the trip is matched on both the vehicle and the driver.
 - The last half year by `DATEDIFF(month, …) <= 6`, `DATEADD(month, -6, GETDATE())`, or 180–184 days (`6 * 30` too).
-- The age by `DATEDIFF(year, …)` or the exact age.
+- The age by `DATEDIFF(year, …)`, the exact age, or days / 365 (or 365.25).
 - `JOIN … ON` or tables listed in `FROM` with the join conditions in `WHERE`.
+- Question 1ג: the license types compared as letters, or ranked A < B < C < D in another way (a CASE, a list of pairs), as long as all four are ranked.
 - Question 1ב: "תאריך הייצור" may be the sensor's production date or the vehicle's year of manufacture.
 - Question 2: the fleet has no name in the database: its number and district are enough.
 - Question 4: the ratio as `next >= 1.5 * previous` or a division with decimals.

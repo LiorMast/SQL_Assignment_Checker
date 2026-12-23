@@ -194,6 +194,23 @@ test('an operator or a parenthesis at a line\'s edge still counts: one dropped o
   expect(unverified('SELECT a FROM t WHERE a < b;', 'SELECT a FROM t WHERE a > b;')).toEqual([0]);
 });
 
+test('a parenthesis after EXISTS that a right-to-left paragraph moved and mirrored verifies; one that closes the line before does not count as moved', () => {
+  const query = 'SELECT a FROM t\nWHERE (b > 1)\nAND NOT EXISTS (\nSELECT 1 FROM s WHERE s.a = t.a\n);';
+  expect(unverified(query, query.replace('AND NOT EXISTS (', ') AND NOT EXISTS').replace(');', ';('))).toEqual([]);
+  // The next line opens the parenthesis: the one before AND closes a condition.
+  const closing = 'SELECT a FROM t\nWHERE (b > 1\n) AND EXISTS\n(SELECT 1 FROM s);';
+  expect(unverified(closing, closing)).toEqual([]);
+  expect(unverified(closing.replace('\n) AND', '\nAND'), closing)).toEqual([0]);
+  // The AI wrote both forms of it.
+  expect(unverified(query.replace('AND NOT', ') AND NOT'), query.replace('AND NOT EXISTS (', ') AND NOT EXISTS'))).toEqual([0]);
+});
+
+test("a semicolon that the page shows before the line's comparison verifies at the line's end", () => {
+  const query = 'SELECT a FROM t\nWHERE a < 1\nOR a > t.b;';
+  expect(unverified(query, query.replace('OR a > t.b;', 'OR a  ; > t.b'))).toEqual([]);
+  expect(unverified(query.replace('a > t.b', 'a < t.b'), query.replace('OR a > t.b;', 'OR a  ; > t.b'))).toEqual([0]);
+});
+
 test('a long line the page wraps verifies when the copy has it whole, also where the page goes on with a comparison or a parenthesis', () => {
   const line = 'CREATE TABLE tblSensor (installDate DATE, makeDate DATE, CHECK (installDate IS NULL OR installDate >= makeDate), CHECK (year(makeDate) >= 1900));';
   expect(unverified(line, line.replace('installDate >=', 'installDate\n>=').replace('CHECK (year', 'CHECK\n(year'))).toEqual([]);

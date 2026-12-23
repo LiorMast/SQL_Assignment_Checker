@@ -49,9 +49,10 @@ Question 1's comments are counted per part: one place for each part (א, ב, ג)
 - The full name in one column or in two (first and last name).
 - "No trip for the assignment" by `NOT EXISTS`, `NOT IN`, `LEFT JOIN … IS NULL` or `EXCEPT`, as long as the trip is matched on both the vehicle and the driver. (Question 5 must use an outer join: the program checks that.)
 - The last half year by `DATEDIFF(month, …) <= 6`, `DATEADD(month, -6, GETDATE())`, or 180–184 days (`6 * 30` too).
-- The age by `DATEDIFF(year, …)` or the exact age.
+- The age by `DATEDIFF(year, …)`, the exact age, or days / 365 (or 365.25).
 - `JOIN … ON` or tables listed in `FROM` with the join conditions in `WHERE`.
 - Question 1א: an event during a trip that has no end yet is not a problem (it is out of the result, as `NOT BETWEEN` leaves it).
+- Question 1ג: the license types compared as letters, or ranked A < B < C < D in another way (a CASE, a list of pairs), as long as all four are ranked.
 - Question 1ב: "תאריך הייצור" may be the sensor's production date or the vehicle's year of manufacture.
 - Question 2: the fleet has no name in the database: its number and district are enough (its establishment date as its "name" is fine too).
 - Question 4: the ratio as `next >= 1.5 * previous` or a division with decimals; no `ORDER BY` is needed.
@@ -88,6 +89,6 @@ The prompt lists each answer that failed on SQL Server with SQL Server's error. 
 
 ## reviewNotes
 
-In Hebrew, for the grader only: something they must check by hand that no comment covers (for example, an answer that is unreadable, or two different answers to one question). Usually empty. Never repeat a suggestion here.
+In Hebrew, for the grader only: something they must check by hand that no comment covers (for example, an answer that is unreadable, or two different answers to one question). Usually empty. Never repeat a suggestion here, and leave out what needs no check: the approval to submit alone (the program checks it), a second way given for a question when the one that ran is right, answers to the removed questions 6 and 7, and a failure you already classified in `failedQueries` when there is nothing to add (only `student-error` costs points: the others need no comment cancelled).
 
 Return only the JSON object that the schema describes.

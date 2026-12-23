@@ -203,10 +203,11 @@ export function finish(r: ExtractResult, ai: boolean, pages: PageText[], sub: Su
       );
     }
   }
-  // The statements of an AI copy that runs (an attached file runs instead of it) and was not found verbatim.
+  // The statements of an AI copy that runs (an attached file runs instead of it) and was not found verbatim. An OCR'd
+  // answer gets no reason of its own here: the exercise's grading sends every one of them to manual review.
   for (const { key, indexes, labels } of unverified.filter((u) => out.sqlSource[u.key] !== 'file')) {
     (out.unverified ??= {})[key] = indexes;
-    reviews.push(`פקודות ב-SQL שחולץ (${key}) שלא נמצאו מילה במילה בטקסט ה-PDF והורצו כפי שה-AI העתיק אותן – יש לבדוק ידנית: ${labels.join(', ')}`);
+    if (out.sqlSource[key] !== 'ocr') reviews.push(`פקודות ב-SQL שחולץ (${key}) שלא נמצאו מילה במילה בטקסט ה-PDF והורצו כפי שה-AI העתיק אותן – יש לבדוק ידנית: ${labels.join(', ')}`);
   }
   if (reviews.length) out.reviews = reviews;
   return out;
